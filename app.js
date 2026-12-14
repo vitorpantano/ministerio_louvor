@@ -21,6 +21,13 @@ import { pushStatus, enablePush, disablePush, refreshPush, forgetDevice } from "
 const APP_NAME = "Louvor BDN Sorocaba";
 // Ícone do sistema (também usado como favicon/ícone do app em index.html)
 const LOGO_SRC = "assets/icon-192.png";
+// Modo demonstração (dados fictícios, ver pasta demo/): "admin" | "ministro" | "user" | ""
+const DEMO = window.__LOUVOR_DEMO || "";
+const DEMO_PERSONAS = [
+  { key: "admin", name: "Marina Costa", role: "Admin", emoji: "👑", text: "Vê e gerencia tudo: membros, aprovação de cadastros, escalas, agenda e relatórios." },
+  { key: "ministro", name: "Lucas Almeida", role: "Ministro", emoji: "🎤", text: "Monta escalas, escolhe as músicas, cuida do repertório e da agenda." },
+  { key: "user", name: "Rafa Souza", role: "Membro", emoji: "🥁", text: "Vê as próprias escalas, conversa no chat e marca as datas em que não pode." }
+];
 
 const ROLES = {
   admin: { label: "Admin", cls: "bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300" },
@@ -742,7 +749,12 @@ function renderLogin(mode = "login") {
       <button type="submit" class="${UI.primary} w-full py-3">${isLogin ? "Entrar" : "Criar minha conta"}</button>
       ${isLogin ? `<button type="button" data-forgot class="w-full text-center text-sm font-medium text-brand-600 hover:underline dark:text-brand-400">Esqueci minha senha</button>`
                 : `<p class="text-center text-xs text-slate-500">O <b>primeiro</b> cadastro do sistema recebe automaticamente o perfil <b>Admin</b>. Os demais entram como <b>User</b>.</p>`}
-    </form>`);
+    </form>
+    <div class="mt-6 border-t border-slate-200 pt-5 text-center dark:border-slate-700">
+      <button type="button" data-demo class="${UI.secondary} w-full py-3">👀 Conhecer o app (demonstração)</button>
+      <p class="mt-2 text-xs text-slate-500">Explore com dados fictícios, sem criar conta.</p>
+    </div>`);
+  $("[data-demo]")?.addEventListener("click", openDemoPicker);
 
   $$("[data-mode]").forEach((b) => b.addEventListener("click", () => renderLogin(b.dataset.mode)));
   $("[data-forgot]")?.addEventListener("click", () => openForgotPassword($("#authForm").email.value));
@@ -793,6 +805,45 @@ function renderLogin(mode = "login") {
       toast(firebaseErrorMessage(err), "error");
     }
   });
+}
+
+/** Modo demonstração: escolha com qual perfil explorar o app */
+function openDemoPicker() {
+  const m = openModal({
+    title: "Modo demonstração",
+    body: `
+      <p class="text-sm text-slate-600 dark:text-slate-300">Explore o app com uma equipe e escalas <b>fictícias</b>. Pode criar, editar e apagar à vontade: nada é salvo de verdade e tudo some ao sair.</p>
+      <p class="mt-4 text-xs font-bold uppercase tracking-wider text-slate-400">Entrar como</p>
+      <div class="mt-2 space-y-2">
+        ${DEMO_PERSONAS.map((p) => `
+          <button type="button" data-persona="${p.key}" class="flex w-full items-center gap-3 rounded-2xl border border-slate-200 p-3 text-left transition hover:border-brand-400 hover:bg-brand-50 dark:border-slate-700 dark:hover:bg-brand-500/10">
+            <span class="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-slate-100 text-xl dark:bg-slate-800">${p.emoji}</span>
+            <span class="min-w-0 flex-1"><span class="block text-sm font-bold text-slate-900 dark:text-white">${p.role} <span class="font-normal text-slate-500">· ${p.name}</span></span><span class="block text-xs text-slate-500 dark:text-slate-400">${p.text}</span></span>
+            ${icon("chevron", "h-5 w-5 shrink-0 text-slate-400")}
+          </button>`).join("")}
+      </div>`
+  });
+  $$("[data-persona]", m.el).forEach((b) => b.addEventListener("click", () => {
+    location.href = `${location.pathname}?demo=${b.dataset.persona}#/dashboard`;
+  }));
+}
+
+function demoBannerHTML() {
+  if (!DEMO) return "";
+  return `
+    <div class="border-b border-amber-200 bg-amber-50 px-4 py-2 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
+      <div class="mx-auto flex max-w-5xl flex-wrap items-center gap-x-3 gap-y-2 text-xs sm:px-2">
+        <span class="font-bold">👀 Modo demonstração</span>
+        <span class="hidden opacity-80 sm:inline">Dados fictícios: nada é salvo de verdade.</span>
+        <span class="flex items-center gap-1">Ver como:
+          ${DEMO_PERSONAS.map((p) => `<button data-action="demo-switch" data-persona="${p.key}" class="rounded-full px-2 py-0.5 font-semibold ${p.key === DEMO ? "bg-amber-500 text-white" : "bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20"}">${p.role}</button>`).join("")}
+        </span>
+        <span class="ml-auto flex items-center gap-1">
+          <button data-action="demo-restart" class="rounded-full px-2 py-0.5 font-semibold hover:bg-white/70 dark:hover:bg-white/10" title="Voltar aos dados iniciais">↺ Recomeçar</button>
+          <button data-action="demo-exit" class="rounded-full bg-amber-900 px-2.5 py-0.5 font-semibold text-white hover:bg-amber-800 dark:bg-amber-200 dark:text-amber-950">Sair</button>
+        </span>
+      </div>
+    </div>`;
 }
 
 /** Tela exibida quando o login existe mas o cadastro foi excluído (ou nunca foi criado). */
@@ -928,6 +979,7 @@ function renderShell() {
           <a href="#/perfil" aria-label="Meu perfil">${avatar(p, "h-9 w-9 text-xs")}</a>
         </div>
       </header>
+      ${demoBannerHTML()}
       <main id="view" class="pb-safe-nav mx-auto max-w-5xl px-4 pt-5 sm:px-6 lg:pt-8"></main>
     </div>
 
@@ -2865,6 +2917,7 @@ routes.perfil = {
 // Notificações push (quadro em "Meu perfil" e aviso no início)
 // ---------------------------------------------------------------------
 const PUSH_TEXT = {
+  "demo": ["Desligadas na demonstração", "No app de verdade, cada membro ativa aqui e recebe as mensagens do chat das suas escalas e lembretes 7, 3 e 1 dia antes."],
   "no-key": ["Ainda não configuradas", "Falta colar a chave Web Push (VAPID) em firebase-config.js."],
   "ios-install": ["Instale o app primeiro", "No iPhone/iPad: abra no Safari, toque em Compartilhar → <b>Adicionar à Tela de Início</b> e abra o app pelo ícone. Depois volte aqui."],
   "unsupported": ["Não suportadas", "Este navegador não recebe notificações. Tente pelo Chrome (Android/PC) ou pelo app instalado no iPhone."],
@@ -2882,7 +2935,7 @@ async function refreshPushUI() {
     if (st === "no-key" && !isAdmin()) { box.innerHTML = ""; }
     else {
       const [title, text] = PUSH_TEXT[st];
-      const dot = st === "on" ? "bg-emerald-500" : st === "off" ? "bg-slate-400" : "bg-amber-500";
+      const dot = st === "on" ? "bg-emerald-500" : st === "off" || st === "demo" ? "bg-slate-400" : "bg-amber-500";
       box.innerHTML = `
         <p class="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">${icon("bell", "h-4 w-4")} Notificações</p>
         <p class="mt-2 flex items-center gap-2 text-sm font-semibold"><span class="h-2 w-2 rounded-full ${dot}"></span>${title}</p>
@@ -2910,7 +2963,7 @@ const actions = {
   metronome: () => metroPanel.open({ title: "" }),
   metro: (d) => metroPanel.open({ bpm: Number(d.bpm), title: d.title || "" }),
   logout: async () => {
-    if (!(await confirmDialog("Deseja sair da sua conta?", { title: "Sair", confirmText: "Sair" }))) return;
+    if (!(await confirmDialog(DEMO ? "Sair do modo demonstração? Os dados fictícios voltam ao início." : "Deseja sair da sua conta?", { title: "Sair", confirmText: "Sair" }))) return;
     metronome.stop();
     await forgetDevice(myId());
     await signOut(auth);
@@ -3071,6 +3124,11 @@ const actions = {
     toast("Notificações desativadas neste aparelho.", "info");
     refreshPushUI();
   },
+  "demo-switch": (d) => { if (d.persona !== DEMO) window.__louvorDemoApi?.switchPersona(d.persona); },
+  "demo-restart": async () => {
+    if (await confirmDialog("Voltar a demonstração aos dados iniciais? O que você criou ou alterou será descartado.", { title: "Recomeçar", confirmText: "Recomeçar" })) window.__louvorDemoApi?.restartDemo();
+  },
+  "demo-exit": () => window.__louvorDemoApi?.exitDemo(),
   "push-nudge-dismiss": () => { localStorage.setItem(`pushNudge:${myId()}`, "1"); refreshPushUI(); },
 
   "new-unavail": () => { location.hash = "#/indisponibilidade"; },

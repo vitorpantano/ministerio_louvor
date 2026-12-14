@@ -24,6 +24,27 @@
     })();
   </script>
 
+  <!-- Modo demonstração: troca o Firebase real por uma versão simulada (pasta demo/).
+       Entra por ?demo=admin|ministro|user e fica ativo só nesta aba. -->
+  <script>
+    (function () {
+      var q = new URLSearchParams(location.search), d = q.get("demo");
+      if (d !== null) {
+        sessionStorage.setItem("louvorDemo", /^(admin|ministro|user)$/.test(d) ? d : "admin");
+        sessionStorage.removeItem("louvorDemoDB");
+        history.replaceState(null, "", location.pathname + (location.hash || "#/dashboard"));
+      }
+      var persona = sessionStorage.getItem("louvorDemo");
+      if (!persona) return;
+      window.__LOUVOR_DEMO = persona;
+      var base = "https://www.gstatic.com/firebasejs/10.12.2/firebase-", map = {};
+      ["app", "auth", "firestore", "messaging"].forEach(function (n) {
+        map[base + n + ".js"] = new URL("demo/firebase-" + n + ".js", location.href).href;
+      });
+      document.write('<script type="importmap">' + JSON.stringify({ imports: map }) + "<\/script>");
+    })();
+  </script>
+
   <!-- Tailwind CSS (Play CDN) -->
   <script src="https://cdn.tailwindcss.com"></script>
   <script>

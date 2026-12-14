@@ -22,8 +22,9 @@ function swRegistration() {
 }
 
 // Situação das notificações neste aparelho:
-// "no-key" | "ios-install" | "unsupported" | "denied" | "on" | "off"
+// "demo" | "no-key" | "ios-install" | "unsupported" | "denied" | "on" | "off"
 export async function pushStatus(uid) {
+  if (window.__LOUVOR_DEMO) return "demo";
   if (!VAPID_KEY) return "no-key";
   const basic = "serviceWorker" in navigator && "Notification" in window && "PushManager" in window;
   if (!basic && isIOS() && !isStandalone()) return "ios-install";

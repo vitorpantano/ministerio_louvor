@@ -23,6 +23,7 @@ ministerio_louvor/
 ├── functions/          # Cloud Functions: envia as notificações do chat e os lembretes 7/3/1 dia
 ├── firebase.json / .firebaserc  # Configuração do deploy (firebase-tools)
 ├── NOTIFICACOES.md     # Passo a passo: Plano Blaze, limite de gastos, chave VAPID e deploy
+├── demo/               # Modo demonstração: Firebase simulado em memória + dados fictícios (data.js)
 ├── assets/
 │   ├── icon-512.png / icon-192.png / favicon-64.png / apple-touch-icon.png  # ícone do sistema
 ├── manifest.webmanifest  # nome/ícone ao "Adicionar à tela inicial"
@@ -84,6 +85,7 @@ No primeiro login/cadastro, o app executa uma **transação**: se `meta/bootstra
 - **Membros:** WhatsApp em 1 toque, funções múltiplas, Admin cria contas, define perfis, desativa ou exclui. A exclusão apaga o cadastro (com o e-mail), as indisponibilidades e retira o membro das escalas futuras; se ele voltar, pode se cadastrar de novo com o mesmo e-mail.
 - **Relatórios:** **ranking de escalas dos membros** (Admin: total, funções, última escala, próximas e dias indisponíveis; ordenação mais/menos escalados), músicas mais tocadas, última execução, filtro por período e ministro, músicas não tocadas, histórico.
 - **Notificações no celular:** mensagens do chat para os membros escalados e lembretes **7, 3 e 1 dia** antes da escala (todo dia às 9h). Cada membro ativa em *Meu perfil → Notificações* (no iPhone, depois de *Adicionar à Tela de Início*). Configuração em **[NOTIFICACOES.md](NOTIFICACOES.md)** (requer Plano Blaze).
+- **Modo demonstração:** botão *Conhecer o app* na tela de login. A pessoa escolhe entrar como Admin, Ministro ou Membro e explora o sistema com uma equipe, músicas, escalas, agenda e chat **fictícios** (datas sempre calculadas a partir de hoje). Tudo fica só naquela aba do navegador: nada é gravado no Firebase. Uma faixa no topo permite trocar de perfil, recomeçar e sair. Link direto: `https://<usuario>.github.io/<repositorio>/?demo=admin` (ou `ministro`, `user`).
 - **Modo claro/escuro**, toasts de feedback e layout com bottom nav (mobile) e sidebar (desktop).
 
 ---
