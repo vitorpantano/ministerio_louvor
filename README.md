@@ -18,6 +18,11 @@ ministerio_louvor/
 ├── metronome.js        # Motor Web Audio API (lookahead scheduler + Worker) e painel de UI
 ├── app.js              # SPA: auth, RBAC, roteador, telas, formulários, relatórios
 ├── firestore.rules     # Regras de segurança (RBAC + regra do primeiro Admin)
+├── push.js             # Ativar/desativar notificações no aparelho (Firebase Cloud Messaging)
+├── sw.js               # Service Worker: mostra as notificações e abre a escala ao tocar
+├── functions/          # Cloud Functions: envia as notificações do chat e os lembretes 7/3/1 dia
+├── firebase.json / .firebaserc  # Configuração do deploy (firebase-tools)
+├── NOTIFICACOES.md     # Passo a passo: Plano Blaze, limite de gastos, chave VAPID e deploy
 ├── assets/
 │   ├── icon-512.png / icon-192.png / favicon-64.png / apple-touch-icon.png  # ícone do sistema
 ├── manifest.webmanifest  # nome/ícone ao "Adicionar à tela inicial"
@@ -35,6 +40,7 @@ ministerio_louvor/
 | `schedules` | auto-id | `title`, `date` (`YYYY-MM-DD`), `time` (`HH:mm`), `notes`, `participants` (array de `{uid, name, function}`), `participantIds` (array de uid, p/ filtro "Minhas escalas"), `songs` (array ordenado de `{songId, title, artist, key, bpm, cifraUrl, order}`; tom/BPM específicos da escala), `roteiro` (texto exibido como **Comentários**), `createdBy`, `createdByName`, `createdAt`, `updatedAt`, `updatedBy`, `updatedByName` |
 | `unavailability` | auto-id | `userId`, `userName`, `start` (`YYYY-MM-DD`), `end` (`YYYY-MM-DD`; o calendário grava um dia por documento), `createdBy`, `createdAt` |
 | `events` | auto-id | `title`, `type` (`Culto`, `Evento`, `Ensaio`, `Conferência`, `Reunião`, `Outro`), `date`, `time`, `endTime`, `location`, `description`, `seriesId` (eventos semanais), `createdBy`, `createdByName`, `createdAt` |
+| `pushTokens` | token do aparelho | `uid`, `url` (endereço do app), `device`, `updatedAt`: aparelhos que recebem notificações. Cada pessoa só grava, lê e apaga os próprios. |
 | `meta` | `bootstrap` | `adminUid`, `createdAt`: criado **uma única vez**, junto com o primeiro usuário (Admin) |
 
 > Datas são salvas como string `YYYY-MM-DD` para evitar problemas de fuso horário e permitir ordenação/consulta lexicográfica.
@@ -77,6 +83,7 @@ No primeiro login/cadastro, o app executa uma **transação**: se `meta/bootstra
 - **Metrônomo:** Web Audio API (agendamento preciso + Web Worker), pulso visual, ±1/±5, Tap tempo, 4/4, 3/4 e 6/8, volume, mantém a tela acesa (Wake Lock) e mini-player flutuante enquanto toca.
 - **Membros:** WhatsApp em 1 toque, funções múltiplas, Admin cria contas, define perfis, desativa ou exclui. A exclusão apaga o cadastro (com o e-mail), as indisponibilidades e retira o membro das escalas futuras; se ele voltar, pode se cadastrar de novo com o mesmo e-mail.
 - **Relatórios:** **ranking de escalas dos membros** (Admin: total, funções, última escala, próximas e dias indisponíveis; ordenação mais/menos escalados), músicas mais tocadas, última execução, filtro por período e ministro, músicas não tocadas, histórico.
+- **Notificações no celular:** mensagens do chat para os membros escalados e lembretes **7, 3 e 1 dia** antes da escala (todo dia às 9h). Cada membro ativa em *Meu perfil → Notificações* (no iPhone, depois de *Adicionar à Tela de Início*). Configuração em **[NOTIFICACOES.md](NOTIFICACOES.md)** (requer Plano Blaze).
 - **Modo claro/escuro**, toasts de feedback e layout com bottom nav (mobile) e sidebar (desktop).
 
 ---

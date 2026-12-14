@@ -271,6 +271,26 @@ service cloud.firestore {
         || (isMinistro() && resource.data.createdBy == request.auth.uid);
     }
 
+    // ---------------------------------------------------------------
+    // PUSH TOKENS (aparelhos que recebem notificações)
+    // O id do documento é o token do aparelho. Cada pessoa só grava,
+    // lê e apaga os próprios. O envio é feito pelas Cloud Functions.
+    // ---------------------------------------------------------------
+    match /pushTokens/{token} {
+      allow read: if isSignedIn() && resource.data.uid == request.auth.uid;
+      // create/update: o mesmo aparelho pode passar a ser de outra pessoa
+      // (quando alguém sai e outra pessoa entra no mesmo celular)
+      allow create, update: if isMember()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['uid', 'url', 'device', 'updatedAt'])
+        && request.resource.data.url is string
+        && request.resource.data.url.size() < 300
+        && request.resource.data.device is string
+        && request.resource.data.device.size() <= 200
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
+    }
+
     // Qualquer outra coleção: bloqueada
     match /{document=**} {
       allow read, write: if false;

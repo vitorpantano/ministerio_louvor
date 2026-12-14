@@ -13,6 +13,7 @@ import {
   runTransaction, serverTimestamp, writeBatch, query, orderBy, limitToLast, increment
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { Metronome, MetronomePanel } from "./metronome.js";
+import { pushStatus, enablePush, disablePush, refreshPush, forgetDevice } from "./push.js";
 
 // ---------------------------------------------------------------------
 // Constantes
@@ -209,6 +210,7 @@ const ICONS = {
   calendar: "M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 0 1 2.25-2.25h13.5A2.25 2.25 0 0 1 21 7.5v11.25m-18 0A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75m-18 0v-7.5A2.25 2.25 0 0 1 5.25 9h13.5A2.25 2.25 0 0 1 21 11.25v7.5",
   music: "m9 9 10.5-3m0 6.553v3.75a2.25 2.25 0 0 1-1.632 2.163l-1.32.377a1.803 1.803 0 1 1-.99-3.467l2.31-.66a2.25 2.25 0 0 0 1.632-2.163Zm0 0V2.25L9 5.25v10.303m0 0v3.75a2.25 2.25 0 0 1-1.632 2.163l-1.32.377a1.803 1.803 0 0 1-.99-3.467l2.31-.66A2.25 2.25 0 0 0 9 15.553Z",
   metronome: "M12 6v6l3.5 3.5M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
+  bell: "M14.857 17.082a23.848 23.848 0 0 0 5.454-1.31A8.967 8.967 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.967 8.967 0 0 1-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 0 1-5.714 0m5.714 0a3 3 0 1 1-5.714 0",
   more: "M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5",
   users: "M15 19.128a9.38 9.38 0 0 0 2.625.372 9.337 9.337 0 0 0 4.121-.952 4.125 4.125 0 0 0-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 0 1 8.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0 1 11.964-3.07M12 6.375a3.375 3.375 0 1 1-6.75 0 3.375 3.375 0 0 1 6.75 0Zm8.25 2.25a2.625 2.625 0 1 1-5.25 0 2.625 2.625 0 0 1 5.25 0Z",
   block: "M18.364 18.364A9 9 0 0 0 5.636 5.636m12.728 12.728A9 9 0 0 1 5.636 5.636m12.728 12.728L5.636 5.636",
@@ -629,6 +631,7 @@ function listenProfile(user) {
       renderShell();
       subscribeData();
       router();
+      refreshPush(user.uid);
     } else if (prev?.role !== state.profile.role || prev?.name !== state.profile.name) {
       renderShell();
       router();
@@ -1121,6 +1124,7 @@ routes.dashboard = {
 
     const pendingCount = isAdmin() ? state.users.filter((u) => userStatus(u) === "pending").length : 0;
     el.innerHTML = `
+      <div data-push-nudge></div>
       ${pendingCount ? `
         <a href="#/membros" class="mb-4 flex items-center gap-3 rounded-2xl border-2 border-amber-300 bg-amber-50 px-4 py-3 text-amber-900 transition hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200" role="status">
           <span class="text-2xl">🛡️</span>
@@ -1235,6 +1239,7 @@ routes.dashboard = {
           </div>
         </aside>
       </div>`;
+    refreshPushUI();
   }
 };
 
@@ -2829,12 +2834,14 @@ routes.perfil = {
             <button data-action="theme" class="${UI.secondary} w-full"><span data-theme-icon>${icon(isDark() ? "sun" : "moon")}</span><span data-theme-label>${isDark() ? "Modo claro" : "Modo escuro"}</span></button>
             <button data-action="logout" class="${UI.danger} w-full">${icon("logout", "h-4 w-4")} Sair</button>
           </div>
+          <div data-push-box class="mt-5 border-t border-slate-100 pt-4 text-left dark:border-slate-800"></div>
         </section>
         <section class="${UI.card} p-5 lg:col-span-2">
           ${memberFormHTML(p, "self")}
           <div class="mt-5 flex justify-end"><button data-save class="${UI.primary}">${icon("check", "h-4 w-4")} Salvar meus dados</button></div>
         </section>
       </div>`;
+    refreshPushUI();
     $("[data-save]", el).addEventListener("click", async (e) => {
       const data = readMemberForm($("#memberForm", el));
       if (!data.name) return toast("Informe seu nome.", "warning");
@@ -2854,6 +2861,49 @@ routes.perfil = {
 // ---------------------------------------------------------------------
 // Ações globais (delegação de eventos via data-action)
 // ---------------------------------------------------------------------
+// ---------------------------------------------------------------------
+// Notificações push (quadro em "Meu perfil" e aviso no início)
+// ---------------------------------------------------------------------
+const PUSH_TEXT = {
+  "no-key": ["Ainda não configuradas", "Falta colar a chave Web Push (VAPID) em firebase-config.js."],
+  "ios-install": ["Instale o app primeiro", "No iPhone/iPad: abra no Safari, toque em Compartilhar → <b>Adicionar à Tela de Início</b> e abra o app pelo ícone. Depois volte aqui."],
+  "unsupported": ["Não suportadas", "Este navegador não recebe notificações. Tente pelo Chrome (Android/PC) ou pelo app instalado no iPhone."],
+  "denied": ["Bloqueadas", "As notificações foram bloqueadas para este site. Libere nas configurações do navegador (ícone de cadeado na barra de endereço) ou do celular e recarregue a página."],
+  "on": ["Ativadas neste aparelho", "Você recebe as mensagens do chat das suas escalas e lembretes 7, 3 e 1 dia antes de cada escala."],
+  "off": ["Desativadas neste aparelho", "Ative para receber as mensagens do chat das suas escalas e lembretes 7, 3 e 1 dia antes."]
+};
+
+async function refreshPushUI() {
+  if (!state.profile) return;
+  const uid = myId();
+  const st = await pushStatus(uid).catch(() => "unsupported");
+  const box = document.querySelector("[data-push-box]");
+  if (box) {
+    if (st === "no-key" && !isAdmin()) { box.innerHTML = ""; }
+    else {
+      const [title, text] = PUSH_TEXT[st];
+      const dot = st === "on" ? "bg-emerald-500" : st === "off" ? "bg-slate-400" : "bg-amber-500";
+      box.innerHTML = `
+        <p class="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">${icon("bell", "h-4 w-4")} Notificações</p>
+        <p class="mt-2 flex items-center gap-2 text-sm font-semibold"><span class="h-2 w-2 rounded-full ${dot}"></span>${title}</p>
+        <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">${text}</p>
+        ${st === "off" ? `<button data-action="push-enable" class="${UI.primary} mt-3 w-full">${icon("bell", "h-4 w-4")} Ativar notificações</button>` : ""}
+        ${st === "on" ? `<button data-action="push-disable" class="${UI.secondary} mt-3 w-full">Desativar neste aparelho</button>` : ""}`;
+    }
+  }
+  const nudge = document.querySelector("[data-push-nudge]");
+  if (nudge) {
+    const show = (st === "off" || st === "ios-install") && !localStorage.getItem(`pushNudge:${uid}`);
+    nudge.innerHTML = !show ? "" : `
+      <div class="mb-4 flex items-center gap-3 rounded-2xl border border-brand-200 bg-brand-50 px-4 py-3 text-brand-900 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-brand-100">
+        <span class="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand-600 text-white">${icon("bell", "h-5 w-5")}</span>
+        <span class="min-w-0 flex-1 text-sm"><b>Receba avisos no celular</b><span class="block text-xs opacity-80">${st === "off" ? "Mensagens do chat das suas escalas e lembretes 7, 3 e 1 dia antes." : "No iPhone, adicione o app à Tela de Início para receber notificações."}</span></span>
+        ${st === "off" ? `<button data-action="push-enable" class="${UI.primary} shrink-0 px-3 py-2 text-xs">Ativar</button>` : `<a href="#/perfil" class="${UI.secondary} shrink-0 px-3 py-2 text-xs">Como?</a>`}
+        <button data-action="push-nudge-dismiss" class="shrink-0 rounded-lg p-1 text-brand-700/70 hover:bg-brand-100 dark:text-brand-200/70 dark:hover:bg-brand-500/20" aria-label="Dispensar">${icon("x", "h-4 w-4")}</button>
+      </div>`;
+  }
+}
+
 const actions = {
   theme: toggleTheme,
   more: openMoreMenu,
@@ -2862,6 +2912,7 @@ const actions = {
   logout: async () => {
     if (!(await confirmDialog("Deseja sair da sua conta?", { title: "Sair", confirmText: "Sair" }))) return;
     metronome.stop();
+    await forgetDevice(myId());
     await signOut(auth);
   },
   "reset-password": async () => {
@@ -3005,7 +3056,22 @@ const actions = {
     state.filters.agenda.ym = d.date.slice(0, 7);
     if (location.hash !== "#/agenda") location.hash = "#/agenda"; else router();
   },
-  "logout-now": async () => { stopSubscriptions(); await signOut(auth); },
+  "logout-now": async () => { await forgetDevice(state.authUser?.uid); stopSubscriptions(); await signOut(auth); },
+  "push-enable": async (d, btn) => {
+    try {
+      const st = await withBusy(btn, () => enablePush(myId()));
+      if (st === "on") toast("Notificações ativadas neste aparelho! 🔔");
+      else if (st === "denied") toast("As notificações foram bloqueadas. Libere nas configurações do navegador/celular.", "warning", 6000);
+      else toast("Notificações não ativadas.", "info");
+    } catch (err) { console.error(err); toast("Não foi possível ativar: " + (err?.message || err), "error", 6000); }
+    refreshPushUI();
+  },
+  "push-disable": async (d, btn) => {
+    await withBusy(btn, () => disablePush(myId()));
+    toast("Notificações desativadas neste aparelho.", "info");
+    refreshPushUI();
+  },
+  "push-nudge-dismiss": () => { localStorage.setItem(`pushNudge:${myId()}`, "1"); refreshPushUI(); },
 
   "new-unavail": () => { location.hash = "#/indisponibilidade"; },
   "delete-unavail": async (d) => {

@@ -25,3 +25,10 @@ export const isConfigured =
 export const app = isConfigured ? initializeApp(firebaseConfig) : null;
 export const auth = isConfigured ? getAuth(app) : null;
 export const db = isConfigured ? getFirestore(app) : null;
+
+// ---------------------------------------------------------------------
+// Notificações push: chave pública "Web Push" (VAPID).
+// Firebase Console > Configurações do projeto > Cloud Messaging >
+// Certificados push da Web > "Gerar par de chaves". Cole a chave abaixo.
+// ---------------------------------------------------------------------
+export const vapidKey = "COLE_AQUI_A_CHAVE_VAPID";

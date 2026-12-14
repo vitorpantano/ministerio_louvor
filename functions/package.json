@@ -1,0 +1,15 @@
+{
+  "name": "louvor-bdn-functions",
+  "private": true,
+  "description": "Notificações push do Ministério de Louvor (chat e lembretes de escala)",
+  "main": "index.js",
+  "engines": { "node": "22" },
+  "scripts": {
+    "deploy": "firebase deploy --only functions",
+    "logs": "firebase functions:log"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.0",
+    "firebase-functions": "^7.0.0"
+  }
+}
