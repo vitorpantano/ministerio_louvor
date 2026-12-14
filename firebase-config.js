@@ -31,4 +31,4 @@ export const db = isConfigured ? getFirestore(app) : null;
 // Firebase Console > Configurações do projeto > Cloud Messaging >
 // Certificados push da Web > "Gerar par de chaves". Cole a chave abaixo.
 // ---------------------------------------------------------------------
-export const vapidKey = "COLE_AQUI_A_CHAVE_VAPID";
+export const vapidKey = "BE6eaMMXPfG5QjaPOCblkUNQfV9ogY1oz1cI6h3iPk7EWpa3AlBBdIzvddHxrjaG6_AARdemWhpU_BUeFjXTSQU";
