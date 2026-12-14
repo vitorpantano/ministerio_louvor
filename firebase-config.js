@@ -10,12 +10,12 @@ import { getAuth } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-aut
 import { getFirestore } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 export const firebaseConfig = {
-  apiKey: "SUA_API_KEY",
-  authDomain: "SEU_PROJETO.firebaseapp.com",
-  projectId: "SEU_PROJETO",
-  storageBucket: "SEU_PROJETO.appspot.com",
-  messagingSenderId: "000000000000",
-  appId: "1:000000000000:web:0000000000000000"
+  apiKey: "AIzaSyADqkrV-zKLZ_Y6CcOaa4mwaOsIn4Pt9Iw",
+  authDomain: "ministerio-louvor-11289.firebaseapp.com",
+  projectId: "ministerio-louvor-11289",
+  storageBucket: "ministerio-louvor-11289.firebasestorage.app",
+  messagingSenderId: "590133804400",
+  appId: "1:590133804400:web:20450ff7556b9235cae3b5"
 };
 
 // Detecta se a configuração ainda é o modelo (para exibir a tela de setup)
