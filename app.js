@@ -1162,9 +1162,9 @@ routes.dashboard = {
           <div class="${UI.card} p-5">
             <div class="flex items-center gap-3">
               <span class="grid h-10 w-10 place-items-center rounded-xl bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300">${icon("block")}</span>
-              <div><p class="font-bold text-slate-900 dark:text-white">Datas indisponíveis</p><p class="text-xs text-slate-500">${myUnav.length ? `${myUnav.length} bloqueio(s) futuro(s)` : "Nenhum bloqueio futuro"}</p></div>
+              <div><p class="font-bold text-slate-900 dark:text-white">Datas indisponíveis</p><p class="text-xs text-slate-500">${myUnav.length ? `${mergeUnavail(myUnav).length} bloqueio(s) futuro(s)` : "Nenhum bloqueio futuro"}</p></div>
             </div>
-            ${myUnav.slice(0, 3).map((u) => `<p class="mt-3 flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-xs dark:bg-slate-800/60"><b>${capitalize(fmtDate(u.start, { weekday: "short", day: "2-digit", month: "2-digit" }))}${u.end && u.end !== u.start ? " → " + fmtDate(u.end) : ""}</b>${state.schedules.some((s) => s.date >= u.start && s.date <= (u.end || u.start) && isMine(s)) ? `<span class="pl-2 font-semibold text-rose-600">⚠ escalado</span>` : ""}</p>`).join("")}
+            ${mergeUnavail(myUnav).slice(0, 3).map((r) => `<p class="mt-3 flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-xs dark:bg-slate-800/60"><b>${rangeLabel(r, true)}</b>${state.schedules.some((s) => s.date >= r.start && s.date <= r.end && isMine(s)) ? `<span class="pl-2 font-semibold text-rose-600">⚠ escalado</span>` : ""}</p>`).join("")}
             <div class="mt-4 grid grid-cols-2 gap-2">
               <a href="#/indisponibilidade" class="${UI.primary} col-span-2 px-3">${icon("block", "h-4 w-4")} Bloquear datas no calendário</a>
             </div>
@@ -2385,6 +2385,28 @@ function periodRange(period) {
 }
 
 /** Bloqueia/libera um dia para o membro (sem motivo). Ranges antigos são divididos. */
+/**
+ * Junta indisponibilidades em dias seguidos (ou sobrepostos) num único
+ * período, para exibir "14/12–18/12" em vez de um chip por dia.
+ * Cada período guarda os ids dos documentos que o formam.
+ */
+function mergeUnavail(items) {
+  const out = [];
+  for (const u of [...items].sort((a, b) => a.start.localeCompare(b.start))) {
+    const end = u.end || u.start;
+    const last = out[out.length - 1];
+    if (last && u.start <= addDays(last.end, 1)) {
+      if (end > last.end) last.end = end;
+      last.ids.push(u.id);
+    } else out.push({ userId: u.userId, start: u.start, end, ids: [u.id] });
+  }
+  return out;
+}
+const ddmm = (iso) => fmtDate(iso, { day: "2-digit", month: "2-digit" });
+const rangeLabel = (r, weekdayOnSingle = false) => r.end !== r.start
+  ? `${ddmm(r.start)}–${ddmm(r.end)}`
+  : weekdayOnSingle ? capitalize(fmtDate(r.start, { weekday: "short", day: "2-digit", month: "2-digit" })) : ddmm(r.start);
+
 async function toggleBlock(uid, date) {
   const key = uid + date;
   if (state.pendingBlocks.has(key)) return;
@@ -2488,10 +2510,10 @@ routes.indisponibilidade = {
         const next = state.unavail.filter((u) => u.userId === target && (u.end || u.start) >= today);
         return `<div class="mt-4 border-t border-slate-100 pt-4 dark:border-slate-800">
           <p class="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">Próximas datas bloqueadas ${target !== myId() ? `de ${esc(firstName(targetUser?.name))}` : ""}</p>
-          ${next.length ? `<div class="flex flex-wrap gap-1.5">${next.map((u) => `
+          ${next.length ? `<div class="flex flex-wrap gap-1.5">${mergeUnavail(next).map((r) => `
             <span class="inline-flex items-center gap-1 rounded-full bg-rose-100 py-1 pl-3 pr-1 text-xs font-semibold text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">
-              ${fmtDate(u.start, { day: "2-digit", month: "2-digit" })}${u.end && u.end !== u.start ? "–" + fmtDate(u.end, { day: "2-digit", month: "2-digit" }) : ""}
-              <button data-action="delete-unavail" data-id="${u.id}" class="grid h-5 w-5 place-items-center rounded-full hover:bg-rose-200 dark:hover:bg-rose-500/30" title="Liberar">${icon("x", "h-3 w-3")}</button>
+              ${rangeLabel(r)}
+              <button data-action="delete-unavail" data-ids="${r.ids.join(",")}" data-label="${rangeLabel(r)}" class="grid h-5 w-5 place-items-center rounded-full hover:bg-rose-200 dark:hover:bg-rose-500/30" title="Liberar">${icon("x", "h-3 w-3")}</button>
             </span>`).join("")}</div>` : `<p class="text-xs text-slate-400">Nenhuma data bloqueada.</p>`}
         </div>`;
       })()}`;
@@ -2532,12 +2554,13 @@ routes.indisponibilidade = {
             <p class="min-w-0 flex-1 truncate text-sm font-semibold">${esc(g.usr.name)}${g.usr.id === myId() ? " (você)" : ""}</p>
             <span class="${UI.chip} bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">${g.days} dia${g.days > 1 ? "s" : ""}</span>
           </div>
-          <div class="mt-2 flex flex-wrap gap-1.5 pl-12">${g.items.map((u) => {
-            const end = u.end || u.start;
-            const conflict = state.schedules.some((x) => x.date >= u.start && x.date <= end && (x.participantIds || []).includes(u.userId));
-            return `<span class="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold ${end < today ? "bg-slate-200 text-slate-500 dark:bg-slate-700 dark:text-slate-400" : conflict ? "bg-rose-600 text-white" : "bg-white text-slate-700 ring-1 ring-slate-200 dark:bg-slate-900 dark:text-slate-200 dark:ring-slate-700"}" title="${conflict ? "Conflito com escala" : ""}">
-              ${capitalize(fmtDate(u.start, { weekday: "short", day: "2-digit", month: "2-digit" }))}${u.end && u.end !== u.start ? " – " + fmtDate(u.end, { day: "2-digit", month: "2-digit" }) : ""}${conflict && end >= today ? " ⚠" : ""}
-              ${can.manageUnavail(u) ? `<button data-action="delete-unavail" data-id="${u.id}" class="ml-0.5 opacity-60 hover:opacity-100" title="Remover">${icon("x", "h-3 w-3")}</button>` : ""}
+          <div class="mt-2 flex flex-wrap gap-1.5 pl-12">${mergeUnavail(g.items).map((r) => {
+            const end = r.end;
+            const conflict = state.schedules.some((x) => x.date >= r.start && x.date <= end && (x.participantIds || []).includes(r.userId));
+            const days = daysBetween(r.start, r.end) + 1;
+            return `<span class="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold ${end < today ? "bg-slate-200 text-slate-500 dark:bg-slate-700 dark:text-slate-400" : conflict ? "bg-rose-600 text-white" : "bg-white text-slate-700 ring-1 ring-slate-200 dark:bg-slate-900 dark:text-slate-200 dark:ring-slate-700"}" title="${conflict ? "Conflito com escala" : days > 1 ? `${days} dias` : ""}">
+              ${rangeLabel(r, true)}${conflict && end >= today ? " ⚠" : ""}
+              ${can.manageUnavail(r) ? `<button data-action="delete-unavail" data-ids="${r.ids.join(",")}" data-label="${rangeLabel(r)}" class="ml-0.5 opacity-60 hover:opacity-100" title="Remover">${icon("x", "h-3 w-3")}</button>` : ""}
             </span>`;
           }).join("")}</div>
         </li>`).join("")}</ul>` : `<p class="rounded-2xl border-2 border-dashed border-slate-200 p-5 text-center text-sm text-slate-400 dark:border-slate-700">Nenhuma indisponibilidade ${q ? "para este filtro" : "no período"}.</p>`}`;
@@ -2889,11 +2912,19 @@ const actions = {
 
   "new-unavail": () => { location.hash = "#/indisponibilidade"; },
   "delete-unavail": async (d) => {
-    const u = state.unavail.find((x) => x.id === d.id);
-    if (!u || !can.manageUnavail(u)) return;
-    if (!(await confirmDialog("Remover esta data indisponível?", { confirmText: "Remover", danger: true }))) return;
-    try { await deleteDoc(doc(db, "unavailability", u.id)); toast("Data removida."); }
-    catch (err) { toast(firebaseErrorMessage(err), "error"); }
+    // Um chip pode representar vários dias seguidos (ids separados por vírgula)
+    const ids = String(d.ids || d.id || "").split(",").filter(Boolean);
+    const items = ids.map((id) => state.unavail.find((x) => x.id === id)).filter((u) => u && can.manageUnavail(u));
+    if (!items.length) return;
+    const many = d.label && d.label.includes("–");
+    const msg = many ? `Liberar o período <b>${esc(d.label)}</b>?` : `Liberar a data <b>${esc(d.label || "")}</b>?`;
+    if (!(await confirmDialog(msg, { title: "Remover indisponibilidade", confirmText: "Liberar", danger: true }))) return;
+    try {
+      const batch = writeBatch(db);
+      items.forEach((u) => batch.delete(doc(db, "unavailability", u.id)));
+      await batch.commit();
+      toast(many ? "Período liberado." : "Data liberada.");
+    } catch (err) { toast(firebaseErrorMessage(err), "error"); }
   }
 };
 
