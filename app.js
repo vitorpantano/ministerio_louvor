@@ -576,7 +576,17 @@ function subscribeData() {
       state[key] = mapFn(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
       state.loaded[key] = true;
       scheduleRefresh();
-    }, (err) => { console.error(name, err); toast(`Erro ao carregar ${name}: ${firebaseErrorMessage(err)}`, "error"); }));
+    }, (err) => {
+      console.error(name, err);
+      // Nunca deixa a tela presa no "carregando": segue com a lista vazia
+      state[key] = [];
+      state.loaded[key] = true;
+      scheduleRefresh();
+      const msg = err?.code === "permission-denied"
+        ? `Sem permissão para ler "${name}". Publique o arquivo firestore.rules atualizado no Console do Firebase (Firestore → Regras).`
+        : `Erro ao carregar ${name}: ${firebaseErrorMessage(err)}`;
+      toast(msg, "error", 10000);
+    }));
   };
   sub("users", "users", (a) => a.sort(byName));
   sub("songs", "songs", (a) => a.sort((x, y) => String(x.title).localeCompare(String(y.title), "pt-BR")));
