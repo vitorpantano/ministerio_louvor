@@ -9,8 +9,8 @@ import {
   signOut, sendPasswordResetEmail, updateProfile
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
-  collection, doc, getDoc, onSnapshot, addDoc, setDoc, updateDoc, deleteDoc,
-  runTransaction, serverTimestamp, writeBatch
+  collection, doc, getDoc, getDocs, onSnapshot, addDoc, setDoc, updateDoc, deleteDoc,
+  runTransaction, serverTimestamp, writeBatch, query, orderBy, limitToLast, increment
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { Metronome, MetronomePanel } from "./metronome.js";
 
@@ -229,6 +229,8 @@ const ICONS = {
   alert: "M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z",
   check: "m4.5 12.75 6 6 9-13.5",
   clock: "M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
+  chat: "M8.625 12a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0H8.25m4.125 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0H12m4.125 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0h-.375M21 12c0 4.556-4.03 8.25-9 8.25a9.764 9.764 0 0 1-2.555-.337A5.972 5.972 0 0 1 5.41 20.97a5.969 5.969 0 0 1-.474-.065 4.48 4.48 0 0 0 .978-2.025c.09-.457-.133-.901-.467-1.226C3.93 16.178 3 14.189 3 12c0-4.556 4.03-8.25 9-8.25s9 3.694 9 8.25Z",
+  send: "M6 12 3.269 3.125A59.769 59.769 0 0 1 21.485 12 59.768 59.768 0 0 1 3.27 20.875L5.999 12Zm0 0h7.5",
   share: "M7.217 10.907a2.25 2.25 0 1 0 0 2.186m0-2.186c.18.324.283.696.283 1.093s-.103.77-.283 1.093m0-2.186 9.566-5.314m-9.566 7.5 9.566 5.314m0 0a2.25 2.25 0 1 0 3.935 2.186 2.25 2.25 0 0 0-3.935-2.186Zm0-12.814a2.25 2.25 0 1 0 3.933-2.185 2.25 2.25 0 0 0-3.933 2.185Z",
   list: "M8.25 6.75h12M8.25 12h12m-12 5.25h12M3.75 6.75h.007v.008H3.75V6.75Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0ZM3.75 12h.007v.008H3.75V12Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm-.375 5.25h.007v.008H3.75v-.008Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z",
   phone: "M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 0 0 2.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 0 1-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 0 0-1.091-.852H4.5A2.25 2.25 0 0 0 2.25 4.5v2.25Z",
@@ -664,6 +666,7 @@ function scheduleRefresh() {
     if (!v || !el) return;
     if (v.refresh) v.refresh(el); else v.render(el);
     updateConflictBadge();
+    updateChatBadge();
   });
 }
 
@@ -849,7 +852,7 @@ function navItems() {
 function renderShell() {
   const p = state.profile;
   const side = navItems().map((n) => n.route
-    ? `<a href="#/${n.route}" data-nav="${n.route}" class="nav-link flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">${icon(n.icon)}<span class="flex-1">${n.label}</span>${n.route === "dashboard" ? `<span data-conflict-badge class="hidden rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}</a>`
+    ? `<a href="#/${n.route}" data-nav="${n.route}" class="nav-link flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">${icon(n.icon)}<span class="flex-1">${n.label}</span>${n.route === "dashboard" ? `<span data-conflict-badge class="hidden rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}${n.route === "escalas" ? `<span data-chat-badge title="Escalas com mensagens novas" class="hidden rounded-full bg-brand-600 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}</a>`
     : `<button data-action="${n.action}" class="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">${icon(n.icon)}<span>${n.label}</span></button>`
   ).join("");
 
@@ -860,7 +863,7 @@ function renderShell() {
     { action: "metronome", label: "Metrônomo", icon: "metronome" },
     { action: "more", label: "Mais", icon: "more" }
   ].map((n) => n.route
-    ? `<a href="#/${n.route}" data-nav="${n.route}" class="nav-link relative flex flex-col items-center gap-0.5 rounded-xl py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400"><span class="nav-pill">${icon(n.icon, "h-6 w-6")}</span><span class="nav-label">${n.label}</span>${n.route === "dashboard" ? `<span data-conflict-badge class="absolute right-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-rose-600 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white"></span>` : ""}</a>`
+    ? `<a href="#/${n.route}" data-nav="${n.route}" class="nav-link relative flex flex-col items-center gap-0.5 rounded-xl py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400"><span class="nav-pill">${icon(n.icon, "h-6 w-6")}</span><span class="nav-label">${n.label}</span>${n.route === "dashboard" ? `<span data-conflict-badge class="absolute right-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-rose-600 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white"></span>` : ""}${n.route === "escalas" ? `<span data-chat-badge class="absolute right-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-brand-600 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white ring-2 ring-white dark:ring-slate-900"></span>` : ""}</a>`
     : `<button data-action="${n.action}" ${n.action === "more" ? 'data-nav-more' : ""} class="flex flex-col items-center gap-0.5 rounded-xl py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400"><span class="nav-pill">${icon(n.icon, "h-6 w-6")}</span><span class="nav-label">${n.label}</span></button>`
   ).join("");
 
@@ -964,12 +967,14 @@ function router() {
   const [, route = "dashboard", param] = (location.hash || "#/dashboard").split("/");
   const view = routes[route] || routes.dashboard;
   if (route === "relatorios" && !can.viewReports()) { location.hash = "#/dashboard"; return; }
+  state.currentView?.leave?.();
   state.currentView = { ...view, param };
   const el = $("#view");
   el.innerHTML = "";
   state.currentView.render(el, param);
   highlightNav(route);
   updateConflictBadge();
+  updateChatBadge();
   window.scrollTo({ top: 0 });
 }
 window.addEventListener("hashchange", router);
@@ -1019,7 +1024,10 @@ function scheduleCard(s) {
           <h3 class="truncate font-bold text-slate-900 dark:text-white">${esc(s.title)}</h3>
           ${when ? `<span class="${UI.chip} shrink-0 bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">${when}</span>` : ""}
         </div>
-        <p class="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">${icon("clock", "h-3.5 w-3.5")} ${esc(s.time || "--:--")} · ${(s.songs || []).length} música(s)</p>
+        <p class="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">${icon("clock", "h-3.5 w-3.5")} ${esc(s.time || "--:--")} · ${(s.songs || []).length} música(s)
+          ${s.messageCount ? (hasUnreadChat(s)
+            ? `<span class="ml-auto inline-flex items-center gap-1 rounded-full bg-brand-600 px-2 py-0.5 text-[11px] font-bold text-white" title="Mensagens novas no chat">${icon("chat", "h-3.5 w-3.5")} nova</span>`
+            : `<span class="ml-auto inline-flex items-center gap-1 text-slate-400" title="Mensagens no chat">${icon("chat", "h-3.5 w-3.5")} ${s.messageCount}</span>`) : ""}</p>
         <div class="mt-2.5 flex flex-wrap items-center gap-2">
           ${avatarStack(s)}
           ${mine ? `<span class="${UI.chip} bg-brand-100 text-brand-700 dark:bg-brand-500/20 dark:text-brand-200">Você · ${esc(fns.join(", "))}</span>` : ""}
@@ -1253,9 +1261,201 @@ routes.escalas = {
 };
 
 // ---------------------------------------------------------------------
+// CHAT DA ESCALA
+// Mensagens em schedules/{id}/messages. A escala guarda um resumo
+// (messageCount, lastMessageAt, lastMessageBy) para mostrar o contador e
+// as mensagens não lidas nos cards sem precisar abrir cada chat.
+// O "lido" fica salvo neste aparelho (localStorage).
+// ---------------------------------------------------------------------
+const CHAT_MAX = 1000;
+const chatReadKey = () => `chatRead:${myId()}`;
+const chatReadMap = () => { try { return JSON.parse(localStorage.getItem(chatReadKey()) || "{}"); } catch { return {}; } };
+const chatLastRead = (sid) => chatReadMap()[sid] || 0;
+function setChatRead(sid, ms) {
+  const m = chatReadMap();
+  if ((m[sid] || 0) >= ms) return;
+  m[sid] = ms;
+  localStorage.setItem(chatReadKey(), JSON.stringify(m));
+}
+const hasUnreadChat = (s) => !!s.lastMessageAt && s.lastMessageBy !== myId() && s.lastMessageAt > chatLastRead(s.id);
+const canDeleteMessage = (s, m) => m.uid === myId() || isAdmin() || (myRole() === "ministro" && s?.createdBy === myId());
+
+// Texto seguro com links clicáveis
+const linkify = (text) => esc(text).replace(/(https?:\/\/[^\s<]+)/g, (u) => `<a href="${u}" target="_blank" rel="noopener" class="underline break-all">${u}</a>`);
+const msgTime = (m) => new Date(m.at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+function msgDayLabel(ms) {
+  const iso = toISO(new Date(ms));
+  const t = todayISO();
+  if (iso === t) return "Hoje";
+  if (iso === addDays(t, -1)) return "Ontem";
+  return capitalize(fmtDate(iso, { weekday: "long", day: "2-digit", month: "long" }));
+}
+
+function chatSectionHTML(s) {
+  return `
+    <section id="chat" class="${UI.card} mt-5 flex flex-col overflow-hidden" data-chat data-no-print>
+      <div class="flex items-center justify-between gap-2 border-b border-slate-100 px-5 py-4 dark:border-slate-800">
+        <h2 class="flex items-center gap-2 text-lg font-bold text-slate-900 dark:text-white">${icon("chat", "h-5 w-5 text-brand-600")} Chat da escala</h2>
+        <span class="text-xs text-slate-400" data-chat-count></span>
+      </div>
+      <div data-chat-list class="thin-scroll h-[55vh] max-h-[32rem] min-h-[16rem] space-y-1 overflow-y-auto bg-slate-50/60 px-3 py-4 dark:bg-slate-950/40 sm:px-5">
+        <div class="grid h-full place-items-center"><div class="spinner"></div></div>
+      </div>
+      <form data-chat-form class="flex items-end gap-2 border-t border-slate-100 p-3 dark:border-slate-800">
+        <textarea data-chat-input rows="1" maxlength="${CHAT_MAX}" placeholder="Escreva uma mensagem…" class="${UI.input} max-h-36 min-h-[2.75rem] resize-none py-2.5" aria-label="Mensagem"></textarea>
+        <button type="submit" data-chat-send class="${UI.primary} h-11 w-11 shrink-0 !p-0" title="Enviar" aria-label="Enviar">${icon("send", "h-5 w-5")}</button>
+      </form>
+    </section>`;
+}
+
+const chat = {
+  sid: null, unsub: null, messages: [], el: null, loaded: false,
+
+  start(sid, root) {
+    this.stop();
+    this.sid = sid;
+    this.el = $("[data-chat]", root);
+    const q = query(collection(db, "schedules", sid, "messages"), orderBy("createdAt"), limitToLast(300));
+    this.unsub = onSnapshot(q, (snap) => {
+      this.loaded = true;
+      this.messages = snap.docs.map((d) => {
+        const x = d.data({ serverTimestamps: "estimate" });
+        return { id: d.id, ...x, at: x.createdAt?.toMillis ? x.createdAt.toMillis() : (x.clientAt || Date.now()) };
+      });
+      this.renderList();
+      this.markRead();
+    }, (err) => {
+      console.error("chat", err);
+      const list = $("[data-chat-list]", this.el);
+      if (list) list.innerHTML = `<p class="p-6 text-center text-sm text-rose-600">${err?.code === "permission-denied" ? "Sem permissão para ler o chat. Publique o firestore.rules atualizado no Console do Firebase." : "Não foi possível carregar o chat."}</p>`;
+    });
+    this.bindForm();
+  },
+
+  stop() {
+    this.unsub?.();
+    this.unsub = null; this.sid = null; this.el = null; this.messages = []; this.loaded = false;
+  },
+
+  markRead() {
+    if (!this.sid) return;
+    const last = this.messages.length ? this.messages[this.messages.length - 1].at : 0;
+    const s = scheduleById(this.sid);
+    setChatRead(this.sid, Math.max(last, s?.lastMessageAt || 0));
+    updateChatBadge();
+  },
+
+  renderList() {
+    const list = this.el && $("[data-chat-list]", this.el);
+    if (!list) return;
+    const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 120;
+    const s = scheduleById(this.sid);
+    const count = $("[data-chat-count]", this.el);
+    if (count) count.textContent = this.messages.length ? `${this.messages.length} mensage${this.messages.length === 1 ? "m" : "ns"}` : "";
+    if (!this.messages.length) {
+      list.innerHTML = `<div class="grid h-full place-items-center text-center"><div><p class="text-3xl">💬</p><p class="mt-2 text-sm font-semibold text-slate-600 dark:text-slate-300">Nenhuma mensagem ainda</p><p class="text-xs text-slate-400">Combine ensaios, tons e detalhes com a equipe.</p></div></div>`;
+      return;
+    }
+    let html = "", lastDay = "", prev = null;
+    for (const m of this.messages) {
+      const day = msgDayLabel(m.at);
+      if (day !== lastDay) {
+        html += `<div class="sticky top-0 z-[1] flex justify-center py-2"><span class="rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-slate-500 shadow-sm dark:bg-slate-800 dark:text-slate-300">${esc(day)}</span></div>`;
+        lastDay = day; prev = null;
+      }
+      const mine = m.uid === myId();
+      const grouped = prev && prev.uid === m.uid && m.at - prev.at < 5 * 60 * 1000;
+      const del = canDeleteMessage(s, m) ? `<button type="button" data-chat-del="${m.id}" class="shrink-0 self-center rounded-full p-1 text-slate-400 opacity-100 transition hover:text-rose-600 sm:opacity-0 sm:group-hover:opacity-100" title="Apagar mensagem" aria-label="Apagar mensagem">${icon("trash", "h-3.5 w-3.5")}</button>` : "";
+      html += `
+        <div class="group flex items-end gap-2 ${mine ? "flex-row-reverse" : ""} ${grouped ? "mt-0.5" : "mt-3"}">
+          ${mine ? "" : grouped ? `<span class="w-8 shrink-0"></span>` : avatar({ id: m.uid, name: m.name }, "h-8 w-8 text-[10px]")}
+          <div class="max-w-[78%] rounded-2xl px-3.5 py-2 text-sm shadow-sm ${mine ? "rounded-br-md bg-brand-600 text-white" : "rounded-bl-md bg-white text-slate-800 dark:bg-slate-800 dark:text-slate-100"}">
+            ${!mine && !grouped ? `<p class="mb-0.5 text-xs font-bold text-brand-700 dark:text-brand-300">${esc(m.name || "Membro")}</p>` : ""}
+            <p class="whitespace-pre-wrap break-words leading-snug">${linkify(m.text || "")}</p>
+            <p class="mt-0.5 text-right text-[10px] ${mine ? "text-white/70" : "text-slate-400"}">${msgTime(m)}</p>
+          </div>
+          ${del}
+        </div>`;
+      prev = m;
+    }
+    list.innerHTML = html;
+    $$("[data-chat-del]", list).forEach((b) => b.addEventListener("click", () => this.remove(b.dataset.chatDel)));
+    if (nearBottom || !this._scrolledOnce) { list.scrollTop = list.scrollHeight; this._scrolledOnce = true; }
+  },
+
+  bindForm() {
+    const form = $("[data-chat-form]", this.el);
+    const input = $("[data-chat-input]", this.el);
+    if (!form || !input) return;
+    this._scrolledOnce = false;
+    const grow = () => { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 144) + "px"; };
+    input.addEventListener("input", grow);
+    input.addEventListener("keydown", (e) => {
+      // Enter envia; Shift+Enter quebra linha (no celular o Enter quebra linha)
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing && window.matchMedia("(hover: hover)").matches) {
+        e.preventDefault(); form.requestSubmit();
+      }
+    });
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const text = input.value.trim();
+      if (!text) return;
+      if (text.length > CHAT_MAX) return toast(`A mensagem pode ter até ${CHAT_MAX} caracteres.`, "warning");
+      const sid = this.sid;
+      const now = Date.now();
+      const p = state.profile;
+      input.value = ""; grow(); input.focus();
+      try {
+        const batch = writeBatch(db);
+        batch.set(doc(collection(db, "schedules", sid, "messages")), {
+          text, uid: myId(), name: p.name, createdAt: serverTimestamp(), clientAt: now
+        });
+        batch.update(doc(db, "schedules", sid), {
+          messageCount: increment(1), lastMessageAt: now, lastMessageBy: myId(), lastMessageName: p.name
+        });
+        await batch.commit();
+        setChatRead(sid, now);
+      } catch (err) {
+        console.error(err);
+        if (!input.value) { input.value = text; grow(); }
+        toast("Mensagem não enviada: " + firebaseErrorMessage(err), "error");
+      }
+    });
+  },
+
+  async remove(mid) {
+    const sid = this.sid;
+    if (!(await confirmDialog("Apagar esta mensagem para todos?", { title: "Apagar mensagem", confirmText: "Apagar", danger: true }))) return;
+    try {
+      const batch = writeBatch(db);
+      batch.delete(doc(db, "schedules", sid, "messages", mid));
+      batch.update(doc(db, "schedules", sid), { messageCount: increment(-1) });
+      await batch.commit();
+    } catch (err) { toast(firebaseErrorMessage(err), "error"); }
+  }
+};
+
+// Bolinha de "mensagens novas" no menu Escalas (escalas futuras em que estou)
+function updateChatBadge() {
+  const today = todayISO();
+  const n = state.schedules.filter((s) => s.date >= today && isMine(s) && hasUnreadChat(s) && s.id !== chat.sid).length;
+  $$("[data-chat-badge]").forEach((el) => { el.textContent = n; el.classList.toggle("hidden", !n); });
+}
+
+// ---------------------------------------------------------------------
 // VIEW: Detalhe da Escala
 // ---------------------------------------------------------------------
 routes.escala = {
+  leave() { chat.stop(); },
+  // Atualizações dos dados só redesenham a parte principal: o chat (e o texto
+  // que está sendo digitado) fica intacto.
+  refresh(el) {
+    const main = $("[data-main]", el);
+    const s = scheduleById(state.currentView?.param);
+    if (!main || !s || chat.sid !== s.id) return this.render(el);
+    main.innerHTML = this.mainHTML(s);
+    chat.markRead();
+  },
   render(el, id) {
     id = id || state.currentView?.param;
     if (!state.loaded.schedules || !state.loaded.users) { el.innerHTML = loadingBlock(); return; }
@@ -1264,10 +1464,14 @@ routes.escala = {
       el.innerHTML = emptyState("🔎", "Escala não encontrada", "Ela pode ter sido excluída.", `<a href="#/escalas" class="${UI.secondary}">Voltar para escalas</a>`);
       return;
     }
+    el.innerHTML = `<div data-main>${this.mainHTML(s)}</div>${chatSectionHTML(s)}`;
+    chat.start(s.id, el);
+  },
+  mainHTML(s) {
     const creator = userById(s.createdBy);
     const groups = groupParticipants(s);
     const conflicts = (s.participants || []).filter((p) => unavailabilityFor(p.uid, s.date));
-    el.innerHTML = `
+    return `
       <a href="#/escalas" class="mb-4 inline-flex items-center gap-1 text-sm font-semibold text-slate-500 hover:text-brand-600">${icon("back", "h-4 w-4")} Escalas</a>
       <div class="${UI.card} overflow-hidden">
         <div class="flex flex-col gap-4 bg-gradient-to-br from-slate-50 to-white p-5 dark:from-slate-900 dark:to-slate-900 sm:flex-row sm:items-center sm:p-6">
@@ -1278,6 +1482,7 @@ routes.escala = {
             <p class="mt-1 text-xs text-slate-400">Criada por ${esc(creator?.name || s.createdByName || "—")}${s.updatedByName && s.updatedBy !== s.createdBy ? ` · editada por ${esc(s.updatedByName)}` : ""}</p>
           </div>
           <div class="flex flex-wrap gap-2" data-no-print>
+            <button data-action="goto-chat" class="${UI.secondary}" title="Chat da escala">${icon("chat", "h-4 w-4")}<span class="sm:hidden lg:inline">Chat</span>${s.messageCount ? `<span class="rounded-full bg-brand-600 px-1.5 text-[10px] font-bold leading-4 text-white">${s.messageCount}</span>` : ""}</button>
             <button data-action="share-schedule" data-id="${s.id}" class="${UI.secondary}" title="Compartilhar no WhatsApp">${icon("share", "h-4 w-4")}<span class="sm:hidden lg:inline">Compartilhar</span></button>
             ${can.editScheduleFull(s) ? `<button data-action="edit-schedule" data-id="${s.id}" class="${UI.secondary}">${icon("edit", "h-4 w-4")} Editar</button>` : ""}
             ${can.deleteSchedule(s) ? `<button data-action="delete-schedule" data-id="${s.id}" class="${UI.danger}" title="Excluir">${icon("trash", "h-4 w-4")}</button>` : ""}
@@ -2568,11 +2773,28 @@ const actions = {
   "edit-setlist": (d) => { const s = scheduleById(d.id); if (s) openSetlistEditor(s); },
   "edit-roteiro": (d) => { const s = scheduleById(d.id); if (s) openRoteiroEditor(s); },
   "share-schedule": (d) => { const s = scheduleById(d.id); if (s) shareSchedule(s); },
+  "goto-chat": () => {
+    const sec = $("#chat");
+    if (!sec) return;
+    sec.scrollIntoView({ behavior: "smooth", block: "start" });
+    setTimeout(() => $("[data-chat-input]", sec)?.focus({ preventScroll: true }), 400);
+  },
   "delete-schedule": async (d) => {
     const s = scheduleById(d.id);
     if (!s || !can.deleteSchedule(s)) return toast("Você só pode excluir escalas criadas por você.", "error");
     if (!(await confirmDialog(`Excluir a escala <b>${esc(s.title)}</b> de ${fmtDate(s.date)}? Esta ação não pode ser desfeita.`, { title: "Excluir escala", confirmText: "Excluir", danger: true }))) return;
-    try { await deleteDoc(doc(db, "schedules", s.id)); toast("Escala excluída."); location.hash = "#/escalas"; }
+    try {
+      // Apaga também as mensagens do chat (subcoleção não é apagada sozinha)
+      const msgs = await getDocs(collection(db, "schedules", s.id, "messages")).catch(() => null);
+      const refs = msgs ? msgs.docs.map((m) => m.ref) : [];
+      for (let i = 0; i < refs.length; i += 450) {
+        const b = writeBatch(db);
+        refs.slice(i, i + 450).forEach((r) => b.delete(r));
+        await b.commit();
+      }
+      await deleteDoc(doc(db, "schedules", s.id));
+      toast("Escala excluída."); location.hash = "#/escalas";
+    }
     catch (err) { toast(firebaseErrorMessage(err), "error"); }
   },
 

@@ -68,6 +68,17 @@ service cloud.firestore {
         .hasOnly(['songs', 'roteiro', 'updatedAt', 'updatedBy', 'updatedByName']);
     }
 
+    // Resumo do chat guardado na escala (contador e última mensagem)
+    function onlyChatFieldsChanged() {
+      let keys = request.resource.data.diff(resource.data).affectedKeys();
+      return keys.hasOnly(['messageCount', 'lastMessageAt', 'lastMessageBy', 'lastMessageName'])
+        && (!keys.hasAny(['lastMessageBy']) || request.resource.data.lastMessageBy == request.auth.uid);
+    }
+
+    function schedulePath(id) {
+      return /databases/$(database)/documents/schedules/$(id);
+    }
+
     // ---------------------------------------------------------------
     // META / BOOTSTRAP  -> garante que o PRIMEIRO usuário vire Admin
     // O documento meta/bootstrap é criado UMA ÚNICA VEZ, na mesma
@@ -183,10 +194,33 @@ service cloud.firestore {
             && resource.data.createdBy == request.auth.uid
             && request.resource.data.createdBy == resource.data.createdBy)
         // Qualquer membro (User/Ministro) pode alterar músicas e roteiro
-        || (isMember() && onlySetlistFieldsChanged());
+        || (isMember() && onlySetlistFieldsChanged())
+        // Qualquer membro atualiza o resumo do chat ao enviar/apagar mensagem
+        || (isMember() && onlyChatFieldsChanged());
 
       allow delete: if isAdmin()
         || (isMinistro() && resource.data.createdBy == request.auth.uid);
+
+      // -------------------------------------------------------------
+      // CHAT DA ESCALA (schedules/{id}/messages)
+      // Todos os membros leem e escrevem; cada um apaga as próprias
+      // mensagens; Admin e o Ministro criador da escala apagam qualquer uma.
+      // -------------------------------------------------------------
+      match /messages/{messageId} {
+        allow read: if isMember();
+        allow create: if isMember()
+          && exists(schedulePath(scheduleId))
+          && request.resource.data.keys().hasOnly(['text', 'uid', 'name', 'createdAt', 'clientAt'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 1000
+          && request.resource.data.createdAt == request.time;
+        allow update: if false;
+        allow delete: if isAdmin()
+          || (isMember() && resource.data.uid == request.auth.uid)
+          || (isMinistro() && get(schedulePath(scheduleId)).data.createdBy == request.auth.uid);
+      }
     }
 
     // ---------------------------------------------------------------
