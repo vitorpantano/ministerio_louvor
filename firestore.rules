@@ -36,10 +36,17 @@ service cloud.firestore {
     }
 
     // Membro com cadastro no Firestore e acesso ativo
+    // Membro com cadastro no Firestore, acesso ativo e APROVADO pelo Admin.
+    // Cadastros antigos (sem o campo status) contam como aprovados.
     function isMember() {
       return isSignedIn()
         && exists(userPath(request.auth.uid))
-        && me().get('active', true) == true;
+        && me().get('active', true) == true
+        && me().get('status', 'approved') == 'approved';
+    }
+
+    function approvedOnCreate() {
+      return request.resource.data.get('status', 'approved') == 'approved';
     }
 
     function role() {
@@ -99,10 +106,11 @@ service cloud.firestore {
       allow read: if (isSignedIn() && request.auth.uid == uid) || isMember();
 
       allow create: if isSignedIn() && validRole(request.resource.data.role) && (
-        // 1) Auto-cadastro comum: sempre como 'user' e ativo
+        // 1) Auto-cadastro comum: sempre como 'user', ativo e PENDENTE de aprovação
         (
           request.auth.uid == uid
           && request.resource.data.role == 'user'
+          && request.resource.data.status == 'pending'
           && request.resource.data.get('active', true) == true
           && request.resource.data.email == request.auth.token.email
           && validNewProfile()
@@ -113,6 +121,7 @@ service cloud.firestore {
           request.auth.uid == uid
           && request.resource.data.role == 'admin'
           && request.resource.data.email == request.auth.token.email
+          && approvedOnCreate()
           && validNewProfile()
           && !exists(bootstrapPath())
           && existsAfter(bootstrapPath())
@@ -131,6 +140,7 @@ service cloud.firestore {
           && request.resource.data.get('active', true) == true
           && exists(invitePath(myEmail()))
           && request.resource.data.role == get(invitePath(myEmail())).data.role
+          && approvedOnCreate()
           && validNewProfile()
         )
       );
@@ -143,7 +153,8 @@ service cloud.firestore {
           isMember()
           && request.auth.uid == uid
           && !request.resource.data.diff(resource.data).affectedKeys()
-                .hasAny(['role', 'email', 'active', 'createdAt'])
+                .hasAny(['role', 'email', 'active', 'createdAt', 'status',
+                         'approvedBy', 'approvedByName', 'approvedAt', 'rejectedBy', 'rejectedAt'])
         );
 
       allow delete: if isAdmin() && request.auth.uid != uid;

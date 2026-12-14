@@ -28,7 +28,7 @@ ministerio_louvor/
 
 | Coleção | Documento | Campos |
 |---|---|---|
-| `users` | `{uid}` (mesmo uid do Auth) | `name`, `email`, `phone`, `birthday` (`YYYY-MM-DD`), `role` (`admin` \| `ministro` \| `user`), `functions` (array: `Ministro`, `Vocalista`, `Backing vocal`, `Violão`, `Guitarra`, `Baixo`, `Teclado`, `Bateria`, `Cajon`, `Áudio`), `active` (bool), `createdAt` |
+| `users` | `{uid}` (mesmo uid do Auth) | `name`, `email`, `phone`, `birthday` (`YYYY-MM-DD`), `role` (`admin` \| `ministro` \| `user`), `status` (`pending` \| `approved` \| `rejected`; sem o campo = aprovado), `approvedBy`/`approvedAt`, `functions` (array: `Ministro`, `Vocalista`, `Backing vocal`, `Violão`, `Guitarra`, `Baixo`, `Teclado`, `Bateria`, `Cajon`, `Áudio`), `active` (bool), `createdAt` |
 | `songs` | auto-id | `title`, `artist`, `key` (tom padrão), `bpm` (number), `cifraUrl`, `youtubeUrl`, `extraUrl` + `extraLabel` (link adicional e seu nome), `tags` (array: `Celebração`, `Adoração`, `Abertura`, `Ceia`, `Oferta`…), `createdBy`, `createdByName`, `createdAt`, `updatedAt` |
 | `schedules/{id}/messages` | auto-id | **Chat da escala**: `text` (até 1000 caracteres), `uid`, `name`, `createdAt`, `clientAt`. A escala guarda o resumo `messageCount`, `lastMessageAt`, `lastMessageBy`, `lastMessageName` (contador e aviso de mensagens novas). |
 | `invites` | e-mail (minúsculo) | Recadastro de um e-mail que já tinha login: `name`, `email`, `phone`, `birthday`, `functions`, `role`, `createdBy`. É apagado quando o membro entra pela primeira vez. |
@@ -89,6 +89,7 @@ No primeiro login/cadastro, o app executa uma **transação**: se `meta/bootstra
 4. **Publique no GitHub Pages:** envie os arquivos para o repositório → *Settings → Pages → Build and deployment → Source: Deploy from a branch* → escolha a branch e a pasta `/ (root)` → *Save*. A URL será `https://<usuario>.github.io/<repositorio>/`.
    Em seguida, no Firebase: *Authentication → Configurações → Domínios autorizados → Adicionar domínio* → `<usuario>.github.io`.
 5. **Crie o primeiro Admin:** abra o site, clique em **Criar conta** e cadastre-se. **O primeiro usuário vira Admin automaticamente.** Depois, peça para a equipe se cadastrar (ou cadastre-os em *Membros → Novo membro*) e defina os perfis *Ministro*/*User* e as funções de cada um.
+6. **Aprovação de novos cadastros:** quem se cadastra pela tela **Criar conta** entra como *pendente* e não vê nenhum dado até um Admin aprovar. O Admin vê o aviso na tela de início e o contador no menu Membros, escolhe o perfil (Admin, Ministro ou User) e clica em **Aprovar** ou **Recusar**. Membros cadastrados pelo próprio Admin, ou recadastrados por convite, já entram aprovados. Quem já usava o sistema antes desta regra continua aprovado.
 
 ### Dicas
 - Para testar localmente: `python3 -m http.server 8080` na pasta do projeto e acesse `http://localhost:8080` (ES Modules não funcionam via `file://`).

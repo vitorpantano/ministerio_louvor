@@ -387,7 +387,12 @@ function syncThemeColor() {
 // Consultas derivadas do estado
 // ---------------------------------------------------------------------
 const userById = (id) => state.users.find((u) => u.id === id);
-const activeUsers = () => state.users.filter((u) => u.active !== false);
+// Aprovação de cadastro: "pending" (aguardando Admin), "rejected" (recusado)
+// ou "approved". Cadastros antigos, sem o campo, contam como aprovados.
+const userStatus = (u) => u?.status || "approved";
+const isApproved = (u) => userStatus(u) === "approved";
+const pendingUsers = () => state.users.filter((u) => userStatus(u) !== "approved");
+const activeUsers = () => state.users.filter((u) => u.active !== false && isApproved(u));
 const songById = (id) => state.songs.find((s) => s.id === id);
 // Links extras (YouTube e link adicional) vêm sempre da música do repertório
 // para que uma atualização no cadastro apareça em todas as escalas.
@@ -457,6 +462,9 @@ function scheduleConflicts() {
 function updateConflictBadge() {
   const n = can.seeConflicts() && allLoaded() ? scheduleConflicts().length : 0;
   $$("[data-conflict-badge]").forEach((el) => { el.textContent = n; el.classList.toggle("hidden", !n); });
+  // Admin: cadastros aguardando aprovação (menu Membros e "Mais" no celular)
+  const p = isAdmin() ? state.users.filter((u) => userStatus(u) === "pending").length : 0;
+  $$("[data-pending-badge]").forEach((el) => { el.textContent = p; el.classList.toggle("hidden", !p); });
 }
 
 // Eventos da agenda / escalas / indisponibilidades em um dia
@@ -525,6 +533,8 @@ async function ensureProfile(user) {
         functions: extra.functions || [],
         role: first ? "admin" : "user",
         active: true,
+        // O primeiro usuário (Admin) entra direto; os demais aguardam aprovação
+        status: first ? "approved" : "pending",
         createdAt: serverTimestamp()
       };
       tx.set(userRef, data);
@@ -558,6 +568,7 @@ async function acceptInvite(user) {
       functions: inv.functions || [],
       role: inv.role || "user",
       active: true,
+      status: "approved",
       createdAt: serverTimestamp(),
       createdBy: inv.createdBy || null
     });
@@ -605,12 +616,14 @@ function listenProfile(user) {
     state.pendingProfile = null;
     const prev = state.profile;
     state.profile = { id: snap.id, ...snap.data() };
-    if (state.profile.active === false) {
+    if (state.profile.active === false || !isApproved(state.profile)) {
       state.unsubs.forEach((u) => u()); state.unsubs = [];
       state.shellRendered = false;
-      renderBlocked();
+      if (state.profile.active === false) renderBlocked();
+      else renderAwaitingApproval(state.profile);
       return;
     }
+    if (prev && !isApproved(prev)) toast("Seu cadastro foi aprovado! Bem-vindo(a) ao ministério. 🙌", "success", 6000);
     if (!state.shellRendered) {
       renderShell();
       subscribeData();
@@ -822,6 +835,21 @@ function openForgotPassword(prefill = "") {
   });
 }
 
+/** Tela do cadastro que ainda não foi aprovado (ou foi recusado) pelo Admin. */
+function renderAwaitingApproval(p) {
+  const rejected = userStatus(p) === "rejected";
+  $("#app").innerHTML = authLayout(`
+    <div class="text-center">
+      <div class="text-4xl">${rejected ? "🚫" : "⏳"}</div>
+      <h2 class="mt-3 text-lg font-bold text-slate-900 dark:text-white">${rejected ? "Cadastro não aprovado" : "Cadastro em análise"}</h2>
+      <p class="mt-2 text-sm text-slate-600 dark:text-slate-300">${rejected
+        ? "Seu cadastro não foi aprovado pela liderança do ministério. Se achar que é um engano, fale com um administrador."
+        : `Olá, <b>${esc(firstName(p.name))}</b>! Seu cadastro foi recebido e está aguardando a aprovação de um administrador do ministério.`}</p>
+      ${rejected ? "" : `<p class="mt-3 text-xs text-slate-400">Esta tela atualiza sozinha assim que o acesso for liberado.</p>`}
+      <button class="${UI.secondary} mt-6 w-full" data-action="logout-now">Sair</button>
+    </div>`);
+}
+
 function renderBlocked() {
   $("#app").innerHTML = authLayout(`
     <div class="text-center">
@@ -852,7 +880,7 @@ function navItems() {
 function renderShell() {
   const p = state.profile;
   const side = navItems().map((n) => n.route
-    ? `<a href="#/${n.route}" data-nav="${n.route}" class="nav-link flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">${icon(n.icon)}<span class="flex-1">${n.label}</span>${n.route === "dashboard" ? `<span data-conflict-badge class="hidden rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}${n.route === "escalas" ? `<span data-chat-badge title="Escalas com mensagens novas" class="hidden rounded-full bg-brand-600 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}</a>`
+    ? `<a href="#/${n.route}" data-nav="${n.route}" class="nav-link flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">${icon(n.icon)}<span class="flex-1">${n.label}</span>${n.route === "dashboard" ? `<span data-conflict-badge class="hidden rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}${n.route === "escalas" ? `<span data-chat-badge title="Escalas com mensagens novas" class="hidden rounded-full bg-brand-600 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}${n.route === "membros" ? `<span data-pending-badge title="Cadastros aguardando aprovação" class="hidden rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}</a>`
     : `<button data-action="${n.action}" class="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">${icon(n.icon)}<span>${n.label}</span></button>`
   ).join("");
 
@@ -864,7 +892,7 @@ function renderShell() {
     { action: "more", label: "Mais", icon: "more" }
   ].map((n) => n.route
     ? `<a href="#/${n.route}" data-nav="${n.route}" class="nav-link relative flex flex-col items-center gap-0.5 rounded-xl py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400"><span class="nav-pill">${icon(n.icon, "h-6 w-6")}</span><span class="nav-label">${n.label}</span>${n.route === "dashboard" ? `<span data-conflict-badge class="absolute right-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-rose-600 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white"></span>` : ""}${n.route === "escalas" ? `<span data-chat-badge class="absolute right-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-brand-600 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white ring-2 ring-white dark:ring-slate-900"></span>` : ""}</a>`
-    : `<button data-action="${n.action}" ${n.action === "more" ? 'data-nav-more' : ""} class="flex flex-col items-center gap-0.5 rounded-xl py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400"><span class="nav-pill">${icon(n.icon, "h-6 w-6")}</span><span class="nav-label">${n.label}</span></button>`
+    : `<button data-action="${n.action}" ${n.action === "more" ? 'data-nav-more' : ""} class="relative flex flex-col items-center gap-0.5 rounded-xl py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400"><span class="nav-pill">${icon(n.icon, "h-6 w-6")}</span><span class="nav-label">${n.label}</span>${n.action === "more" ? `<span data-pending-badge class="absolute right-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-amber-500 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white ring-2 ring-white dark:ring-slate-900"></span>` : ""}</button>`
   ).join("");
 
   $("#app").innerHTML = `
@@ -943,6 +971,7 @@ function openMoreMenu() {
           <a href="#/${i.route}" data-go class="flex items-center gap-3 rounded-2xl p-3 hover:bg-slate-50 dark:hover:bg-slate-800">
             <span class="grid h-10 w-10 place-items-center rounded-xl bg-brand-50 text-brand-600 dark:bg-brand-500/10 dark:text-brand-300">${icon(i.icon)}</span>
             <span class="flex-1"><span class="block text-sm font-semibold text-slate-800 dark:text-slate-100">${i.label}</span><span class="block text-xs text-slate-500">${i.desc}</span></span>
+            ${i.route === "membros" ? `<span data-pending-badge class="hidden rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}
             ${icon("chevron", "h-4 w-4 text-slate-400")}
           </a>`).join("")}
         <button data-go data-action="theme" class="flex w-full items-center gap-3 rounded-2xl p-3 hover:bg-slate-50 dark:hover:bg-slate-800">
@@ -1089,7 +1118,14 @@ routes.dashboard = {
     const conflicts = can.seeConflicts() ? scheduleConflicts() : [];
     const nextEvents = state.events.filter((e) => e.date >= today).slice(0, 4);
 
+    const pendingCount = isAdmin() ? state.users.filter((u) => userStatus(u) === "pending").length : 0;
     el.innerHTML = `
+      ${pendingCount ? `
+        <a href="#/membros" class="mb-4 flex items-center gap-3 rounded-2xl border-2 border-amber-300 bg-amber-50 px-4 py-3 text-amber-900 transition hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200" role="status">
+          <span class="text-2xl">🛡️</span>
+          <span class="min-w-0 flex-1"><b>${pendingCount} novo${pendingCount > 1 ? "s" : ""} cadastro${pendingCount > 1 ? "s" : ""} aguardando aprovação</b><span class="block text-xs opacity-80">Toque para revisar em Membros</span></span>
+          ${icon("chevron", "h-5 w-5 shrink-0")}
+        </a>` : ""}
       ${conflicts.length ? `
         <section class="mb-6 overflow-hidden rounded-3xl border-2 border-rose-300 bg-rose-50 shadow-lg shadow-rose-500/10 dark:border-rose-500/50 dark:bg-rose-500/10" role="alert">
           <div class="flex items-center gap-3 bg-rose-600 px-5 py-3 text-white">
@@ -2189,10 +2225,39 @@ routes.membros = {
     const q = norm(f.q);
     const today = todayISO();
     const items = state.users.filter((u) =>
-      (isAdmin() || u.active !== false) &&
+      (isAdmin() || u.active !== false) && isApproved(u) &&
       (!q || norm(`${u.name} ${u.email} ${u.phone}`).includes(q)) &&
       (!f.fn || (u.functions || []).includes(f.fn)));
     const invites = isAdmin() ? state.invites.filter((i) => !q || norm(`${i.name} ${i.email}`).includes(q)) : [];
+    const pend = isAdmin() ? pendingUsers().filter((u) => !q || norm(`${u.name} ${u.email}`).includes(q))
+      .sort((a, b) => (userStatus(a) === "pending" ? 0 : 1) - (userStatus(b) === "pending" ? 0 : 1) || byName(a, b)) : [];
+    const pendingHTML = pend.length ? `
+      <div class="mb-5 rounded-2xl border-2 border-brand-200 bg-brand-50 p-4 dark:border-brand-500/30 dark:bg-brand-500/10" data-pending>
+        ${(() => { const n = pend.filter((u) => userStatus(u) === "pending").length;
+          return `<p class="text-sm font-bold text-brand-800 dark:text-brand-200">${n ? `🛡️ Novos cadastros aguardando aprovação (${n})` : "🚫 Cadastros recusados"}</p>`; })()}
+        <p class="mt-0.5 text-xs text-brand-700/80 dark:text-brand-200/80">Só quem for aprovado consegue ver escalas, membros e repertório.</p>
+        <ul class="mt-3 space-y-2">${pend.map((u) => {
+          const rej = userStatus(u) === "rejected";
+          return `
+          <li class="flex flex-wrap items-center gap-3 rounded-xl bg-white/90 p-3 dark:bg-slate-900/70 ${rej ? "opacity-70" : ""}">
+            ${avatar(u, "h-10 w-10 text-xs")}
+            <div class="min-w-0 flex-1">
+              <p class="flex flex-wrap items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-white">${esc(u.name)}${rej ? `<span class="${UI.chip} bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">Recusado</span>` : ""}</p>
+              <p class="truncate text-xs text-slate-500">${esc(u.email || "")}${u.phone ? ` · ${esc(u.phone)}` : ""}${u.birthday ? ` · 🎂 ${esc(fmtDate(u.birthday, { day: "2-digit", month: "2-digit" }))}` : ""}</p>
+              <div class="mt-1 flex flex-wrap gap-1">${(u.functions || []).map(fnBadge).join("")}</div>
+            </div>
+            <div class="flex w-full flex-wrap justify-end gap-2 sm:w-auto">
+              <select data-approve-role="${u.id}" class="${UI.input} !w-auto !py-1.5 text-xs" title="Perfil de acesso">
+                ${Object.entries(ROLES).map(([k, r]) => `<option value="${k}" ${k === (u.role || "user") ? "selected" : ""}>${r.label}</option>`).join("")}
+              </select>
+              <button data-action="approve-member" data-id="${u.id}" class="${UI.btn} bg-emerald-600 px-3 py-1.5 text-xs text-white hover:bg-emerald-700">${icon("check", "h-4 w-4")} Aprovar</button>
+              ${rej
+                ? `<button data-action="delete-member" data-id="${u.id}" class="${UI.danger} px-3 py-1.5 text-xs" title="Excluir">${icon("trash", "h-4 w-4")}</button>`
+                : `<button data-action="reject-member" data-id="${u.id}" class="${UI.secondary} px-3 py-1.5 text-xs">Recusar</button>`}
+            </div>
+          </li>`;
+        }).join("")}</ul>
+      </div>` : "";
     const invitesHTML = invites.length ? `
       <div class="mb-5 rounded-2xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-500/30 dark:bg-amber-500/10">
         <p class="text-sm font-bold text-amber-800 dark:text-amber-300">⏳ Aguardando primeiro acesso (${invites.length})</p>
@@ -2205,8 +2270,8 @@ routes.membros = {
             <button data-action="cancel-invite" data-email="${esc(i.email)}" class="${UI.iconBtn} hover:!text-rose-600" title="Cancelar">${icon("x", "h-4 w-4")}</button>
           </li>`).join("")}</ul>
       </div>` : "";
-    if (!items.length) { list.innerHTML = invitesHTML + emptyState("👥", "Nenhum membro encontrado"); return; }
-    list.innerHTML = `${invitesHTML}<p class="mb-3 text-xs font-medium text-slate-400">${items.length} membro(s)</p>
+    if (!items.length) { list.innerHTML = pendingHTML + invitesHTML + emptyState("👥", "Nenhum membro encontrado"); return; }
+    list.innerHTML = `${pendingHTML}${invitesHTML}<p class="mb-3 text-xs font-medium text-slate-400">${items.length} membro(s)</p>
       <div class="grid gap-3 md:grid-cols-2">${items.map((u) => {
         const wa = waLink(u.phone);
         const un = unavailabilityFor(u.id, today);
@@ -2344,7 +2409,7 @@ function openMemberForm(existing = null) {
           }
           try {
             const uid = await createAuthAccount(email, password);
-            await setDoc(doc(db, "users", uid), { ...data, email, role, active: true, createdAt: serverTimestamp(), createdBy: myId() });
+            await setDoc(doc(db, "users", uid), { ...data, email, role, active: true, status: "approved", createdAt: serverTimestamp(), createdBy: myId() });
           } catch (err) {
             if (err?.code !== "auth/email-already-in-use") throw err;
             // O e-mail ainda tem login no Firebase Auth (membro excluído antes).
@@ -2839,6 +2904,22 @@ const actions = {
     const activate = u.active === false;
     if (!(await confirmDialog(`${activate ? "Reativar" : "Desativar"} o acesso de <b>${esc(u.name)}</b>?`, { confirmText: activate ? "Reativar" : "Desativar", danger: !activate }))) return;
     try { await updateDoc(doc(db, "users", u.id), { active: activate }); toast(activate ? "Acesso reativado." : "Acesso desativado."); }
+    catch (err) { toast(firebaseErrorMessage(err), "error"); }
+  },
+  "approve-member": async (d, btn) => {
+    const u = userById(d.id);
+    if (!u || !isAdmin()) return;
+    const role = $(`[data-approve-role="${d.id}"]`)?.value || u.role || "user";
+    try {
+      await withBusy(btn, () => updateDoc(doc(db, "users", u.id), { status: "approved", role, active: true, approvedBy: myId(), approvedByName: state.profile.name, approvedAt: serverTimestamp() }));
+      toast(`${firstName(u.name)} foi aprovado(a) como ${ROLES[role]?.label || role}. ✅`);
+    } catch (err) { toast(firebaseErrorMessage(err), "error"); }
+  },
+  "reject-member": async (d) => {
+    const u = userById(d.id);
+    if (!u || !isAdmin()) return;
+    if (!(await confirmDialog(`Recusar o cadastro de <b>${esc(u.name)}</b> (${esc(u.email || "")})?<br><br><span class="text-xs">A pessoa continua sem acesso. Depois você pode aprovar ou excluir o cadastro.</span>`, { title: "Recusar cadastro", confirmText: "Recusar", danger: true }))) return;
+    try { await updateDoc(doc(db, "users", u.id), { status: "rejected", rejectedBy: myId(), rejectedAt: serverTimestamp() }); toast("Cadastro recusado."); }
     catch (err) { toast(firebaseErrorMessage(err), "error"); }
   },
   "resend-invite": async (d) => {
