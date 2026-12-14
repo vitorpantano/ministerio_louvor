@@ -2027,7 +2027,7 @@ routes.repertorio = {
         </div>
         <select data-key class="${UI.input} sm:w-40"><option value="">Todos os tons</option></select>
       </div>
-      <div class="no-scrollbar mb-5 flex gap-2 overflow-x-auto pb-1" data-tags></div>
+      <div class="no-scrollbar mb-5 flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible" data-tags></div>
       <div data-list></div>`;
     $("[data-q]", el).addEventListener("input", debounce((e) => { f.q = e.target.value; this.refresh(el); }, 150));
     $("[data-key]", el).addEventListener("change", (e) => { f.key = e.target.value; this.refresh(el); });
@@ -2172,7 +2172,7 @@ routes.membros = {
         <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400">${icon("search", "h-4 w-4")}</span>
         <input data-q type="search" value="${esc(f.q)}" placeholder="Buscar membro…" class="${UI.input} pl-10">
       </div>
-      <div class="no-scrollbar mb-5 flex gap-2 overflow-x-auto pb-1">
+      <div class="no-scrollbar mb-5 flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible">
         <button data-fn="" class="${UI.pill(!f.fn)}">Todos</button>
         ${FUNCTIONS.map((fn) => `<button data-fn="${esc(fn)}" class="${UI.pill(f.fn === fn)}">${FUNCTION_STYLE[fn].icon} ${esc(fn)}</button>`).join("")}
       </div>
