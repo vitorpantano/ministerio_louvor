@@ -10,7 +10,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
   collection, doc, onSnapshot, addDoc, setDoc, updateDoc, deleteDoc,
-  runTransaction, serverTimestamp
+  runTransaction, serverTimestamp, writeBatch
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { Metronome, MetronomePanel } from "./metronome.js";
 
@@ -18,6 +18,9 @@ import { Metronome, MetronomePanel } from "./metronome.js";
 // Constantes
 // ---------------------------------------------------------------------
 const APP_NAME = "Louvor BDN Sorocaba";
+// Logo oficial: salve o arquivo em assets/logo-bdn.png (PNG/SVG quadrado, fundo
+// transparente ou branco). Enquanto o arquivo não existir, o ícone ❄ é exibido.
+const LOGO_SRC = "assets/logo-bdn.png";
 
 const ROLES = {
   admin: { label: "Admin", cls: "bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300" },
@@ -58,6 +61,17 @@ const MUSIC_KEYS = [
 
 const SCHEDULE_TITLES = ["Culto de Domingo - Manhã", "Culto de Domingo - Noite", "Quinta-feira", "Culto de Jovens", "Ensaio", "Evento Especial", "Conferência"];
 
+const EVENT_TYPES = {
+  "Culto": { dot: "bg-brand-500", cls: "bg-brand-100 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300" },
+  "Evento": { dot: "bg-amber-500", cls: "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300" },
+  "Ensaio": { dot: "bg-sky-500", cls: "bg-sky-100 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300" },
+  "Conferência": { dot: "bg-fuchsia-500", cls: "bg-fuchsia-100 text-fuchsia-700 dark:bg-fuchsia-500/15 dark:text-fuchsia-300" },
+  "Reunião": { dot: "bg-emerald-500", cls: "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300" },
+  "Outro": { dot: "bg-slate-400", cls: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300" }
+};
+
+const WEEKDAYS = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+
 const ROTEIRO_TEMPLATE =
 `18:00 - Passagem de som
 18:40 - Oração com a equipe
@@ -66,6 +80,8 @@ const ROTEIRO_TEMPLATE =
 19:40 - Avisos e Oferta
 20:00 - Palavra
 21:00 - Apelo / Ministração final`;
+
+function todayISOInit() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
 
 // ---------------------------------------------------------------------
 // Estado global
@@ -77,18 +93,22 @@ const state = {
   songs: [],
   schedules: [],
   unavail: [],
-  loaded: { users: false, songs: false, schedules: false, unavail: false },
+  events: [],
+  loaded: { users: false, songs: false, schedules: false, unavail: false, events: false },
   unsubs: [],
   profileUnsub: null,
   pendingProfile: null,
   ensuring: null,
   shellRendered: false,
   currentView: null,
+  pendingBlocks: new Set(),
   filters: {
     escalas: { scope: "all", when: "upcoming", q: "" },
     repertorio: { q: "", key: "", tag: "" },
     membros: { q: "", fn: "" },
-    relatorios: { preset: "90", start: "", end: "", minister: "" }
+    relatorios: { preset: "90", start: "", end: "", minister: "", rankSort: "desc" },
+    agenda: { ym: todayISOInit().slice(0, 7), selected: todayISOInit() },
+    indisp: { ym: todayISOInit().slice(0, 7), period: "month", q: "", target: null }
   }
 };
 
@@ -120,12 +140,22 @@ const byName = (a, b) => String(a.name || "").localeCompare(String(b.name || "")
 const scheduleKey = (s) => `${s.date || ""} ${s.time || "00:00"}`;
 const bySchedAsc = (a, b) => scheduleKey(a).localeCompare(scheduleKey(b));
 const bySchedDesc = (a, b) => scheduleKey(b).localeCompare(scheduleKey(a));
+const lastDayOfMonth = (ym) => { const [y, m] = ym.split("-").map(Number); return `${ym}-${pad(new Date(y, m, 0).getDate())}`; };
+const shiftMonth = (ym, n) => { const [y, m] = ym.split("-").map(Number); const d = new Date(y, m - 1 + n, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
+const daysBetween = (a, b) => Math.round((parseISO(b) - parseISO(a)) / 86400000);
 const daysUntil = (iso) => Math.round((parseISO(iso) - parseISO(todayISO())) / 86400000);
 
 const AVATAR_COLORS = ["bg-violet-500", "bg-sky-500", "bg-emerald-500", "bg-amber-500", "bg-rose-500", "bg-indigo-500", "bg-teal-500", "bg-fuchsia-500", "bg-orange-500"];
 const avatarColor = (seed) => { let h = 0; for (const c of String(seed)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return AVATAR_COLORS[h % AVATAR_COLORS.length]; };
 const avatar = (user, size = "h-9 w-9 text-xs") =>
   `<span class="${size} ${avatarColor(user?.id || user?.uid || user?.name)} inline-flex shrink-0 items-center justify-center rounded-full font-bold text-white ring-2 ring-white dark:ring-slate-900">${esc(initials(user?.name))}</span>`;
+
+// Logo: mostra a imagem oficial se existir em assets/, senão o ícone ❄
+const logoMark = (box = "h-10 w-10 rounded-2xl", text = "text-xl") =>
+  `<span class="${box} relative grid shrink-0 place-items-center overflow-hidden bg-gradient-to-br from-brand-500 to-brand-700 ${text} text-white shadow-lg shadow-brand-600/30">
+     <span aria-hidden="true">❄</span>
+     <img src="${LOGO_SRC}" alt="Bola de Neve" class="absolute inset-0 h-full w-full bg-white object-contain p-1" onerror="this.remove()">
+   </span>`;
 
 const phoneDigits = (p) => String(p || "").replace(/\D/g, "");
 const waLink = (phone, text = "") => {
@@ -164,7 +194,10 @@ const can = {
   editSong: (song) => isAdmin() || (isMinistro() && song?.createdBy === myId()),
   deleteSong: () => isAdmin(),
   viewReports: () => isAdmin() || isMinistro(),
-  manageUnavail: (u) => isAdmin() || u?.userId === myId()
+  manageUnavail: (u) => isAdmin() || u?.userId === myId(),
+  createEvent: () => isAdmin() || isMinistro(),
+  editEvent: (e) => isAdmin() || (isMinistro() && e?.createdBy === myId()),
+  seeConflicts: () => isAdmin() || isMinistro()
 };
 
 // ---------------------------------------------------------------------
@@ -172,6 +205,7 @@ const can = {
 // ---------------------------------------------------------------------
 const ICONS = {
   home: "m2.25 12 8.954-8.955a1.126 1.126 0 0 1 1.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75M8.25 21h8.25",
+  agenda: "M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 0 1 2.25-2.25h13.5A2.25 2.25 0 0 1 21 7.5v11.25m-18 0A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75m-18 0v-7.5A2.25 2.25 0 0 1 5.25 9h13.5A2.25 2.25 0 0 1 21 11.25v7.5m-9-6h.008v.008H12v-.008ZM12 15h.008v.008H12V15Zm0 2.25h.008v.008H12v-.008ZM9.75 15h.008v.008H9.75V15Zm0 2.25h.008v.008H9.75v-.008ZM7.5 15h.008v.008H7.5V15Zm0 2.25h.008v.008H7.5v-.008Zm6.75-4.5h.008v.008h-.008v-.008Zm0 2.25h.008v.008h-.008V15Zm0 2.25h.008v.008h-.008v-.008Zm2.25-4.5h.008v.008H16.5v-.008Zm0 2.25h.008v.008H16.5V15Z",
   calendar: "M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 0 1 2.25-2.25h13.5A2.25 2.25 0 0 1 21 7.5v11.25m-18 0A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75m-18 0v-7.5A2.25 2.25 0 0 1 5.25 9h13.5A2.25 2.25 0 0 1 21 11.25v7.5",
   music: "m9 9 10.5-3m0 6.553v3.75a2.25 2.25 0 0 1-1.632 2.163l-1.32.377a1.803 1.803 0 1 1-.99-3.467l2.31-.66a2.25 2.25 0 0 0 1.632-2.163Zm0 0V2.25L9 5.25v10.303m0 0v3.75a2.25 2.25 0 0 1-1.632 2.163l-1.32.377a1.803 1.803 0 0 1-.99-3.467l2.31-.66A2.25 2.25 0 0 0 9 15.553Z",
   metronome: "M12 6v6l3.5 3.5M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
@@ -380,6 +414,69 @@ function computeSongStats(schedules) {
 }
 function pastSchedules() { const t = todayISO(); return state.schedules.filter((s) => s.date <= t); }
 
+/**
+ * Conflitos de data: escalas futuras (a partir de hoje) em que um participante
+ * marcou indisponibilidade. Some sozinho quando a escala é ajustada ou a data liberada.
+ */
+function scheduleConflicts() {
+  const today = todayISO();
+  const out = [];
+  for (const s of state.schedules) {
+    if (s.date < today) continue;
+    const seen = new Set();
+    for (const p of s.participants || []) {
+      if (seen.has(p.uid)) continue;
+      seen.add(p.uid);
+      if (unavailabilityFor(p.uid, s.date)) {
+        out.push({ s, uid: p.uid, name: p.name, fns: (s.participants || []).filter((x) => x.uid === p.uid).map((x) => x.function) });
+      }
+    }
+  }
+  return out.sort((a, b) => bySchedAsc(a.s, b.s));
+}
+
+function updateConflictBadge() {
+  const n = can.seeConflicts() && allLoaded() ? scheduleConflicts().length : 0;
+  $$("[data-conflict-badge]").forEach((el) => { el.textContent = n; el.classList.toggle("hidden", !n); });
+}
+
+// Eventos da agenda / escalas / indisponibilidades em um dia
+const eventsOn = (iso) => state.events.filter((e) => e.date === iso);
+const schedulesOn = (iso) => state.schedules.filter((s) => s.date === iso).sort(bySchedAsc);
+
+/**
+ * Calendário mensal reutilizável.
+ * cellFn(iso) deve retornar o HTML interno do dia (um <button> ou <div>).
+ */
+function calendarHTML(ym, cellFn) {
+  const [y, m] = ym.split("-").map(Number);
+  const startDow = new Date(y, m - 1, 1).getDay();
+  const days = new Date(y, m, 0).getDate();
+  const cells = [];
+  for (let i = 0; i < startDow; i++) cells.push(null);
+  for (let d = 1; d <= days; d++) cells.push(`${ym}-${pad(d)}`);
+  while (cells.length % 7) cells.push(null);
+  return `
+    <div class="mb-3 flex items-center justify-between gap-2">
+      <button type="button" data-cal-nav="-1" class="${UI.iconBtn}" aria-label="Mês anterior">${icon("back", "h-5 w-5")}</button>
+      <div class="flex items-center gap-2">
+        <h3 class="text-base font-bold text-slate-900 dark:text-white">${esc(capitalize(fmtMonthYear(ym + "-01")))}</h3>
+        ${ym !== todayISO().slice(0, 7) ? `<button type="button" data-cal-nav="0" class="rounded-lg bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">Hoje</button>` : ""}
+      </div>
+      <button type="button" data-cal-nav="1" class="${UI.iconBtn}" aria-label="Próximo mês">${icon("chevron", "h-5 w-5")}</button>
+    </div>
+    <div class="grid grid-cols-7 gap-1 text-center text-[11px] font-bold uppercase tracking-wide text-slate-400">${WEEKDAYS.map((w) => `<div class="py-1">${w}</div>`).join("")}</div>
+    <div class="grid grid-cols-7 gap-1">${cells.map((iso) => iso ? cellFn(iso) : `<div></div>`).join("")}</div>`;
+}
+
+function bindCalendarNav(root, getYm, setYm, rerender) {
+  $$("[data-cal-nav]", root).forEach((b) => b.addEventListener("click", () => {
+    const n = Number(b.dataset.calNav);
+    setYm(n === 0 ? todayISO().slice(0, 7) : shiftMonth(getYm(), n));
+    rerender();
+  }));
+}
+
 // ---------------------------------------------------------------------
 // Autenticação e bootstrap do perfil
 // ---------------------------------------------------------------------
@@ -431,14 +528,28 @@ function stopSubscriptions() {
 
 function resetState() {
   state.profile = null;
-  state.users = []; state.songs = []; state.schedules = []; state.unavail = [];
-  state.loaded = { users: false, songs: false, schedules: false, unavail: false };
+  state.users = []; state.songs = []; state.schedules = []; state.unavail = []; state.events = [];
+  state.loaded = { users: false, songs: false, schedules: false, unavail: false, events: false };
   state.shellRendered = false;
 }
 
 function listenProfile(user) {
   state.profileUnsub = onSnapshot(doc(db, "users", user.uid), async (snap) => {
-    if (!snap.exists()) { await ensureProfile(user); return; }
+    if (!snap.exists()) {
+      // 1) Cadastro excluído pelo Admin enquanto o membro estava logado -> sai
+      if (state.profile) {
+        toast("Seu cadastro foi removido do ministério. Para voltar, faça um novo cadastro.", "warning", 7000);
+        stopSubscriptions();
+        await signOut(auth);
+        return;
+      }
+      // 2) Cadastro em andamento (tela "Criar conta")
+      if (state.pendingProfile) { await ensureProfile(user); return; }
+      // 3) Login existe mas não há cadastro (ex.: membro excluído que voltou)
+      renderCompleteProfile(user);
+      return;
+    }
+    state.pendingProfile = null;
     const prev = state.profile;
     state.profile = { id: snap.id, ...snap.data() };
     if (state.profile.active === false) {
@@ -471,6 +582,7 @@ function subscribeData() {
   sub("songs", "songs", (a) => a.sort((x, y) => String(x.title).localeCompare(String(y.title), "pt-BR")));
   sub("schedules", "schedules", (a) => a.sort(bySchedAsc));
   sub("unavailability", "unavail", (a) => a.sort((x, y) => String(x.start).localeCompare(String(y.start))));
+  sub("events", "events", (a) => a.sort((x, y) => `${x.date} ${x.time || ""}`.localeCompare(`${y.date} ${y.time || ""}`)));
 }
 
 let refreshQueued = false;
@@ -483,6 +595,7 @@ function scheduleRefresh() {
     const el = $("#view");
     if (!v || !el) return;
     if (v.refresh) v.refresh(el); else v.render(el);
+    updateConflictBadge();
   });
 }
 
@@ -496,7 +609,7 @@ function authLayout(inner) {
     <div class="pointer-events-none absolute -bottom-32 -right-20 h-96 w-96 rounded-full bg-indigo-300/20 blur-3xl"></div>
     <div class="relative w-full max-w-md">
       <div class="mb-6 text-center text-white">
-        <div class="mx-auto mb-3 grid h-16 w-16 place-items-center rounded-3xl bg-white/15 text-3xl shadow-lg ring-1 ring-white/30 backdrop-blur">❄</div>
+        <div class="mb-3 flex justify-center">${logoMark("h-20 w-20 rounded-3xl ring-4 ring-white/30", "text-3xl")}</div>
         <h1 class="text-2xl font-extrabold tracking-tight">Ministério de Louvor</h1>
         <p class="text-sm text-white/80">Bola de Neve · Sorocaba</p>
       </div>
@@ -575,9 +688,49 @@ function renderLogin(mode = "login") {
         }
       });
     } catch (err) {
+      if (!isLogin && err?.code === "auth/email-already-in-use") {
+        // E-mail já tem login no Firebase Auth (ex.: membro excluído que voltou ao
+        // ministério). Se a senha confere, o cadastro é refeito com os novos dados.
+        try {
+          await withBusy(btn, () => signInWithEmailAndPassword(auth, email, password));
+          toast("Bem-vindo(a) de volta! Seu cadastro foi refeito.", "success", 5000);
+          return;
+        } catch {
+          state.pendingProfile = null;
+          toast("Este e-mail já tem um login. Se você já fez parte do ministério, use \"Esqueci minha senha\" na aba Entrar, redefina a senha e entre: o sistema vai pedir para completar seu cadastro.", "warning", 9000);
+          return;
+        }
+      }
       state.pendingProfile = null;
       toast(firebaseErrorMessage(err), "error");
     }
+  });
+}
+
+/** Tela exibida quando o login existe mas o cadastro foi excluído (ou nunca foi criado). */
+function renderCompleteProfile(user) {
+  $("#app").innerHTML = authLayout(`
+    <h2 class="text-lg font-bold text-slate-900 dark:text-white">Complete seu cadastro</h2>
+    <p class="mt-1 text-sm text-slate-500">Não encontramos seu cadastro no ministério (${esc(user.email)}). Preencha os dados abaixo para se cadastrar novamente.</p>
+    <form id="completeForm" class="mt-5 space-y-4" novalidate>
+      <div><label class="${UI.label}">Nome completo *</label><input name="name" required class="${UI.input}" value="${esc(user.displayName || "")}"></div>
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="${UI.label}">Telefone (WhatsApp)</label><input name="phone" type="tel" class="${UI.input}" placeholder="(15) 99999-9999"></div>
+        <div><label class="${UI.label}">Aniversário *</label><input name="birthday" type="date" required max="${todayISO()}" class="${UI.input}"></div>
+      </div>
+      <div><label class="${UI.label}">Funções no ministério * <span class="normal-case font-normal">(selecione ao menos uma)</span></label>${functionChipsHTML()}</div>
+      <button type="submit" class="${UI.primary} w-full py-3">Concluir cadastro</button>
+      <button type="button" data-action="logout-now" class="w-full text-center text-sm font-medium text-slate-500 hover:underline">Sair</button>
+    </form>`);
+  $("#completeForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const extra = { name: f.name.value.trim(), phone: f.phone.value.trim(), birthday: f.birthday.value || "", functions: $$("input[name=functions]:checked", f).map((i) => i.value) };
+    if (!extra.name) return toast("Informe seu nome.", "warning");
+    const invalid = validateMemberData(extra, true);
+    if (invalid) return toast(invalid, "warning");
+    state.pendingProfile = extra;
+    await withBusy(f.querySelector("button[type=submit]"), () => ensureProfile(user));
   });
 }
 
@@ -615,6 +768,7 @@ function navItems() {
   return [
     { route: "dashboard", label: "Início", icon: "home" },
     { route: "escalas", label: "Escalas", icon: "calendar" },
+    { route: "agenda", label: "Agenda da igreja", icon: "agenda" },
     { route: "repertorio", label: "Repertório", icon: "music" },
     { action: "metronome", label: "Metrônomo", icon: "metronome" },
     { route: "indisponibilidade", label: "Indisponibilidade", icon: "block" },
@@ -627,7 +781,7 @@ function navItems() {
 function renderShell() {
   const p = state.profile;
   const side = navItems().map((n) => n.route
-    ? `<a href="#/${n.route}" data-nav="${n.route}" class="nav-link flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">${icon(n.icon)}<span>${n.label}</span></a>`
+    ? `<a href="#/${n.route}" data-nav="${n.route}" class="nav-link flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">${icon(n.icon)}<span class="flex-1">${n.label}</span>${n.route === "dashboard" ? `<span data-conflict-badge class="hidden rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}</a>`
     : `<button data-action="${n.action}" class="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">${icon(n.icon)}<span>${n.label}</span></button>`
   ).join("");
 
@@ -638,7 +792,7 @@ function renderShell() {
     { action: "metronome", label: "Metrônomo", icon: "metronome" },
     { action: "more", label: "Mais", icon: "more" }
   ].map((n) => n.route
-    ? `<a href="#/${n.route}" data-nav="${n.route}" class="nav-link flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">${icon(n.icon, "h-6 w-6")}<span>${n.label}</span></a>`
+    ? `<a href="#/${n.route}" data-nav="${n.route}" class="nav-link relative flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">${icon(n.icon, "h-6 w-6")}<span>${n.label}</span>${n.route === "dashboard" ? `<span data-conflict-badge class="absolute right-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-rose-600 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white"></span>` : ""}</a>`
     : `<button data-action="${n.action}" ${n.action === "more" ? 'data-nav-more' : ""} class="flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">${icon(n.icon, "h-6 w-6")}<span>${n.label}</span></button>`
   ).join("");
 
@@ -646,7 +800,7 @@ function renderShell() {
   <div class="min-h-screen">
     <aside class="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-slate-200/70 bg-white px-4 py-5 dark:border-slate-800 dark:bg-slate-900 lg:flex">
       <a href="#/dashboard" class="mb-6 flex items-center gap-3 px-2">
-        <span class="grid h-10 w-10 place-items-center rounded-2xl bg-gradient-to-br from-brand-500 to-brand-700 text-xl text-white shadow-lg shadow-brand-600/30">❄</span>
+        ${logoMark("h-11 w-11 rounded-2xl", "text-xl")}
         <span class="leading-tight"><span class="block text-sm font-extrabold text-slate-900 dark:text-white">Louvor BDN</span><span class="block text-xs text-slate-500">Sorocaba</span></span>
       </a>
       <nav class="thin-scroll flex-1 space-y-1 overflow-y-auto">${side}</nav>
@@ -663,7 +817,7 @@ function renderShell() {
     <div class="lg:pl-64">
       <header class="sticky top-0 z-20 flex items-center justify-between border-b border-slate-200/70 bg-white/85 px-4 py-3 backdrop-blur dark:border-slate-800 dark:bg-slate-900/85 lg:hidden">
         <a href="#/dashboard" class="flex items-center gap-2">
-          <span class="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-lg text-white">❄</span>
+          ${logoMark("h-9 w-9 rounded-xl", "text-lg")}
           <span class="text-sm font-extrabold text-slate-900 dark:text-white">Louvor BDN</span>
         </a>
         <div class="flex items-center gap-1">
@@ -682,7 +836,7 @@ function renderShell() {
 }
 
 function highlightNav(route) {
-  const more = ["membros", "indisponibilidade", "relatorios", "perfil"];
+  const more = ["agenda", "membros", "indisponibilidade", "relatorios", "perfil"];
   $$(".nav-link").forEach((a) => {
     const active = a.dataset.nav === route || (route === "escala" && a.dataset.nav === "escalas");
     a.classList.toggle("text-brand-600", active);
@@ -698,6 +852,7 @@ function highlightNav(route) {
 
 function openMoreMenu() {
   const items = [
+    { route: "agenda", label: "Agenda da igreja", icon: "agenda", desc: "Cultos, eventos e ensaios" },
     { route: "indisponibilidade", label: "Datas indisponíveis", icon: "block", desc: "Bloqueie sua agenda" },
     { route: "membros", label: "Membros", icon: "users", desc: "Equipe do ministério" },
     can.viewReports() && { route: "relatorios", label: "Relatórios", icon: "chart", desc: "Músicas mais tocadas" },
@@ -741,6 +896,7 @@ function router() {
   el.innerHTML = "";
   state.currentView.render(el, param);
   highlightNav(route);
+  updateConflictBadge();
   window.scrollTo({ top: 0 });
 }
 window.addEventListener("hashchange", router);
@@ -848,7 +1004,36 @@ routes.dashboard = {
         <p class="text-xs font-medium text-slate-500 dark:text-slate-400">${label}</p>
       </div>`;
 
+    const conflicts = can.seeConflicts() ? scheduleConflicts() : [];
+    const nextEvents = state.events.filter((e) => e.date >= today).slice(0, 4);
+
     el.innerHTML = `
+      ${conflicts.length ? `
+        <section class="mb-6 overflow-hidden rounded-3xl border-2 border-rose-300 bg-rose-50 shadow-lg shadow-rose-500/10 dark:border-rose-500/50 dark:bg-rose-500/10" role="alert">
+          <div class="flex items-center gap-3 bg-rose-600 px-5 py-3 text-white">
+            <span class="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white/20">${icon("alert", "h-5 w-5")}</span>
+            <div class="min-w-0">
+              <p class="font-extrabold">${conflicts.length} conflito${conflicts.length > 1 ? "s" : ""} de data para ajustar</p>
+              <p class="text-xs text-white/85">Membros marcaram indisponibilidade em datas em que já estavam escalados.</p>
+            </div>
+          </div>
+          <ul class="divide-y divide-rose-200 dark:divide-rose-500/20">
+            ${conflicts.map((c) => `
+              <li class="flex flex-col gap-3 px-5 py-3 sm:flex-row sm:items-center">
+                <div class="flex min-w-0 flex-1 items-center gap-3">
+                  ${avatar({ id: c.uid, name: c.name }, "h-9 w-9 text-[10px]")}
+                  <div class="min-w-0">
+                    <p class="truncate text-sm font-bold text-slate-900 dark:text-white">${esc(c.name)} <span class="font-medium text-slate-500">· ${esc(c.fns.join(", "))}</span></p>
+                    <p class="truncate text-xs text-rose-700 dark:text-rose-300">Indisponível em <b>${fmtDate(c.s.date)}</b> · ${esc(c.s.title)}${c.s.time ? " · " + esc(c.s.time) : ""}</p>
+                  </div>
+                </div>
+                <div class="flex shrink-0 gap-2">
+                  <a href="#/escala/${c.s.id}" class="${UI.secondary} px-3 py-2 text-xs">Abrir escala</a>
+                  ${can.editScheduleFull(c.s) ? `<button data-action="resolve-conflict" data-id="${c.s.id}" data-uid="${c.uid}" class="${UI.btn} bg-rose-600 px-3 py-2 text-xs text-white hover:bg-rose-700">Remover da escala</button>` : ""}
+                </div>
+              </li>`).join("")}
+          </ul>
+        </section>` : ""}
       <div class="mb-6">
         <p class="text-sm text-slate-500 dark:text-slate-400">${capitalize(fmtLong(today))}</p>
         <h1 class="mt-1 text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white sm:text-3xl">${greet}, ${esc(firstName(me.name))} 👋</h1>
@@ -897,11 +1082,23 @@ routes.dashboard = {
               <span class="grid h-10 w-10 place-items-center rounded-xl bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300">${icon("block")}</span>
               <div><p class="font-bold text-slate-900 dark:text-white">Datas indisponíveis</p><p class="text-xs text-slate-500">${myUnav.length ? `${myUnav.length} bloqueio(s) futuro(s)` : "Nenhum bloqueio futuro"}</p></div>
             </div>
-            ${myUnav.slice(0, 3).map((u) => `<p class="mt-3 flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-xs dark:bg-slate-800/60"><b>${fmtDate(u.start)}${u.end && u.end !== u.start ? " → " + fmtDate(u.end) : ""}</b><span class="truncate pl-2 text-slate-500">${esc(u.reason || "")}</span></p>`).join("")}
+            ${myUnav.slice(0, 3).map((u) => `<p class="mt-3 flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-xs dark:bg-slate-800/60"><b>${capitalize(fmtDate(u.start, { weekday: "short", day: "2-digit", month: "2-digit" }))}${u.end && u.end !== u.start ? " → " + fmtDate(u.end) : ""}</b>${state.schedules.some((s) => s.date >= u.start && s.date <= (u.end || u.start) && isMine(s)) ? `<span class="pl-2 font-semibold text-rose-600">⚠ escalado</span>` : ""}</p>`).join("")}
             <div class="mt-4 grid grid-cols-2 gap-2">
-              <button data-action="new-unavail" class="${UI.primary} px-3">${icon("plus", "h-4 w-4")} Registrar</button>
-              <a href="#/indisponibilidade" class="${UI.secondary} px-3">Ver todas</a>
+              <a href="#/indisponibilidade" class="${UI.primary} col-span-2 px-3">${icon("block", "h-4 w-4")} Bloquear datas no calendário</a>
             </div>
+          </div>
+
+          <div class="${UI.card} p-5">
+            <div class="mb-3 flex items-center justify-between">
+              <p class="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">${icon("agenda", "h-5 w-5 text-brand-600")} Agenda da igreja</p>
+              <a href="#/agenda" class="text-xs font-semibold text-brand-600 hover:underline dark:text-brand-400">Ver agenda</a>
+            </div>
+            ${nextEvents.length ? `<ul class="space-y-2">${nextEvents.map((e) => `
+              <li><a href="#/agenda" data-action="agenda-goto" data-date="${e.date}" class="flex items-center gap-3 rounded-xl p-1.5 hover:bg-slate-50 dark:hover:bg-slate-800">
+                <span class="w-10 shrink-0 text-center"><span class="block text-[10px] font-bold uppercase text-slate-400">${esc(fmtWeekdayShort(e.date))}</span><span class="block text-base font-extrabold leading-none">${parseISO(e.date).getDate()}</span></span>
+                <span class="h-8 w-1 shrink-0 rounded-full ${(EVENT_TYPES[e.type] || EVENT_TYPES.Outro).dot}"></span>
+                <span class="min-w-0 flex-1"><span class="block truncate text-sm font-semibold">${esc(e.title)}</span><span class="block truncate text-xs text-slate-500">${esc(fmtMonthShort(e.date))}${e.time ? " · " + esc(e.time) : ""}${e.location ? " · " + esc(e.location) : ""}</span></span>
+              </a></li>`).join("")}</ul>` : `<p class="text-xs text-slate-500">Nenhum evento agendado.</p>`}
           </div>
 
           <div class="grid grid-cols-2 gap-3">
@@ -1201,8 +1398,8 @@ function createSetlistEditor(host, initial) {
 // ---------------------------------------------------------------------
 // Formulário de Escala (criar / editar completo)
 // ---------------------------------------------------------------------
-function openScheduleForm(existing = null) {
-  const s = existing || { title: "", date: addDays(todayISO(), (7 - new Date().getDay()) % 7), time: "19:00", notes: "", participants: [], songs: [], roteiro: "" };
+function openScheduleForm(existing = null, prefill = {}) {
+  const s = existing || { title: "", date: addDays(todayISO(), (7 - new Date().getDay()) % 7), time: "19:00", notes: "", participants: [], songs: [], roteiro: "", ...prefill };
   const m = openModal({
     title: existing ? "Editar escala" : "Nova escala",
     size: "xl",
@@ -1331,6 +1528,202 @@ function shareSchedule(s) {
   const text = lines.join("\n");
   if (navigator.share) navigator.share({ title: s.title, text }).catch(() => {});
   else window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener");
+}
+
+// ---------------------------------------------------------------------
+// VIEW: Agenda da igreja (calendário de eventos)
+// ---------------------------------------------------------------------
+const eventTypeBadge = (t) => `<span class="${UI.chip} ${(EVENT_TYPES[t] || EVENT_TYPES.Outro).cls}">${esc(t || "Outro")}</span>`;
+
+routes.agenda = {
+  render(el) {
+    el.innerHTML = `
+      ${pageHeader("Agenda da igreja", "Cultos, eventos, ensaios e reuniões", can.createEvent() ? `<button data-action="new-event" class="${UI.primary}">${icon("plus", "h-4 w-4")} Novo evento</button>` : "")}
+      <div class="grid gap-5 lg:grid-cols-5">
+        <section class="${UI.card} p-3 sm:p-5 lg:col-span-3" data-cal></section>
+        <section class="${UI.card} p-5 lg:col-span-2" data-daypanel></section>
+      </div>
+      <section class="${UI.card} mt-5 p-5" data-upcoming></section>`;
+    this.refresh(el);
+  },
+  refresh(el) {
+    const cal = $("[data-cal]", el);
+    if (!cal) return this.render(el);
+    if (!state.loaded.events || !state.loaded.schedules) { cal.innerHTML = loadingBlock(); return; }
+    const f = state.filters.agenda;
+    const today = todayISO();
+    cal.innerHTML = calendarHTML(f.ym, (iso) => {
+      const evs = eventsOn(iso);
+      const sch = schedulesOn(iso);
+      const sel = iso === f.selected;
+      const isToday = iso === today;
+      return `
+        <button type="button" data-day="${iso}" class="flex min-h-[3.25rem] flex-col items-stretch rounded-xl border p-1 text-left transition sm:min-h-[5.5rem] sm:p-1.5
+          ${sel ? "border-brand-500 bg-brand-50 dark:bg-brand-500/10" : "border-transparent hover:bg-slate-50 dark:hover:bg-slate-800/60"} ${iso < today ? "opacity-60" : ""}">
+          <span class="mx-auto grid h-6 w-6 place-items-center rounded-full text-xs font-bold sm:mx-0 ${isToday ? "bg-brand-600 text-white" : "text-slate-700 dark:text-slate-200"}">${parseISO(iso).getDate()}</span>
+          <span class="mt-1 flex flex-wrap justify-center gap-0.5 sm:hidden">
+            ${evs.slice(0, 3).map((e) => `<span class="h-1.5 w-1.5 rounded-full ${(EVENT_TYPES[e.type] || EVENT_TYPES.Outro).dot}"></span>`).join("")}
+            ${sch.length ? `<span class="h-1.5 w-1.5 rounded-full bg-slate-800 dark:bg-white"></span>` : ""}
+          </span>
+          <span class="mt-1 hidden space-y-0.5 sm:block">
+            ${evs.slice(0, 2).map((e) => `<span class="block truncate rounded px-1 text-[10px] font-semibold ${(EVENT_TYPES[e.type] || EVENT_TYPES.Outro).cls}">${e.time ? esc(e.time) + " " : ""}${esc(e.title)}</span>`).join("")}
+            ${evs.length > 2 ? `<span class="block px-1 text-[10px] text-slate-400">+${evs.length - 2}</span>` : ""}
+            ${sch.length ? `<span class="block truncate rounded bg-slate-800 px-1 text-[10px] font-semibold text-white dark:bg-white dark:text-slate-900">🎵 ${sch.length} escala${sch.length > 1 ? "s" : ""}</span>` : ""}
+          </span>
+        </button>`;
+    }) + `
+      <div class="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500">
+        ${Object.entries(EVENT_TYPES).map(([k, v]) => `<span class="inline-flex items-center gap-1"><span class="h-2 w-2 rounded-full ${v.dot}"></span>${k}</span>`).join("")}
+        <span class="inline-flex items-center gap-1"><span class="h-2 w-2 rounded-full bg-slate-800 dark:bg-white"></span>Escala do louvor</span>
+      </div>`;
+    bindCalendarNav(cal, () => f.ym, (v) => { f.ym = v; }, () => this.refresh(el));
+    $$("[data-day]", cal).forEach((b) => b.addEventListener("click", () => {
+      f.selected = b.dataset.day;
+      this.refresh(el);
+      if (window.innerWidth < 1024) $("[data-day-panel]", el)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }));
+
+    // Painel do dia selecionado
+    const d = f.selected;
+    const evs = eventsOn(d);
+    const sch = schedulesOn(d);
+    $("[data-daypanel]", el).innerHTML = `
+      <div data-day-panel class="scroll-mt-20">
+        <p class="text-xs font-bold uppercase tracking-wider text-slate-400">${d === today ? "Hoje" : "Dia selecionado"}</p>
+        <h2 class="text-lg font-bold text-slate-900 dark:text-white">${esc(capitalize(fmtLong(d)))}</h2>
+        <div class="mt-4 space-y-3">
+          ${evs.map((e) => `
+            <div class="rounded-2xl border border-slate-200 p-3 dark:border-slate-700">
+              <div class="flex items-start gap-2">
+                <span class="mt-1 h-10 w-1 shrink-0 rounded-full ${(EVENT_TYPES[e.type] || EVENT_TYPES.Outro).dot}"></span>
+                <div class="min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-1.5"><p class="font-bold text-slate-900 dark:text-white">${esc(e.title)}</p>${eventTypeBadge(e.type)}</div>
+                  <p class="mt-0.5 text-xs text-slate-500">${e.time ? `🕒 ${esc(e.time)}${e.endTime ? " – " + esc(e.endTime) : ""}` : "Dia todo"}${e.location ? ` · 📍 ${esc(e.location)}` : ""}</p>
+                  ${e.description ? `<p class="roteiro mt-1.5 text-sm text-slate-600 dark:text-slate-300">${esc(e.description)}</p>` : ""}
+                </div>
+              </div>
+              ${can.createSchedule() || can.editEvent(e) ? `<div class="mt-3 flex flex-wrap justify-end gap-2">
+                ${can.createSchedule() ? `<button data-action="event-to-schedule" data-id="${e.id}" class="${UI.secondary} px-3 py-1.5 text-xs">${icon("plus", "h-4 w-4")} Criar escala</button>` : ""}
+                ${can.editEvent(e) ? `<button data-action="edit-event" data-id="${e.id}" class="${UI.secondary} px-3 py-1.5 text-xs">${icon("edit", "h-4 w-4")} Editar</button>
+                <button data-action="delete-event" data-id="${e.id}" class="${UI.danger} px-3 py-1.5 text-xs" title="Excluir">${icon("trash", "h-4 w-4")}</button>` : ""}
+              </div>` : ""}
+            </div>`).join("")}
+          ${sch.map((x) => `
+            <a href="#/escala/${x.id}" class="flex items-center gap-3 rounded-2xl bg-slate-50 p-3 hover:bg-slate-100 dark:bg-slate-800/60 dark:hover:bg-slate-800">
+              <span class="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-slate-800 text-white dark:bg-white dark:text-slate-900">🎵</span>
+              <span class="min-w-0 flex-1"><span class="block truncate text-sm font-semibold">${esc(x.title)}</span><span class="block text-xs text-slate-500">Escala do louvor · ${esc(x.time || "")}${isMine(x) ? " · <b class='text-brand-600'>você está escalado</b>" : ""}</span></span>
+              ${icon("chevron", "h-4 w-4 text-slate-400")}
+            </a>`).join("")}
+          ${!evs.length && !sch.length ? `<p class="rounded-2xl border-2 border-dashed border-slate-200 p-5 text-center text-sm text-slate-400 dark:border-slate-700">Nada agendado neste dia.</p>` : ""}
+          ${can.createEvent() ? `<button data-action="new-event" data-date="${d}" class="${UI.secondary} w-full">${icon("plus", "h-4 w-4")} Adicionar evento neste dia</button>` : ""}
+        </div>
+      </div>`;
+
+    // Próximos eventos
+    const upcoming = state.events.filter((e) => e.date >= today).slice(0, 10);
+    $("[data-upcoming]", el).innerHTML = `
+      <h2 class="mb-3 text-lg font-bold text-slate-900 dark:text-white">Próximos eventos</h2>
+      ${upcoming.length ? `<ul class="grid gap-2 md:grid-cols-2">${upcoming.map((e) => `
+        <li><button data-action="agenda-goto" data-date="${e.date}" class="flex w-full items-center gap-3 rounded-2xl p-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800">
+          ${dateBlock(e.date)}
+          <span class="min-w-0 flex-1"><span class="block truncate font-semibold">${esc(e.title)}</span><span class="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">${eventTypeBadge(e.type)}${e.time ? esc(e.time) : ""}${e.location ? " · " + esc(e.location) : ""}</span></span>
+        </button></li>`).join("")}</ul>` : `<p class="text-sm text-slate-500">Nenhum evento futuro cadastrado.</p>`}`;
+  }
+};
+
+function openEventForm(existing = null, date = null) {
+  const e = existing || { title: "", type: "Culto", date: date || todayISO(), time: "19:00", endTime: "", location: "", description: "" };
+  const m = openModal({
+    title: existing ? "Editar evento" : "Novo evento",
+    size: "md",
+    body: `
+      <form id="eventForm" class="grid gap-4 sm:grid-cols-2" novalidate>
+        <div class="sm:col-span-2"><label class="${UI.label}">Título *</label><input name="title" list="titlesList2" required class="${UI.input}" value="${esc(e.title)}" placeholder="Ex: Culto de Domingo">
+          <datalist id="titlesList2">${SCHEDULE_TITLES.map((t) => `<option value="${esc(t)}">`).join("")}</datalist></div>
+        <div class="sm:col-span-2"><label class="${UI.label}">Tipo</label>
+          <div class="flex flex-wrap gap-2">${Object.keys(EVENT_TYPES).map((t) => `
+            <label class="cursor-pointer"><input type="radio" name="type" value="${t}" class="peer sr-only" ${e.type === t ? "checked" : ""}>
+              <span class="inline-flex items-center gap-1.5 rounded-full border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 transition peer-checked:border-slate-900 peer-checked:bg-slate-900 peer-checked:text-white dark:border-slate-700 dark:text-slate-300 dark:peer-checked:border-white dark:peer-checked:bg-white dark:peer-checked:text-slate-900"><span class="h-2 w-2 rounded-full ${EVENT_TYPES[t].dot}"></span>${t}</span></label>`).join("")}
+          </div></div>
+        <div class="sm:col-span-2"><label class="${UI.label}">Data *</label><input name="date" type="date" required class="${UI.input}" value="${esc(e.date)}"></div>
+        <div><label class="${UI.label}">Início</label><input name="time" type="time" class="${UI.input}" value="${esc(e.time)}"></div>
+        <div><label class="${UI.label}">Término</label><input name="endTime" type="time" class="${UI.input}" value="${esc(e.endTime || "")}"></div>
+        <div class="sm:col-span-2"><label class="${UI.label}">Local</label><input name="location" class="${UI.input}" value="${esc(e.location || "")}" placeholder="Ex: Templo principal"></div>
+        <div class="sm:col-span-2"><label class="${UI.label}">Descrição</label><textarea name="description" rows="3" class="${UI.input}" placeholder="Detalhes, preletor, observações…">${esc(e.description || "")}</textarea></div>
+        ${existing ? "" : `<div class="sm:col-span-2"><label class="${UI.label}">Repetir</label>
+          <select name="repeat" class="${UI.input}">
+            <option value="0">Não repetir</option>
+            <option value="4">Toda semana por 1 mês (4x)</option>
+            <option value="13">Toda semana por 3 meses (13x)</option>
+            <option value="26">Toda semana por 6 meses (26x)</option>
+            <option value="52">Toda semana por 1 ano (52x)</option>
+          </select></div>`}
+      </form>`,
+    footer: `<button class="${UI.secondary}" data-cancel>Cancelar</button><button class="${UI.primary}" data-save>${icon("check", "h-4 w-4")} Salvar</button>`
+  });
+  const form = $("#eventForm", m.el);
+  $("[data-cancel]", m.el).addEventListener("click", m.close);
+  $("[data-save]", m.el).addEventListener("click", async (ev) => {
+    const data = {
+      title: form.title.value.trim(),
+      type: $("input[name=type]:checked", form)?.value || "Outro",
+      date: form.date.value,
+      time: form.time.value || "",
+      endTime: form.endTime.value || "",
+      location: form.location.value.trim(),
+      description: form.description.value.trim(),
+      updatedAt: serverTimestamp()
+    };
+    if (!data.title || !data.date) return toast("Informe o título e a data do evento.", "warning");
+    if (data.endTime && data.time && data.endTime < data.time) return toast("O término deve ser depois do início.", "warning");
+    try {
+      await withBusy(ev.currentTarget, async () => {
+        if (existing) {
+          await updateDoc(doc(db, "events", existing.id), data);
+        } else {
+          const times = Math.max(1, Number(form.repeat.value) || 1);
+          const batch = writeBatch(db);
+          const seriesId = times > 1 ? `s${Date.now()}` : null;
+          for (let i = 0; i < times; i++) {
+            batch.set(doc(collection(db, "events")), {
+              ...data, date: addDays(data.date, i * 7), seriesId,
+              createdBy: myId(), createdByName: state.profile.name, createdAt: serverTimestamp()
+            });
+          }
+          await batch.commit();
+        }
+      });
+      state.filters.agenda.selected = data.date;
+      state.filters.agenda.ym = data.date.slice(0, 7);
+      toast(existing ? "Evento atualizado!" : "Evento adicionado à agenda! 📅");
+      m.close();
+    } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
+  });
+}
+
+/** Exclui um evento; se fizer parte de uma série semanal, oferece excluir os próximos também. */
+function deleteEvent(e) {
+  const future = e.seriesId ? state.events.filter((x) => x.seriesId === e.seriesId && x.date >= e.date) : [e];
+  const m = openModal({
+    title: "Excluir evento",
+    size: "sm",
+    body: `<p class="text-sm text-slate-600 dark:text-slate-300">Excluir <b>${esc(e.title)}</b> de ${fmtDate(e.date)}?${future.length > 1 ? `<br><br>Este evento se repete toda semana (${future.length} ocorrências a partir desta data).` : ""}</p>`,
+    footer: `<button class="${UI.secondary}" data-cancel>Cancelar</button>
+      ${future.length > 1 ? `<button class="${UI.danger}" data-all>Este e os próximos</button>` : ""}
+      <button class="${UI.btn} bg-rose-600 text-white hover:bg-rose-700" data-one>${future.length > 1 ? "Somente este" : "Excluir"}</button>`
+  });
+  const run = async (list) => {
+    try {
+      const batch = writeBatch(db);
+      list.forEach((x) => batch.delete(doc(db, "events", x.id)));
+      await batch.commit();
+      toast(list.length > 1 ? `${list.length} eventos excluídos.` : "Evento excluído.");
+      m.close();
+    } catch (err) { toast(firebaseErrorMessage(err), "error"); }
+  };
+  $("[data-cancel]", m.el).addEventListener("click", m.close);
+  $("[data-one]", m.el).addEventListener("click", () => run([e]));
+  $("[data-all]", m.el)?.addEventListener("click", () => run(future.filter((x) => can.editEvent(x))));
 }
 
 // ---------------------------------------------------------------------
@@ -1643,91 +2036,242 @@ function openMemberForm(existing = null) {
 // ---------------------------------------------------------------------
 // VIEW: Indisponibilidade
 // ---------------------------------------------------------------------
+function periodRange(period) {
+  const t = todayISO();
+  const y = t.slice(0, 4);
+  const m = Number(t.slice(5, 7));
+  if (period === "quarter") {
+    const qs = Math.floor((m - 1) / 3) * 3 + 1;
+    return { start: `${y}-${pad(qs)}-01`, end: lastDayOfMonth(`${y}-${pad(qs + 2)}`),
+      label: `${capitalize(fmtMonthShort(`${y}-${pad(qs)}-01`))}–${fmtMonthShort(`${y}-${pad(qs + 2)}-01`)}` };
+  }
+  if (period === "year") return { start: `${y}-01-01`, end: `${y}-12-31`, label: y };
+  return { start: `${t.slice(0, 7)}-01`, end: lastDayOfMonth(t.slice(0, 7)), label: capitalize(fmtDate(t, { month: "long" })) };
+}
+
+/** Bloqueia/libera um dia para o membro (sem motivo). Ranges antigos são divididos. */
+async function toggleBlock(uid, date) {
+  const key = uid + date;
+  if (state.pendingBlocks.has(key)) return;
+  const user = userById(uid);
+  const existing = unavailabilityFor(uid, date);
+  state.pendingBlocks.add(key);
+  try {
+    if (existing) {
+      const end = existing.end || existing.start;
+      if (existing.start === end) {
+        await deleteDoc(doc(db, "unavailability", existing.id));
+      } else {
+        const batch = writeBatch(db);
+        const base = { userId: existing.userId, userName: existing.userName || user?.name || "", createdBy: myId(), createdAt: serverTimestamp() };
+        batch.delete(doc(db, "unavailability", existing.id));
+        if (existing.start < date) batch.set(doc(collection(db, "unavailability")), { ...base, start: existing.start, end: addDays(date, -1) });
+        if (end > date) batch.set(doc(collection(db, "unavailability")), { ...base, start: addDays(date, 1), end });
+        await batch.commit();
+      }
+      toast(`${fmtDate(date)} liberado.`, "info", 1800);
+    } else {
+      const scheduled = state.schedules.filter((x) => x.date === date && (x.participantIds || []).includes(uid));
+      if (scheduled.length) {
+        const who = uid === myId() ? "Você já está escalado(a)" : `${esc(firstName(user?.name))} já está escalado(a)`;
+        const ok = await confirmDialog(`${who} em <b>${scheduled.map((x) => esc(x.title)).join(", ")}</b> no dia ${fmtDate(date)}.<br><br>Ao bloquear, os <b>ministros e administradores</b> verão um aviso de conflito para ajustar a escala.`,
+          { title: "Conflito com escala", confirmText: "Bloquear mesmo assim", danger: true });
+        if (!ok) return;
+      }
+      await addDoc(collection(db, "unavailability"), {
+        userId: uid, userName: user?.name || "", start: date, end: date, createdBy: myId(), createdAt: serverTimestamp()
+      });
+      toast(scheduled.length ? "Data bloqueada. A liderança foi avisada do conflito." : `${fmtDate(date)} bloqueado.`, scheduled.length ? "warning" : "success", scheduled.length ? 4500 : 1800);
+    }
+  } catch (err) {
+    console.error(err); toast(firebaseErrorMessage(err), "error");
+  } finally {
+    state.pendingBlocks.delete(key);
+  }
+}
+
 routes.indisponibilidade = {
   render(el) {
-    if (!state.loaded.unavail || !state.loaded.users) { el.innerHTML = loadingBlock(); return; }
-    const today = todayISO();
-    const mineAll = state.unavail.filter((u) => u.userId === myId());
-    const mineFuture = mineAll.filter((u) => (u.end || u.start) >= today);
-    const minePast = mineAll.filter((u) => (u.end || u.start) < today).reverse();
-    const team = state.unavail.filter((u) => u.userId !== myId() && (u.end || u.start) >= today);
-    const row = (u, showName = false) => {
-      const usr = userById(u.userId);
-      const range = u.end && u.end !== u.start ? `${fmtDate(u.start)} → ${fmtDate(u.end)}` : capitalize(fmtLong(u.start));
-      return `
-        <li class="flex items-center gap-3 rounded-2xl bg-slate-50 p-3 dark:bg-slate-800/60">
-          ${showName ? avatar(usr || { name: u.userName }, "h-9 w-9 text-[10px]") : `<span class="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-rose-100 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300">${icon("block", "h-4 w-4")}</span>`}
-          <div class="min-w-0 flex-1">
-            ${showName ? `<p class="truncate text-sm font-semibold">${esc(usr?.name || u.userName || "—")}</p>` : ""}
-            <p class="text-sm ${showName ? "text-slate-500" : "font-semibold text-slate-800 dark:text-slate-100"}">${esc(range)}</p>
-            ${u.reason ? `<p class="truncate text-xs text-slate-500">${esc(u.reason)}</p>` : ""}
-          </div>
-          ${can.manageUnavail(u) ? `<button data-action="delete-unavail" data-id="${u.id}" class="${UI.iconBtn} hover:!text-rose-600" title="Remover">${icon("trash", "h-4 w-4")}</button>` : ""}
-        </li>`;
-    };
+    const f = state.filters.indisp;
+    if (!f.target || !isAdmin()) f.target = myId();
     el.innerHTML = `
-      ${pageHeader("Datas indisponíveis", "Avise a liderança quando não puder servir", `<button data-action="new-unavail" class="${UI.primary}">${icon("plus", "h-4 w-4")} Registrar data</button>`)}
-      <div class="grid gap-5 lg:grid-cols-2">
-        <section class="${UI.card} p-5">
-          <h2 class="mb-4 text-lg font-bold text-slate-900 dark:text-white">Minhas datas</h2>
-          ${mineFuture.length ? `<ul class="space-y-2">${mineFuture.map((u) => row(u)).join("")}</ul>` : emptyState("📅", "Nenhuma data bloqueada", "Registre os dias em que você não poderá servir.")}
-          ${minePast.length ? `<details class="mt-4"><summary class="cursor-pointer text-sm font-semibold text-slate-500">Anteriores (${minePast.length})</summary><ul class="mt-3 space-y-2 opacity-70">${minePast.slice(0, 20).map((u) => row(u)).join("")}</ul></details>` : ""}
+      ${pageHeader("Datas indisponíveis", "Toque nas datas do calendário para bloquear ou liberar")}
+      <div class="grid gap-5 lg:grid-cols-5">
+        <section class="${UI.card} p-3 sm:p-5 lg:col-span-3">
+          ${isAdmin() ? `<div class="mb-4"><label class="${UI.label}">Bloqueando datas de</label><select data-target class="${UI.input}"></select></div>` : ""}
+          <div data-cal></div>
         </section>
-        <section class="${UI.card} p-5">
-          <h2 class="mb-4 text-lg font-bold text-slate-900 dark:text-white">Equipe <span class="text-sm font-medium text-slate-400">(próximas)</span></h2>
-          ${team.length ? `<ul class="space-y-2">${team.map((u) => row(u, true)).join("")}</ul>` : `<p class="text-sm text-slate-500">Ninguém da equipe registrou indisponibilidade futura.</p>`}
+        <section class="${UI.card} p-5 lg:col-span-2">
+          <h2 class="mb-3 text-lg font-bold text-slate-900 dark:text-white">Indisponibilidades da equipe</h2>
+          <div class="mb-3 grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1 text-sm dark:bg-slate-800" data-period></div>
+          <div class="relative mb-4">
+            <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400">${icon("search", "h-4 w-4")}</span>
+            <input data-q type="search" value="${esc(f.q)}" placeholder="Filtrar por membro…" class="${UI.input} pl-10">
+          </div>
+          <div data-team></div>
         </section>
       </div>`;
+    $("[data-q]", el).addEventListener("input", debounce((e) => { f.q = e.target.value; this.refresh(el); }, 150));
+    $("[data-target]", el)?.addEventListener("change", (e) => { f.target = e.target.value; this.refresh(el); });
+    this.refresh(el);
+  },
+  refresh(el) {
+    const calEl = $("[data-cal]", el);
+    if (!calEl) return this.render(el);
+    if (!state.loaded.unavail || !state.loaded.users || !state.loaded.schedules) { calEl.innerHTML = loadingBlock(); return; }
+    const f = state.filters.indisp;
+    const today = todayISO();
+    const target = f.target || myId();
+    const targetUser = userById(target);
+
+    const sel = $("[data-target]", el);
+    if (sel) sel.innerHTML = activeUsers().map((u) => `<option value="${u.id}" ${u.id === target ? "selected" : ""}>${esc(u.name)}${u.id === myId() ? " (você)" : ""}</option>`).join("");
+
+    // ---- Calendário de bloqueio ----
+    calEl.innerHTML = calendarHTML(f.ym, (iso) => {
+      const past = iso < today;
+      const un = unavailabilityFor(target, iso);
+      const scheduled = state.schedules.some((x) => x.date === iso && (x.participantIds || []).includes(target));
+      const pending = state.pendingBlocks.has(target + iso);
+      const cls = un
+        ? (scheduled ? "bg-rose-600 text-white ring-2 ring-rose-300" : "bg-rose-500 text-white")
+        : past ? "text-slate-300 dark:text-slate-600" : "text-slate-700 hover:bg-rose-50 dark:text-slate-200 dark:hover:bg-rose-500/10";
+      return `
+        <button type="button" data-block="${iso}" ${past ? "disabled" : ""} title="${un ? "Indisponível — toque para liberar" : past ? "" : "Toque para bloquear"}"
+          class="relative flex aspect-square flex-col items-center justify-center rounded-xl text-sm font-bold transition active:scale-95 sm:aspect-auto sm:h-14 ${cls} ${past ? "cursor-not-allowed" : ""} ${iso === today && !un ? "ring-2 ring-brand-500" : ""} ${pending ? "animate-pulse" : ""}">
+          <span>${parseISO(iso).getDate()}</span>
+          ${un ? `<span class="text-[9px] font-semibold leading-none opacity-90">${scheduled ? "⚠ escala" : "bloq."}</span>` : ""}
+          ${scheduled && !un ? `<span class="absolute bottom-1.5 h-1.5 w-1.5 rounded-full bg-brand-500"></span>` : ""}
+        </button>`;
+    }) + `
+      <div class="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500">
+        <span class="inline-flex items-center gap-1.5"><span class="h-3 w-3 rounded bg-rose-500"></span>Indisponível</span>
+        <span class="inline-flex items-center gap-1.5"><span class="h-1.5 w-1.5 rounded-full bg-brand-500"></span>Escalado(a)</span>
+        <span class="inline-flex items-center gap-1.5"><span class="h-3 w-3 rounded ring-2 ring-brand-500"></span>Hoje</span>
+      </div>
+      ${(() => {
+        const next = state.unavail.filter((u) => u.userId === target && (u.end || u.start) >= today);
+        return `<div class="mt-4 border-t border-slate-100 pt-4 dark:border-slate-800">
+          <p class="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">Próximas datas bloqueadas ${target !== myId() ? `de ${esc(firstName(targetUser?.name))}` : ""}</p>
+          ${next.length ? `<div class="flex flex-wrap gap-1.5">${next.map((u) => `
+            <span class="inline-flex items-center gap-1 rounded-full bg-rose-100 py-1 pl-3 pr-1 text-xs font-semibold text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">
+              ${fmtDate(u.start, { day: "2-digit", month: "2-digit" })}${u.end && u.end !== u.start ? "–" + fmtDate(u.end, { day: "2-digit", month: "2-digit" }) : ""}
+              <button data-action="delete-unavail" data-id="${u.id}" class="grid h-5 w-5 place-items-center rounded-full hover:bg-rose-200 dark:hover:bg-rose-500/30" title="Liberar">${icon("x", "h-3 w-3")}</button>
+            </span>`).join("")}</div>` : `<p class="text-xs text-slate-400">Nenhuma data bloqueada.</p>`}
+        </div>`;
+      })()}`;
+    bindCalendarNav(calEl, () => f.ym, (v) => { f.ym = v; }, () => this.refresh(el));
+    $$("[data-block]", calEl).forEach((b) => b.addEventListener("click", async () => {
+      await toggleBlock(target, b.dataset.block);
+      this.refresh(el);
+    }));
+
+    // ---- Lista da equipe com filtros ----
+    const pr = periodRange(f.period);
+    $("[data-period]", el).innerHTML = [["month", "Mês atual"], ["quarter", "Trimestre"], ["year", "Anual"]].map(([v, l]) =>
+      `<button type="button" data-p="${v}" class="rounded-lg px-2 py-1.5 font-semibold ${f.period === v ? "bg-white shadow dark:bg-slate-700" : "text-slate-500"}">${l}</button>`).join("");
+    $$("[data-p]", el).forEach((b) => b.addEventListener("click", () => { f.period = b.dataset.p; this.refresh(el); }));
+
+    const q = norm(f.q);
+    const groups = new Map();
+    for (const u of state.unavail) {
+      const end = u.end || u.start;
+      if (u.start > pr.end || end < pr.start) continue;
+      const usr = userById(u.userId);
+      const name = usr?.name || u.userName || "—";
+      if (q && !norm(name).includes(q)) continue;
+      if (!groups.has(u.userId)) groups.set(u.userId, { usr: usr || { id: u.userId, name }, items: [], days: 0 });
+      const g = groups.get(u.userId);
+      g.items.push(u);
+      const a = u.start < pr.start ? pr.start : u.start;
+      const b = end > pr.end ? pr.end : end;
+      g.days += daysBetween(a, b) + 1;
+    }
+    const list = [...groups.values()].sort((a, b) => byName(a.usr, b.usr));
+    $("[data-team]", el).innerHTML = `
+      <p class="mb-3 text-xs text-slate-500">${pr.label} · <b>${list.length}</b> membro(s) com indisponibilidade</p>
+      ${list.length ? `<ul class="space-y-3">${list.map((g) => `
+        <li class="rounded-2xl bg-slate-50 p-3 dark:bg-slate-800/60">
+          <div class="flex items-center gap-3">
+            ${avatar(g.usr, "h-9 w-9 text-[10px]")}
+            <p class="min-w-0 flex-1 truncate text-sm font-semibold">${esc(g.usr.name)}${g.usr.id === myId() ? " (você)" : ""}</p>
+            <span class="${UI.chip} bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">${g.days} dia${g.days > 1 ? "s" : ""}</span>
+          </div>
+          <div class="mt-2 flex flex-wrap gap-1.5 pl-12">${g.items.map((u) => {
+            const end = u.end || u.start;
+            const conflict = state.schedules.some((x) => x.date >= u.start && x.date <= end && (x.participantIds || []).includes(u.userId));
+            return `<span class="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold ${end < today ? "bg-slate-200 text-slate-500 dark:bg-slate-700 dark:text-slate-400" : conflict ? "bg-rose-600 text-white" : "bg-white text-slate-700 ring-1 ring-slate-200 dark:bg-slate-900 dark:text-slate-200 dark:ring-slate-700"}" title="${conflict ? "Conflito com escala" : ""}">
+              ${capitalize(fmtDate(u.start, { weekday: "short", day: "2-digit", month: "2-digit" }))}${u.end && u.end !== u.start ? " – " + fmtDate(u.end, { day: "2-digit", month: "2-digit" }) : ""}${conflict && end >= today ? " ⚠" : ""}
+              ${can.manageUnavail(u) ? `<button data-action="delete-unavail" data-id="${u.id}" class="ml-0.5 opacity-60 hover:opacity-100" title="Remover">${icon("x", "h-3 w-3")}</button>` : ""}
+            </span>`;
+          }).join("")}</div>
+        </li>`).join("")}</ul>` : `<p class="rounded-2xl border-2 border-dashed border-slate-200 p-5 text-center text-sm text-slate-400 dark:border-slate-700">Nenhuma indisponibilidade ${q ? "para este filtro" : "no período"}.</p>`}`;
   }
 };
-
-function openUnavailForm() {
-  const users = activeUsers();
-  const m = openModal({
-    title: "Registrar indisponibilidade",
-    size: "sm",
-    body: `
-      <form id="unavForm" class="space-y-4" novalidate>
-        ${isAdmin() ? `<div><label class="${UI.label}">Membro</label><select name="userId" class="${UI.input}">${users.map((u) => `<option value="${u.id}" ${u.id === myId() ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select></div>` : ""}
-        <div class="grid grid-cols-2 gap-3">
-          <div><label class="${UI.label}">Data *</label><input name="start" type="date" required min="${todayISO()}" value="${todayISO()}" class="${UI.input}"></div>
-          <div><label class="${UI.label}">Até (opcional)</label><input name="end" type="date" min="${todayISO()}" class="${UI.input}"></div>
-        </div>
-        <div><label class="${UI.label}">Motivo (opcional)</label><input name="reason" maxlength="120" class="${UI.input}" placeholder="Ex: viagem, trabalho, prova…"></div>
-        <div data-warn></div>
-      </form>`,
-    footer: `<button class="${UI.secondary}" data-cancel>Cancelar</button><button class="${UI.primary}" data-save>${icon("check", "h-4 w-4")} Salvar</button>`
-  });
-  const form = $("#unavForm", m.el);
-  const checkConflicts = () => {
-    const uid = form.userId?.value || myId();
-    const start = form.start.value; const end = form.end.value || start;
-    const hits = state.schedules.filter((s) => (s.participantIds || []).includes(uid) && s.date >= start && s.date <= end);
-    $("[data-warn]", m.el).innerHTML = hits.length ? `<div class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">⚠ Já existe escala neste período: ${hits.map((s) => `<b>${esc(s.title)}</b> (${fmtDate(s.date)})`).join(", ")}. Avise o ministro responsável.</div>` : "";
-  };
-  ["start", "end"].forEach((n) => form[n].addEventListener("change", () => { if (n === "start") form.end.min = form.start.value; checkConflicts(); }));
-  form.userId?.addEventListener("change", checkConflicts);
-  checkConflicts();
-  $("[data-cancel]", m.el).addEventListener("click", m.close);
-  $("[data-save]", m.el).addEventListener("click", async (e) => {
-    const start = form.start.value;
-    let end = form.end.value || start;
-    if (!start) return toast("Informe a data.", "warning");
-    if (end < start) return toast("A data final deve ser depois da inicial.", "warning");
-    const uid = form.userId?.value || myId();
-    try {
-      await withBusy(e.currentTarget, () => addDoc(collection(db, "unavailability"), {
-        userId: uid, userName: userById(uid)?.name || state.profile.name,
-        start, end, reason: form.reason.value.trim(), createdBy: myId(), createdAt: serverTimestamp()
-      }));
-      toast("Indisponibilidade registrada!"); m.close();
-    } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
-  });
-}
 
 // ---------------------------------------------------------------------
 // VIEW: Relatórios (histórico de músicas tocadas)
 // ---------------------------------------------------------------------
+/**
+ * Ranking de escalas por membro (Admin): total no período, funções exercidas,
+ * última escala, próximas escalas e dias indisponíveis no período.
+ */
+function memberRankingHTML(scheds, start, end, sort = "desc") {
+  const today = todayISO();
+  const rows = activeUsers().map((u) => {
+    const mine = scheds.filter((s) => (s.participantIds || []).includes(u.id));
+    const byFn = {};
+    for (const s of mine) for (const p of s.participants || []) if (p.uid === u.id) byFn[p.function] = (byFn[p.function] || 0) + 1;
+    const last = mine.map((s) => s.date).sort().pop() || "";
+    const upcoming = state.schedules.filter((s) => s.date > today && (s.participantIds || []).includes(u.id)).length;
+    let unavDays = 0;
+    for (const x of state.unavail) {
+      if (x.userId !== u.id) continue;
+      const a = x.start < start ? start : x.start;
+      const b = (x.end || x.start) > end ? end : (x.end || x.start);
+      if (a <= b) unavDays += daysBetween(a, b) + 1;
+    }
+    return { u, n: mine.length, byFn, last, upcoming, unavDays };
+  });
+  rows.sort((a, b) => sort === "asc" ? a.n - b.n || byName(a.u, b.u) : b.n - a.n || byName(a.u, b.u));
+  const max = Math.max(1, ...rows.map((r) => r.n));
+  const total = rows.reduce((a, r) => a + r.n, 0);
+  const avg = rows.length ? (total / rows.length).toFixed(1).replace(".", ",") : "0";
+  const idle = rows.filter((r) => !r.n).length;
+  const medal = (i) => sort === "desc" ? (["🥇", "🥈", "🥉"][i] || `${i + 1}º`) : `${i + 1}º`;
+  return `
+    <section class="${UI.card} mb-5 p-5">
+      <div class="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 class="text-lg font-bold text-slate-900 dark:text-white">🏅 Ranking de escalas dos membros</h2>
+          <p class="text-xs text-slate-500">Escalas realizadas no período selecionado · média de <b>${avg}</b> por membro · <b>${idle}</b> membro(s) sem escala</p>
+        </div>
+        <div class="grid grid-cols-2 rounded-xl bg-slate-100 p-1 text-xs dark:bg-slate-800">
+          <button data-rank-sort="desc" class="rounded-lg px-3 py-1.5 font-semibold ${sort === "desc" ? "bg-white shadow dark:bg-slate-700" : "text-slate-500"}">Mais escalados</button>
+          <button data-rank-sort="asc" class="rounded-lg px-3 py-1.5 font-semibold ${sort === "asc" ? "bg-white shadow dark:bg-slate-700" : "text-slate-500"}">Menos escalados</button>
+        </div>
+      </div>
+      ${rows.length ? `<ol class="space-y-2">${rows.map((r, i) => `
+        <li class="rounded-2xl ${r.n ? "bg-slate-50 dark:bg-slate-800/60" : "bg-amber-50/60 dark:bg-amber-500/5"} p-3">
+          <div class="flex items-center gap-3">
+            <span class="w-8 shrink-0 text-center text-sm font-extrabold ${i < 3 && sort === "desc" ? "text-lg" : "text-slate-400"}">${medal(i)}</span>
+            ${avatar(r.u, "h-9 w-9 text-[10px]")}
+            <div class="min-w-0 flex-1">
+              <div class="flex items-baseline justify-between gap-2">
+                <p class="truncate text-sm font-semibold text-slate-900 dark:text-white">${esc(r.u.name)}</p>
+                <span class="shrink-0 text-base font-extrabold text-slate-900 dark:text-white">${r.n}<span class="ml-0.5 text-xs font-medium text-slate-400">escala${r.n === 1 ? "" : "s"}</span></span>
+              </div>
+              <div class="mt-1 h-2 overflow-hidden rounded-full bg-slate-200/70 dark:bg-slate-700"><div class="h-full rounded-full bg-gradient-to-r from-brand-500 to-indigo-500" style="width:${r.n ? Math.max(4, (r.n / max) * 100) : 0}%"></div></div>
+            </div>
+          </div>
+          <div class="mt-2 flex flex-wrap items-center gap-1.5 pl-11 sm:pl-[5.25rem]">
+            ${Object.entries(r.byFn).sort((a, b) => b[1] - a[1]).map(([fn, c]) => `<span class="${UI.chip} ${(FUNCTION_STYLE[fn] || {}).cls || "bg-slate-100"}">${(FUNCTION_STYLE[fn] || {}).icon || "🎵"} ${esc(fn)} ${c}</span>`).join("")}
+            <span class="text-[11px] text-slate-500">${r.last ? `Última: ${fmtDate(r.last)}` : "Sem escalas no período"} · Próximas: <b>${r.upcoming}</b>${r.unavDays ? ` · <span class="text-rose-600">${r.unavDays} dia(s) indisponível</span>` : ""}</span>
+          </div>
+        </li>`).join("")}</ol>` : `<p class="text-sm text-slate-500">Nenhum membro ativo.</p>`}
+    </section>`;
+}
+
 routes.relatorios = {
   render(el) {
     const f = state.filters.relatorios;
@@ -1774,10 +2318,7 @@ routes.relatorios = {
     for (const st of stats) for (const t of songById(st.songId)?.tags || []) tagCount[t] = (tagCount[t] || 0) + st.count;
     const topTag = Object.entries(tagCount).sort((a, b) => b[1] - a[1])[0];
 
-    // participação de membros (apenas Admin)
-    const part = {};
-    for (const s of scheds) for (const uid of s.participantIds || []) part[uid] = (part[uid] || 0) + 1;
-    const partList = Object.entries(part).map(([uid, n]) => ({ u: userById(uid) || { id: uid, name: "Ex-membro" }, n })).sort((a, b) => b.n - a.n);
+    const rankingHTML = isAdmin() ? memberRankingHTML(scheds, start, end, f.rankSort) : "";
 
     // músicas do repertório não tocadas no período
     const playedIds = new Set(stats.map((s) => s.songId).filter(Boolean));
@@ -1791,6 +2332,7 @@ routes.relatorios = {
         ${kpi(totalPlays, "Execuções")}
         ${kpi(topTag ? esc(topTag[0]) : "—", "Classificação + tocada")}
       </div>
+      ${rankingHTML}
       <div class="grid gap-5 lg:grid-cols-3">
         <section class="${UI.card} min-w-0 p-5 lg:col-span-2">
           <h2 class="mb-4 text-lg font-bold text-slate-900 dark:text-white">🏆 Músicas mais tocadas</h2>
@@ -1810,11 +2352,6 @@ routes.relatorios = {
             </li>`).join("")}</ol>` : emptyState("📊", "Sem dados no período", "As estatísticas aparecem conforme as escalas com músicas forem acontecendo.")}
         </section>
         <div class="space-y-5">
-          ${isAdmin() ? `
-          <section class="${UI.card} p-5">
-            <h2 class="mb-4 text-lg font-bold text-slate-900 dark:text-white">🙋 Participação</h2>
-            ${partList.length ? `<ul class="space-y-2">${partList.map(({ u, n }) => `<li class="flex items-center gap-3">${avatar(u, "h-8 w-8 text-[10px]")}<span class="flex-1 truncate text-sm">${esc(u.name)}</span><span class="text-sm font-bold">${n}</span></li>`).join("")}</ul>` : `<p class="text-sm text-slate-500">Sem dados.</p>`}
-          </section>` : ""}
           <section class="${UI.card} p-5">
             <h2 class="mb-1 text-lg font-bold text-slate-900 dark:text-white">💤 Não tocadas no período</h2>
             <p class="mb-3 text-xs text-slate-500">${notPlayed.length} música(s) do repertório</p>
@@ -1833,6 +2370,7 @@ routes.relatorios = {
               <td class="py-2.5 text-slate-600 dark:text-slate-300">${esc((s.songs || []).map((x) => x.title).join(" · ") || "—")}</td></tr>`).join("")}
           </tbody></table></div>` : `<p class="text-sm text-slate-500">Nenhuma escala no período.</p>`}
       </section>`;
+    $$("[data-rank-sort]", list).forEach((b) => b.addEventListener("click", () => { f.rankSort = b.dataset.rankSort; this.refresh(el); }));
   }
 };
 
@@ -1930,13 +2468,65 @@ const actions = {
   },
   "delete-member": async (d) => {
     const u = userById(d.id);
-    if (!u || !can.manageMembers()) return;
-    if (!(await confirmDialog(`Excluir o cadastro de <b>${esc(u.name)}</b>?<br><br><span class="text-xs">Obs.: a conta de login (Firebase Auth) não é removida pelo navegador. Para bloquear o acesso definitivamente, prefira <b>Desativar</b> ou remova o usuário no Console do Firebase → Authentication.</span>`, { title: "Excluir membro", confirmText: "Excluir", danger: true }))) return;
-    try { await deleteDoc(doc(db, "users", u.id)); toast("Cadastro excluído."); }
-    catch (err) { toast(firebaseErrorMessage(err), "error"); }
+    if (!u || !can.manageMembers() || u.id === myId()) return;
+    const today = todayISO();
+    const futureScheds = state.schedules.filter((x) => x.date >= today && (x.participantIds || []).includes(u.id));
+    const unavs = state.unavail.filter((x) => x.userId === u.id);
+    const msg = `Excluir <b>${esc(u.name)}</b> (${esc(u.email || "")}) do ministério?<br><br>
+      <ul class="list-disc space-y-1 pl-5 text-xs">
+        <li>O cadastro e o <b>e-mail</b> serão apagados do banco de dados.</li>
+        <li>${unavs.length} data(s) indisponível(is) serão apagadas.</li>
+        <li>Será removido(a) de ${futureScheds.length} escala(s) futura(s). O histórico de escalas passadas é mantido.</li>
+        <li>Se voltar ao ministério, poderá se <b>cadastrar novamente com o mesmo e-mail</b>.</li>
+      </ul>`;
+    if (!(await confirmDialog(msg, { title: "Excluir membro", confirmText: "Excluir", danger: true }))) return;
+    try {
+      const batch = writeBatch(db);
+      batch.delete(doc(db, "users", u.id));
+      unavs.forEach((x) => batch.delete(doc(db, "unavailability", x.id)));
+      futureScheds.forEach((x) => {
+        const participants = (x.participants || []).filter((p) => p.uid !== u.id);
+        batch.update(doc(db, "schedules", x.id), {
+          participants, participantIds: [...new Set(participants.map((p) => p.uid))],
+          updatedAt: serverTimestamp(), updatedBy: myId(), updatedByName: state.profile.name
+        });
+      });
+      await batch.commit();
+      toast(`${firstName(u.name)} foi excluído(a) do ministério.`);
+    } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
   },
 
-  "new-unavail": () => openUnavailForm(),
+  "resolve-conflict": async (d) => {
+    const s = scheduleById(d.id);
+    if (!s || !can.editScheduleFull(s)) return;
+    const p = (s.participants || []).find((x) => x.uid === d.uid);
+    if (!(await confirmDialog(`Remover <b>${esc(p?.name || "")}</b> da escala <b>${esc(s.title)}</b> (${fmtDate(s.date)})? Depois, abra a escala para escolher um substituto.`, { title: "Ajustar escala", confirmText: "Remover da escala", danger: true }))) return;
+    const participants = (s.participants || []).filter((x) => x.uid !== d.uid);
+    try {
+      await updateDoc(doc(db, "schedules", s.id), {
+        participants, participantIds: [...new Set(participants.map((x) => x.uid))],
+        updatedAt: serverTimestamp(), updatedBy: myId(), updatedByName: state.profile.name
+      });
+      toast("Conflito resolvido. Lembre-se de escalar um substituto.", "success", 4500);
+    } catch (err) { toast(firebaseErrorMessage(err), "error"); }
+  },
+
+  "new-event": (d) => can.createEvent() && openEventForm(null, d.date || null),
+  "edit-event": (d) => { const e = state.events.find((x) => x.id === d.id); if (e && can.editEvent(e)) openEventForm(e); },
+  "delete-event": (d) => { const e = state.events.find((x) => x.id === d.id); if (e && can.editEvent(e)) deleteEvent(e); },
+  "event-to-schedule": (d) => {
+    const e = state.events.find((x) => x.id === d.id);
+    if (!e || !can.createSchedule()) return;
+    openScheduleForm(null, { title: e.title, date: e.date, time: e.time || "19:00", notes: [e.location ? `Local: ${e.location}` : "", e.description].filter(Boolean).join("\n") });
+  },
+  "agenda-goto": (d) => {
+    state.filters.agenda.selected = d.date;
+    state.filters.agenda.ym = d.date.slice(0, 7);
+    if (location.hash !== "#/agenda") location.hash = "#/agenda"; else router();
+  },
+  "logout-now": async () => { stopSubscriptions(); await signOut(auth); },
+
+  "new-unavail": () => { location.hash = "#/indisponibilidade"; },
   "delete-unavail": async (d) => {
     const u = state.unavail.find((x) => x.id === d.id);
     if (!u || !can.manageUnavail(u)) return;
@@ -1961,6 +2551,13 @@ document.addEventListener("click", (e) => {
 function init() {
   document.title = `${APP_NAME}`;
   metroPanel.mount($("#metronome-host"));
+  // Usa a logo oficial como ícone da aba, se o arquivo existir
+  const probe = new Image();
+  probe.onload = () => {
+    $$("link[rel~='icon'], link[rel='apple-touch-icon']").forEach((l) => l.parentNode.removeChild(l));
+    for (const rel of ["icon", "apple-touch-icon"]) { const l = document.createElement("link"); l.rel = rel; l.href = LOGO_SRC; document.head.appendChild(l); }
+  };
+  probe.src = LOGO_SRC;
   if (!isConfigured) { renderSetupNeeded(); return; }
   onAuthStateChanged(auth, (user) => {
     stopSubscriptions();

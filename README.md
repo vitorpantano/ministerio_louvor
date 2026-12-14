@@ -18,6 +18,8 @@ ministerio_louvor/
 ├── metronome.js        # Motor Web Audio API (lookahead scheduler + Worker) e painel de UI
 ├── app.js              # SPA: auth, RBAC, roteador, telas, formulários, relatórios
 ├── firestore.rules     # Regras de segurança (RBAC + regra do primeiro Admin)
+├── assets/
+│   └── logo-bdn.png    # ← coloque aqui a logo oficial (ver assets/LEIA-ME.md)
 └── README.md
 ```
 
@@ -28,7 +30,8 @@ ministerio_louvor/
 | `users` | `{uid}` (mesmo uid do Auth) | `name`, `email`, `phone`, `birthday` (`YYYY-MM-DD`), `role` (`admin` \| `ministro` \| `user`), `functions` (array: `Ministro`, `Vocalista`, `Backing vocal`, `Violão`, `Guitarra`, `Baixo`, `Teclado`, `Bateria`, `Cajon`, `Áudio`), `active` (bool), `createdAt` |
 | `songs` | auto-id | `title`, `artist`, `key` (tom padrão), `bpm` (number), `cifraUrl`, `tags` (array: `Celebração`, `Adoração`, `Abertura`, `Ceia`, `Oferta`…), `createdBy`, `createdByName`, `createdAt`, `updatedAt` |
 | `schedules` | auto-id | `title`, `date` (`YYYY-MM-DD`), `time` (`HH:mm`), `notes`, `participants` (array de `{uid, name, function}`), `participantIds` (array de uid, p/ filtro "Minhas escalas"), `songs` (array ordenado de `{songId, title, artist, key, bpm, cifraUrl, order}`; tom/BPM específicos da escala), `roteiro` (texto exibido como **Comentários**), `createdBy`, `createdByName`, `createdAt`, `updatedAt`, `updatedBy`, `updatedByName` |
-| `unavailability` | auto-id | `userId`, `userName`, `start` (`YYYY-MM-DD`), `end` (`YYYY-MM-DD`, opcional p/ período), `reason`, `createdBy`, `createdAt` |
+| `unavailability` | auto-id | `userId`, `userName`, `start` (`YYYY-MM-DD`), `end` (`YYYY-MM-DD`; o calendário grava um dia por documento), `createdBy`, `createdAt` |
+| `events` | auto-id | `title`, `type` (`Culto`, `Evento`, `Ensaio`, `Conferência`, `Reunião`, `Outro`), `date`, `time`, `endTime`, `location`, `description`, `seriesId` (eventos semanais), `createdBy`, `createdByName`, `createdAt` |
 | `meta` | `bootstrap` | `adminUid`, `createdAt`: criado **uma única vez**, junto com o primeiro usuário (Admin) |
 
 > Datas são salvas como string `YYYY-MM-DD` para evitar problemas de fuso horário e permitir ordenação/consulta lexicográfica.
@@ -47,8 +50,13 @@ ministerio_louvor/
 | Editar música do repertório | ✅ | ✅ só as que cadastrou | ❌ |
 | Excluir música | ✅ | ❌ | ❌ |
 | Gerenciar membros e perfis de acesso | ✅ | ❌ | ❌ |
-| Suas datas indisponíveis | ✅ (+ de qualquer membro) | ✅ | ✅ |
-| Relatórios | ✅ (+ participação) | ✅ | ❌ |
+| Suas datas indisponíveis (calendário) | ✅ (+ de qualquer membro) | ✅ | ✅ |
+| Ver agenda da igreja | ✅ | ✅ | ✅ |
+| Criar evento na agenda | ✅ | ✅ | ❌ |
+| Editar/excluir evento | ✅ qualquer | ✅ só os que criou | ❌ |
+| Aviso de conflito de datas no Início | ✅ | ✅ | ❌ |
+| Ranking de escalas dos membros | ✅ | ❌ | ❌ |
+| Relatórios | ✅ | ✅ | ❌ |
 
 As permissões são aplicadas **na interface** (botões ocultos) **e no servidor** (`firestore.rules`).
 
@@ -58,12 +66,14 @@ No primeiro login/cadastro, o app executa uma **transação**: se `meta/bootstra
 ## ✨ Funcionalidades
 
 - **Cadastro:** nome, telefone, **data de aniversário (obrigatória, não pode ser futura)** e **ao menos uma função no ministério (obrigatório)**, e-mail e senha. As mesmas validações valem no cadastro de membros feito pelo Admin.
-- **Dashboard:** próximas escalas, total no mês/ano, card da próxima escala com músicas (cifra + metrônomo), atalho para indisponibilidade, aniversariantes do mês.
+- **Dashboard:** aviso de **conflitos de data** (Admin/Ministro) até serem resolvidos, próximas escalas, total no mês/ano, card da próxima escala com músicas (cifra + metrônomo), atalho para indisponibilidade, próximos eventos da agenda, aniversariantes do mês.
 - **Escalas:** filtro *Todas* / *Minhas*, próximas/anteriores, busca; formulário com participantes agrupados por função e **alerta de indisponibilidade**; músicas com ordem (↑/↓), tom e BPM específicos; campo de comentários (com modelo); compartilhar no WhatsApp.
+- **Agenda da igreja:** calendário mensal com cultos, eventos, ensaios e reuniões (cores por tipo), eventos semanais recorrentes, escalas do louvor no calendário e botão **Criar escala** a partir de um evento.
+- **Indisponibilidade:** calendário em que o membro toca nas datas para bloquear/liberar (sem motivo); Admin pode bloquear por qualquer membro; lista da equipe com filtros **Mês atual / Trimestre / Anual** e busca por membro. Se a data bloqueada já tem escala, o membro é avisado e a liderança recebe o alerta de conflito.
 - **Repertório:** busca por nome/cantor, filtro por tom e classificação, link CifraClub (ou busca automática), contagem de execuções e última vez tocada.
 - **Metrônomo:** Web Audio API (agendamento preciso + Web Worker), pulso visual, ±1/±5, Tap tempo, 4/4, 3/4 e 6/8, volume, mantém a tela acesa (Wake Lock) e mini-player flutuante enquanto toca.
-- **Membros:** WhatsApp em 1 toque, funções múltiplas, Admin cria contas, define perfis, desativa ou exclui.
-- **Relatórios:** músicas mais tocadas, última execução, filtro por período e ministro, músicas não tocadas, participação por membro (Admin), histórico.
+- **Membros:** WhatsApp em 1 toque, funções múltiplas, Admin cria contas, define perfis, desativa ou exclui. A exclusão apaga o cadastro (com o e-mail), as indisponibilidades e retira o membro das escalas futuras; se ele voltar, pode se cadastrar de novo com o mesmo e-mail.
+- **Relatórios:** **ranking de escalas dos membros** (Admin: total, funções, última escala, próximas e dias indisponíveis; ordenação mais/menos escalados), músicas mais tocadas, última execução, filtro por período e ministro, músicas não tocadas, histórico.
 - **Modo claro/escuro**, toasts de feedback e layout com bottom nav (mobile) e sidebar (desktop).
 
 ---
@@ -80,5 +90,6 @@ No primeiro login/cadastro, o app executa uma **transação**: se `meta/bootstra
 ### Dicas
 - Para testar localmente: `python3 -m http.server 8080` na pasta do projeto e acesse `http://localhost:8080` (ES Modules não funcionam via `file://`).
 - Se precisar refazer o bootstrap do Admin, apague o documento `meta/bootstrap` pelo Console do Firebase (só o Console consegue, as regras bloqueiam).
-- Excluir um membro remove o cadastro no Firestore, mas não a conta de login. Para bloquear o acesso, use **Desativar** ou remova o usuário em *Authentication*.
+- **Logo:** salve a logo oficial em `assets/logo-bdn.png`. Ela aparece no login, no menu, no topo do celular e como ícone da aba.
+- **Excluir membro × mesmo e-mail:** o navegador não consegue apagar a conta de login (Firebase Authentication) de outra pessoa, então o login antigo continua existindo, mas sem nenhum dado no banco. Quando o membro volta e faz **Criar conta** com o mesmo e-mail e a senha antiga, o cadastro é refeito automaticamente. Se ele não lembrar a senha, use *Esqueci minha senha* e entre: o sistema pede para completar o cadastro. Se quiser apagar o login também, remova o usuário em *Authentication → Users* no Console.
 - Quer um visual sem depender do Tailwind Play CDN em produção? Gere um CSS com o Tailwind CLI e troque o `<script src="https://cdn.tailwindcss.com">` por um `<link>`.

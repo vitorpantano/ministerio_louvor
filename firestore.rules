@@ -45,6 +45,14 @@ service cloud.firestore {
       return r in ['admin', 'ministro', 'user'];
     }
 
+    // Cadastro novo exige aniversário (YYYY-MM-DD) e ao menos uma função
+    function validNewProfile() {
+      return request.resource.data.birthday is string
+        && request.resource.data.birthday.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.functions is list
+        && request.resource.data.functions.size() > 0;
+    }
+
     // Campos que qualquer membro pode alterar numa escala (músicas e roteiro)
     function onlySetlistFieldsChanged() {
       return request.resource.data.diff(resource.data).affectedKeys()
@@ -77,6 +85,7 @@ service cloud.firestore {
           && request.resource.data.role == 'user'
           && request.resource.data.get('active', true) == true
           && request.resource.data.email == request.auth.token.email
+          && validNewProfile()
         )
         ||
         // 2) Primeiro usuário do sistema: vira 'admin' (bootstrap)
@@ -84,6 +93,7 @@ service cloud.firestore {
           request.auth.uid == uid
           && request.resource.data.role == 'admin'
           && request.resource.data.email == request.auth.token.email
+          && validNewProfile()
           && !exists(bootstrapPath())
           && existsAfter(bootstrapPath())
           && getAfter(bootstrapPath()).data.adminUid == request.auth.uid
@@ -156,6 +166,23 @@ service cloud.firestore {
         && request.resource.data.start is string;
       allow update, delete: if isMember()
         && (resource.data.userId == request.auth.uid || isAdmin());
+    }
+
+    // ---------------------------------------------------------------
+    // EVENTS (agenda da igreja)
+    // ---------------------------------------------------------------
+    match /events/{eventId} {
+      allow read: if isMember();
+      allow create: if isAdminOrMinistro()
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0
+        && request.resource.data.date is string;
+      allow update: if isAdmin()
+        || (isMinistro() && resource.data.createdBy == request.auth.uid
+            && request.resource.data.createdBy == resource.data.createdBy);
+      allow delete: if isAdmin()
+        || (isMinistro() && resource.data.createdBy == request.auth.uid);
     }
 
     // Qualquer outra coleção: bloqueada
