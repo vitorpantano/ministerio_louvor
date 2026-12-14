@@ -27,7 +27,7 @@ ministerio_louvor/
 |---|---|---|
 | `users` | `{uid}` (mesmo uid do Auth) | `name`, `email`, `phone`, `birthday` (`YYYY-MM-DD`), `role` (`admin` \| `ministro` \| `user`), `functions` (array: `Ministro`, `Vocalista`, `Backing vocal`, `Violão`, `Guitarra`, `Baixo`, `Teclado`, `Bateria`, `Cajon`, `Áudio`), `active` (bool), `createdAt` |
 | `songs` | auto-id | `title`, `artist`, `key` (tom padrão), `bpm` (number), `cifraUrl`, `tags` (array: `Celebração`, `Adoração`, `Abertura`, `Ceia`, `Oferta`…), `createdBy`, `createdByName`, `createdAt`, `updatedAt` |
-| `schedules` | auto-id | `title`, `date` (`YYYY-MM-DD`), `time` (`HH:mm`), `notes`, `participants` (array de `{uid, name, function}`), `participantIds` (array de uid, p/ filtro "Minhas escalas"), `songs` (array ordenado de `{songId, title, artist, key, bpm, cifraUrl, order}`; tom/BPM específicos da escala), `roteiro` (texto), `createdBy`, `createdByName`, `createdAt`, `updatedAt`, `updatedBy`, `updatedByName` |
+| `schedules` | auto-id | `title`, `date` (`YYYY-MM-DD`), `time` (`HH:mm`), `notes`, `participants` (array de `{uid, name, function}`), `participantIds` (array de uid, p/ filtro "Minhas escalas"), `songs` (array ordenado de `{songId, title, artist, key, bpm, cifraUrl, order}`; tom/BPM específicos da escala), `roteiro` (texto exibido como **Comentários**), `createdBy`, `createdByName`, `createdAt`, `updatedAt`, `updatedBy`, `updatedByName` |
 | `unavailability` | auto-id | `userId`, `userName`, `start` (`YYYY-MM-DD`), `end` (`YYYY-MM-DD`, opcional p/ período), `reason`, `createdBy`, `createdAt` |
 | `meta` | `bootstrap` | `adminUid`, `createdAt`: criado **uma única vez**, junto com o primeiro usuário (Admin) |
 
@@ -42,7 +42,7 @@ ministerio_louvor/
 | Criar escala | ✅ | ✅ | ❌ |
 | Editar escala completa (data, equipe…) | ✅ qualquer | ✅ só as que criou | ❌ |
 | Excluir escala | ✅ qualquer | ✅ só as que criou | ❌ |
-| Editar músicas/roteiro da escala | ✅ | ✅ | ✅ |
+| Editar músicas/comentários da escala | ✅ | ✅ | ✅ |
 | Cadastrar música no repertório | ✅ | ✅ | ❌ |
 | Editar música do repertório | ✅ | ✅ só as que cadastrou | ❌ |
 | Excluir música | ✅ | ❌ | ❌ |
@@ -57,8 +57,9 @@ No primeiro login/cadastro, o app executa uma **transação**: se `meta/bootstra
 
 ## ✨ Funcionalidades
 
+- **Cadastro:** nome, telefone, **data de aniversário (obrigatória, não pode ser futura)** e **ao menos uma função no ministério (obrigatório)**, e-mail e senha. As mesmas validações valem no cadastro de membros feito pelo Admin.
 - **Dashboard:** próximas escalas, total no mês/ano, card da próxima escala com músicas (cifra + metrônomo), atalho para indisponibilidade, aniversariantes do mês.
-- **Escalas:** filtro *Todas* / *Minhas*, próximas/anteriores, busca; formulário com participantes agrupados por função e **alerta de indisponibilidade**; músicas com ordem (↑/↓), tom e BPM específicos; roteiro com modelo; compartilhar no WhatsApp.
+- **Escalas:** filtro *Todas* / *Minhas*, próximas/anteriores, busca; formulário com participantes agrupados por função e **alerta de indisponibilidade**; músicas com ordem (↑/↓), tom e BPM específicos; campo de comentários (com modelo); compartilhar no WhatsApp.
 - **Repertório:** busca por nome/cantor, filtro por tom e classificação, link CifraClub (ou busca automática), contagem de execuções e última vez tocada.
 - **Metrônomo:** Web Audio API (agendamento preciso + Web Worker), pulso visual, ±1/±5, Tap tempo, 4/4, 3/4 e 6/8, volume, mantém a tela acesa (Wake Lock) e mini-player flutuante enquanto toca.
 - **Membros:** WhatsApp em 1 toque, funções múltiplas, Admin cria contas, define perfis, desativa ou exclui.

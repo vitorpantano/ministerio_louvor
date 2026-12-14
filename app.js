@@ -528,7 +528,11 @@ function renderLogin(mode = "login") {
     <form id="authForm" class="space-y-4" novalidate>
       ${!isLogin ? `
         <div><label class="${UI.label}">Nome completo</label><input name="name" required autocomplete="name" class="${UI.input}" placeholder="Seu nome"></div>
-        <div><label class="${UI.label}">Telefone (WhatsApp)</label><input name="phone" type="tel" autocomplete="tel" class="${UI.input}" placeholder="(15) 99999-9999"></div>` : ""}
+        <div class="grid grid-cols-2 gap-3">
+          <div><label class="${UI.label}">Telefone (WhatsApp)</label><input name="phone" type="tel" autocomplete="tel" class="${UI.input}" placeholder="(15) 99999-9999"></div>
+          <div><label class="${UI.label}">Aniversário *</label><input name="birthday" type="date" required max="${todayISO()}" autocomplete="bday" class="${UI.input}"></div>
+        </div>
+        <div><label class="${UI.label}">Funções no ministério * <span class="normal-case font-normal">(selecione ao menos uma)</span></label>${functionChipsHTML()}</div>` : ""}
       <div><label class="${UI.label}">E-mail</label><input name="email" type="email" required autocomplete="email" class="${UI.input}" placeholder="voce@email.com"></div>
       <div>
         <label class="${UI.label}">Senha</label>
@@ -546,6 +550,18 @@ function renderLogin(mode = "login") {
     const f = e.target;
     const email = f.email.value.trim();
     const password = f.password.value;
+    let extra = null;
+    if (!isLogin) {
+      extra = {
+        name: f.name.value.trim(),
+        phone: f.phone.value.trim(),
+        birthday: f.birthday.value || "",
+        functions: $$("input[name=functions]:checked", f).map((i) => i.value)
+      };
+      if (!extra.name) return toast("Informe seu nome.", "warning");
+      const invalid = validateMemberData(extra, true);
+      if (invalid) return toast(invalid, "warning");
+    }
     if (!email || password.length < 6) return toast("Informe e-mail e senha (mínimo 6 caracteres).", "warning");
     const btn = f.querySelector("button[type=submit]");
     try {
@@ -553,11 +569,9 @@ function renderLogin(mode = "login") {
         if (isLogin) {
           await signInWithEmailAndPassword(auth, email, password);
         } else {
-          const name = f.name.value.trim();
-          if (!name) throw Object.assign(new Error("Informe seu nome."), { code: "custom" });
-          state.pendingProfile = { name, phone: f.phone.value.trim() };
+          state.pendingProfile = extra;
           const cred = await createUserWithEmailAndPassword(auth, email, password);
-          await updateProfile(cred.user, { displayName: name }).catch(() => {});
+          await updateProfile(cred.user, { displayName: extra.name }).catch(() => {});
         }
       });
     } catch (err) {
@@ -789,7 +803,7 @@ function scheduleCard(s) {
 
 function setlistRows(s, { compact = false } = {}) {
   const songs = s.songs || [];
-  if (!songs.length) return `<p class="text-sm text-slate-500 dark:text-slate-400">Nenhuma música no roteiro ainda.</p>`;
+  if (!songs.length) return `<p class="text-sm text-slate-500 dark:text-slate-400">Nenhuma música na escala ainda.</p>`;
   return `<ol class="space-y-2">${songs.map((it, i) => `
     <li class="flex items-center gap-3 rounded-2xl ${compact ? "bg-white/10 p-2.5" : "bg-slate-50 p-3 dark:bg-slate-800/60"}">
       <span class="grid h-8 w-8 shrink-0 place-items-center rounded-xl ${compact ? "bg-white/20 text-white" : "bg-white text-slate-700 shadow-sm dark:bg-slate-900 dark:text-slate-200"} text-sm font-bold">${i + 1}</span>
@@ -863,7 +877,7 @@ routes.dashboard = {
               ${next.notes ? `<p class="mt-4 rounded-2xl bg-white/10 p-3 text-sm text-white/90">📌 ${esc(next.notes)}</p>` : ""}
               <div class="mt-4">${setlistRows(next, { compact: true })}</div>
               <div class="mt-4 flex flex-wrap gap-2">
-                <a href="#/escala/${next.id}" class="${UI.btn} bg-white text-brand-700 hover:bg-white/90">${icon("list", "h-4 w-4")} Ver roteiro completo</a>
+                <a href="#/escala/${next.id}" class="${UI.btn} bg-white text-brand-700 hover:bg-white/90">${icon("list", "h-4 w-4")} Ver escala completa</a>
               </div>
             </div>`
           : emptyState("🙌", "Você não está em nenhuma escala futura", "Quando um ministro te escalar, ela aparecerá aqui.", `<a href="#/escalas" class="${UI.secondary}">Ver todas as escalas</a>`)}
@@ -1010,11 +1024,11 @@ routes.escala = {
           ${setlistRows(s)}
 
           <div class="mt-6 flex items-center justify-between gap-2 border-t border-slate-100 pt-5 dark:border-slate-800">
-            <h2 class="flex items-center gap-2 text-lg font-bold text-slate-900 dark:text-white">${icon("list", "h-5 w-5 text-brand-600")} Roteiro</h2>
-            ${can.editSetlist() ? `<button data-action="edit-roteiro" data-id="${s.id}" class="${UI.secondary} px-3 py-2 text-xs" data-no-print>${icon("edit", "h-4 w-4")} Editar<span class="hidden sm:inline"> roteiro</span></button>` : ""}
+            <h2 class="flex items-center gap-2 text-lg font-bold text-slate-900 dark:text-white">${icon("list", "h-5 w-5 text-brand-600")} Comentários</h2>
+            ${can.editSetlist() ? `<button data-action="edit-roteiro" data-id="${s.id}" class="${UI.secondary} px-3 py-2 text-xs" data-no-print>${icon("edit", "h-4 w-4")} Editar<span class="hidden sm:inline"> comentários</span></button>` : ""}
           </div>
           ${s.roteiro ? `<div class="roteiro mt-3 rounded-2xl bg-slate-50 p-4 text-sm leading-relaxed text-slate-700 dark:bg-slate-800/60 dark:text-slate-200">${esc(s.roteiro)}</div>`
-                      : `<p class="mt-3 text-sm text-slate-500">Nenhum roteiro cadastrado.</p>`}
+                      : `<p class="mt-3 text-sm text-slate-500">Nenhum comentário cadastrado.</p>`}
         </section>
 
         <section class="${UI.card} min-w-0 p-5 lg:col-span-2">
@@ -1212,7 +1226,7 @@ function openScheduleForm(existing = null) {
         </section>
         <section>
           <div class="mb-2 flex items-center justify-between">
-            <h4 class="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">${icon("list", "h-5 w-5 text-brand-600")} Roteiro</h4>
+            <h4 class="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">${icon("list", "h-5 w-5 text-brand-600")} Comentários</h4>
             <button type="button" data-template class="text-xs font-semibold text-brand-600 hover:underline dark:text-brand-400">Inserir modelo</button>
           </div>
           <textarea name="roteiro" rows="6" class="${UI.input} font-mono text-[13px]" placeholder="${esc(ROTEIRO_TEMPLATE)}">${esc(s.roteiro || "")}</textarea>
@@ -1224,7 +1238,7 @@ function openScheduleForm(existing = null) {
   const picker = createParticipantPicker($("[data-participants]", m.el), s.participants, () => form.date.value);
   const setlist = createSetlistEditor($("[data-setlist]", m.el), s.songs);
   form.date.addEventListener("change", () => picker.refresh());
-  $("[data-template]", m.el).addEventListener("click", () => { if (!form.roteiro.value.trim() || confirm("Substituir o roteiro atual pelo modelo?")) form.roteiro.value = ROTEIRO_TEMPLATE; });
+  $("[data-template]", m.el).addEventListener("click", () => { if (!form.roteiro.value.trim() || confirm("Substituir os comentários atuais pelo modelo?")) form.roteiro.value = ROTEIRO_TEMPLATE; });
   $("[data-cancel]", m.el).addEventListener("click", m.close);
   $("[data-save]", m.el).addEventListener("click", async (e) => {
     const title = form.title.value.trim();
@@ -1280,24 +1294,24 @@ function openSetlistEditor(s) {
 
 function openRoteiroEditor(s) {
   const m = openModal({
-    title: "Roteiro da escala",
+    title: "Comentários da escala",
     size: "lg",
     body: `
       <div class="mb-2 flex items-center justify-between"><p class="text-sm text-slate-500">${esc(s.title)} · ${fmtDate(s.date)}</p>
       <button type="button" data-template class="text-xs font-semibold text-brand-600 hover:underline dark:text-brand-400">Inserir modelo</button></div>
       <textarea data-roteiro rows="12" class="${UI.input} font-mono text-[13px]" placeholder="${esc(ROTEIRO_TEMPLATE)}">${esc(s.roteiro || "")}</textarea>
       <p class="mt-2 text-xs text-slate-400">Dica: use uma linha por momento do culto (horário - descrição).</p>`,
-    footer: `<button class="${UI.secondary}" data-cancel>Cancelar</button><button class="${UI.primary}" data-save>${icon("check", "h-4 w-4")} Salvar roteiro</button>`
+    footer: `<button class="${UI.secondary}" data-cancel>Cancelar</button><button class="${UI.primary}" data-save>${icon("check", "h-4 w-4")} Salvar comentários</button>`
   });
   const ta = $("[data-roteiro]", m.el);
-  $("[data-template]", m.el).addEventListener("click", () => { if (!ta.value.trim() || confirm("Substituir o roteiro atual pelo modelo?")) ta.value = ROTEIRO_TEMPLATE; });
+  $("[data-template]", m.el).addEventListener("click", () => { if (!ta.value.trim() || confirm("Substituir os comentários atuais pelo modelo?")) ta.value = ROTEIRO_TEMPLATE; });
   $("[data-cancel]", m.el).addEventListener("click", m.close);
   $("[data-save]", m.el).addEventListener("click", async (e) => {
     try {
       await withBusy(e.currentTarget, () => updateDoc(doc(db, "schedules", s.id), {
         roteiro: ta.value.trim(), updatedAt: serverTimestamp(), updatedBy: myId(), updatedByName: state.profile.name
       }));
-      toast("Roteiro salvo!"); m.close();
+      toast("Comentários salvos!"); m.close();
     } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
   });
 }
@@ -1519,17 +1533,37 @@ routes.membros = {
   }
 };
 
+// Chips de seleção múltipla das funções no ministério
+function functionChipsHTML(selected = []) {
+  const fns = new Set(selected);
+  return `<div class="flex flex-wrap gap-2">${FUNCTIONS.map((fn) => `
+    <label class="cursor-pointer"><input type="checkbox" name="functions" value="${esc(fn)}" class="peer sr-only" ${fns.has(fn) ? "checked" : ""}>
+      <span class="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 transition peer-checked:border-brand-600 peer-checked:bg-brand-600 peer-checked:text-white dark:border-slate-700 dark:text-slate-300">${FUNCTION_STYLE[fn].icon} ${esc(fn)}</span></label>`).join("")}
+  </div>`;
+}
+
+/**
+ * Valida aniversário e funções. Retorna a mensagem de erro ou null.
+ * requireAll: true no cadastro de novos usuários (campos obrigatórios).
+ */
+function validateMemberData({ birthday, functions }, requireAll = false) {
+  if (requireAll && !birthday) return "Informe a data de aniversário.";
+  if (birthday && !/^\d{4}-\d{2}-\d{2}$/.test(birthday)) return "Data de aniversário inválida.";
+  if (birthday && birthday > todayISO()) return "A data de aniversário não pode ser maior que a data atual.";
+  if (requireAll && !(functions || []).length) return "Selecione ao menos uma função no ministério.";
+  return null;
+}
+
 /**
  * Formulário de membro.
  * mode: "new" (admin cria conta) | "admin" (admin edita) | "self" (perfil próprio)
  */
 function memberFormHTML(u, mode) {
-  const fns = new Set(u.functions || []);
   return `
     <form id="memberForm" class="grid gap-4 sm:grid-cols-2" novalidate>
       <div class="sm:col-span-2"><label class="${UI.label}">Nome completo *</label><input name="name" required class="${UI.input}" value="${esc(u.name || "")}"></div>
       <div><label class="${UI.label}">Telefone (WhatsApp)</label><input name="phone" type="tel" class="${UI.input}" value="${esc(u.phone || "")}" placeholder="(15) 99999-9999"></div>
-      <div><label class="${UI.label}">Data de aniversário</label><input name="birthday" type="date" class="${UI.input}" value="${esc(u.birthday || "")}"></div>
+      <div><label class="${UI.label}">Data de aniversário${mode === "new" ? " *" : ""}</label><input name="birthday" type="date" max="${todayISO()}" ${mode === "new" ? "required" : ""} class="${UI.input}" value="${esc(u.birthday || "")}"></div>
       <div class="${mode === "new" ? "" : "sm:col-span-2"}"><label class="${UI.label}">E-mail ${mode === "new" ? "*" : "(login)"}</label>
         <input name="email" type="email" class="${UI.input} ${mode === "new" ? "" : "bg-slate-50 text-slate-500 dark:bg-slate-800/50"}" value="${esc(u.email || "")}" ${mode === "new" ? "required" : "readonly"}></div>
       ${mode === "new" ? `<div><label class="${UI.label}">Senha inicial *</label><input name="password" type="text" minlength="6" class="${UI.input}" placeholder="mín. 6 caracteres"></div>` : ""}
@@ -1539,13 +1573,10 @@ function memberFormHTML(u, mode) {
             <label class="cursor-pointer"><input type="radio" name="role" value="${k}" class="peer sr-only" ${(u.role || "user") === k ? "checked" : ""} ${u.id === myId() ? "disabled" : ""}>
               <span class="block rounded-xl border border-slate-200 px-3 py-2.5 text-center text-sm font-semibold text-slate-600 transition peer-checked:border-brand-600 peer-checked:bg-brand-600 peer-checked:text-white peer-disabled:opacity-60 dark:border-slate-700 dark:text-slate-300">${r.label}</span></label>`).join("")}
           </div>
-          ${u.id === myId() ? `<p class="mt-1 text-xs text-slate-400">Você não pode alterar o seu próprio perfil de acesso.</p>` : `<p class="mt-1 text-xs text-slate-400"><b>Admin:</b> acesso total · <b>Ministro:</b> cria escalas e músicas · <b>User:</b> visualiza e edita músicas/roteiro.</p>`}
+          ${u.id === myId() ? `<p class="mt-1 text-xs text-slate-400">Você não pode alterar o seu próprio perfil de acesso.</p>` : `<p class="mt-1 text-xs text-slate-400"><b>Admin:</b> acesso total · <b>Ministro:</b> cria escalas e músicas · <b>User:</b> visualiza e edita músicas/comentários.</p>`}
         </div>` : ""}
-      <div class="sm:col-span-2"><label class="${UI.label}">Funções no ministério</label>
-        <div class="flex flex-wrap gap-2">${FUNCTIONS.map((fn) => `
-          <label class="cursor-pointer"><input type="checkbox" name="functions" value="${esc(fn)}" class="peer sr-only" ${fns.has(fn) ? "checked" : ""}>
-            <span class="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 transition peer-checked:border-brand-600 peer-checked:bg-brand-600 peer-checked:text-white dark:border-slate-700 dark:text-slate-300">${FUNCTION_STYLE[fn].icon} ${esc(fn)}</span></label>`).join("")}
-        </div>
+      <div class="sm:col-span-2"><label class="${UI.label}">Funções no ministério${mode === "new" ? " * <span class='normal-case font-normal'>(selecione ao menos uma)</span>" : ""}</label>
+        ${functionChipsHTML(u.functions)}
       </div>
     </form>`;
 }
@@ -1587,6 +1618,8 @@ function openMemberForm(existing = null) {
   $("[data-save]", m.el).addEventListener("click", async (e) => {
     const data = readMemberForm(form);
     if (!data.name) return toast("Informe o nome.", "warning");
+    const invalid = validateMemberData(data, !existing);
+    if (invalid) return toast(invalid, "warning");
     const roleInput = $("input[name=role]:checked", form);
     const role = roleInput && !roleInput.disabled ? roleInput.value : (u.role || "user");
     try {
@@ -1831,6 +1864,8 @@ routes.perfil = {
     $("[data-save]", el).addEventListener("click", async (e) => {
       const data = readMemberForm($("#memberForm", el));
       if (!data.name) return toast("Informe seu nome.", "warning");
+      const invalid = validateMemberData(data);
+      if (invalid) return toast(invalid, "warning");
       try {
         await withBusy(e.currentTarget, () => updateDoc(doc(db, "users", myId()), { ...data, updatedAt: serverTimestamp() }));
         updateProfile(auth.currentUser, { displayName: data.name }).catch(() => {});
