@@ -28,10 +28,10 @@ body { font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-
 /* Metrônomo */
 .metro-step {
   flex-shrink: 0; min-width: 2.75rem; border-radius: .9rem; padding: .55rem .5rem;
-  font-weight: 700; font-size: .85rem; background: #f1f5f9; color: #334155; transition: transform .1s;
+  font-weight: 700; font-size: .85rem; background: #f1ebe5; color: #45413e; transition: transform .1s;
 }
 .metro-step:active { transform: scale(.92); }
-.dark .metro-step { background: #1e293b; color: #e2e8f0; }
+.dark .metro-step { background: #3a3836; color: #efe6de; }
 @keyframes beat { 0% { transform: scale(1.12); opacity: .9; } 100% { transform: scale(1); opacity: .35; } }
 @keyframes beat-strong { 0% { transform: scale(1.22); opacity: 1; } 100% { transform: scale(1); opacity: .35; } }
 .metro-pulse { opacity: .35; }
@@ -54,3 +54,11 @@ body { font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-
 
 /* Evita que textos com "truncate" estourem colunas de grid no mobile */
 .grid > * { min-width: 0; }
+
+/* Barra inferior (celular): destaque do item da página atual */
+.bottom-nav .nav-pill { display: grid; place-items: center; width: 3.5rem; height: 2rem; border-radius: 999px; transition: background-color .2s, color .2s, transform .2s; }
+.bottom-nav .is-active { color: #5518d8; }
+.bottom-nav .is-active .nav-pill { background: #6528f5; color: #fff; transform: translateY(-1px); box-shadow: 0 4px 12px -2px rgba(101,40,245,.45); }
+.bottom-nav .is-active .nav-label { font-weight: 800; }
+.dark .bottom-nav .is-active { color: #b6a6ff; }
+.dark .bottom-nav .is-active .nav-pill { background: #7646ff; }

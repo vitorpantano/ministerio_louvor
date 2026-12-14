@@ -1,8 +1,7 @@
-# Logo
+# Ícone do sistema
 
-Salve aqui a logo oficial da Bola de Neve com o nome **`logo-bdn.png`**
-(de preferência quadrada, ~512×512 px, fundo transparente ou branco).
+- `icon-512.png` e `icon-192.png`: ícone do app (login, menu, manifest)
+- `favicon-64.png`: ícone da aba do navegador
+- `apple-touch-icon.png`: ícone ao adicionar à tela inicial do iPhone
 
-Ela aparece automaticamente na tela de login, no menu lateral, no topo do
-celular e como ícone da aba. Enquanto o arquivo não existir, o sistema mostra
-o ícone ❄.
+Para trocar o ícone, substitua esses arquivos mantendo os mesmos nomes.

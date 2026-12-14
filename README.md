@@ -19,7 +19,8 @@ ministerio_louvor/
 ├── app.js              # SPA: auth, RBAC, roteador, telas, formulários, relatórios
 ├── firestore.rules     # Regras de segurança (RBAC + regra do primeiro Admin)
 ├── assets/
-│   └── logo-bdn.png    # ← coloque aqui a logo oficial (ver assets/LEIA-ME.md)
+│   ├── icon-512.png / icon-192.png / favicon-64.png / apple-touch-icon.png  # ícone do sistema
+├── manifest.webmanifest  # nome/ícone ao "Adicionar à tela inicial"
 └── README.md
 ```
 
@@ -28,7 +29,8 @@ ministerio_louvor/
 | Coleção | Documento | Campos |
 |---|---|---|
 | `users` | `{uid}` (mesmo uid do Auth) | `name`, `email`, `phone`, `birthday` (`YYYY-MM-DD`), `role` (`admin` \| `ministro` \| `user`), `functions` (array: `Ministro`, `Vocalista`, `Backing vocal`, `Violão`, `Guitarra`, `Baixo`, `Teclado`, `Bateria`, `Cajon`, `Áudio`), `active` (bool), `createdAt` |
-| `songs` | auto-id | `title`, `artist`, `key` (tom padrão), `bpm` (number), `cifraUrl`, `tags` (array: `Celebração`, `Adoração`, `Abertura`, `Ceia`, `Oferta`…), `createdBy`, `createdByName`, `createdAt`, `updatedAt` |
+| `songs` | auto-id | `title`, `artist`, `key` (tom padrão), `bpm` (number), `cifraUrl`, `youtubeUrl`, `extraUrl` + `extraLabel` (link adicional e seu nome), `tags` (array: `Celebração`, `Adoração`, `Abertura`, `Ceia`, `Oferta`…), `createdBy`, `createdByName`, `createdAt`, `updatedAt` |
+| `invites` | e-mail (minúsculo) | Recadastro de um e-mail que já tinha login: `name`, `email`, `phone`, `birthday`, `functions`, `role`, `createdBy`. É apagado quando o membro entra pela primeira vez. |
 | `schedules` | auto-id | `title`, `date` (`YYYY-MM-DD`), `time` (`HH:mm`), `notes`, `participants` (array de `{uid, name, function}`), `participantIds` (array de uid, p/ filtro "Minhas escalas"), `songs` (array ordenado de `{songId, title, artist, key, bpm, cifraUrl, order}`; tom/BPM específicos da escala), `roteiro` (texto exibido como **Comentários**), `createdBy`, `createdByName`, `createdAt`, `updatedAt`, `updatedBy`, `updatedByName` |
 | `unavailability` | auto-id | `userId`, `userName`, `start` (`YYYY-MM-DD`), `end` (`YYYY-MM-DD`; o calendário grava um dia por documento), `createdBy`, `createdAt` |
 | `events` | auto-id | `title`, `type` (`Culto`, `Evento`, `Ensaio`, `Conferência`, `Reunião`, `Outro`), `date`, `time`, `endTime`, `location`, `description`, `seriesId` (eventos semanais), `createdBy`, `createdByName`, `createdAt` |
@@ -90,6 +92,9 @@ No primeiro login/cadastro, o app executa uma **transação**: se `meta/bootstra
 ### Dicas
 - Para testar localmente: `python3 -m http.server 8080` na pasta do projeto e acesse `http://localhost:8080` (ES Modules não funcionam via `file://`).
 - Se precisar refazer o bootstrap do Admin, apague o documento `meta/bootstrap` pelo Console do Firebase (só o Console consegue, as regras bloqueiam).
-- **Logo:** salve a logo oficial em `assets/logo-bdn.png`. Ela aparece no login, no menu, no topo do celular e como ícone da aba.
-- **Excluir membro × mesmo e-mail:** o navegador não consegue apagar a conta de login (Firebase Authentication) de outra pessoa, então o login antigo continua existindo, mas sem nenhum dado no banco. Quando o membro volta e faz **Criar conta** com o mesmo e-mail e a senha antiga, o cadastro é refeito automaticamente. Se ele não lembrar a senha, use *Esqueci minha senha* e entre: o sistema pede para completar o cadastro. Se quiser apagar o login também, remova o usuário em *Authentication → Users* no Console.
+- **Ícone e cores:** o ícone do sistema fica em `assets/` (aba do navegador, login, menu e tela inicial do celular). Tema claro com fundo `#efe6de` e tema escuro com fundo `#282828` (paleta `slate` redefinida em `index.html`).
+- **Excluir membro × mesmo e-mail:** o navegador não consegue apagar a conta de login (Firebase Authentication) de outra pessoa, então o login antigo continua existindo, mas sem nenhum dado no banco. Para voltar com o mesmo e-mail:
+  - **Admin em Membros → Novo membro:** o sistema detecta o login antigo, grava um recadastro em `invites` e envia ao e-mail um link para criar nova senha. Quando o membro entra, o cadastro é ativado com os dados e o perfil escolhidos pelo Admin. A lista "Aguardando primeiro acesso" (em Membros) permite reenviar o link ou cancelar.
+  - **O próprio membro em Criar conta:** com a senha antiga o cadastro é refeito na hora; sem ela, use *Esqueci minha senha* e entre: o sistema pede para completar o cadastro.
+  - Se quiser apagar o login de vez, remova o usuário em *Authentication → Users* no Console do Firebase.
 - Quer um visual sem depender do Tailwind Play CDN em produção? Gere um CSS com o Tailwind CLI e troque o `<script src="https://cdn.tailwindcss.com">` por um `<link>`.

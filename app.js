@@ -9,7 +9,7 @@ import {
   signOut, sendPasswordResetEmail, updateProfile
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
-  collection, doc, onSnapshot, addDoc, setDoc, updateDoc, deleteDoc,
+  collection, doc, getDoc, onSnapshot, addDoc, setDoc, updateDoc, deleteDoc,
   runTransaction, serverTimestamp, writeBatch
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { Metronome, MetronomePanel } from "./metronome.js";
@@ -18,9 +18,8 @@ import { Metronome, MetronomePanel } from "./metronome.js";
 // Constantes
 // ---------------------------------------------------------------------
 const APP_NAME = "Louvor BDN Sorocaba";
-// Logo oficial: salve o arquivo em assets/logo-bdn.png (PNG/SVG quadrado, fundo
-// transparente ou branco). Enquanto o arquivo não existir, o ícone ❄ é exibido.
-const LOGO_SRC = "assets/logo-bdn.png";
+// Ícone do sistema (também usado como favicon/ícone do app em index.html)
+const LOGO_SRC = "assets/icon-192.png";
 
 const ROLES = {
   admin: { label: "Admin", cls: "bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300" },
@@ -98,12 +97,13 @@ const state = {
   unsubs: [],
   profileUnsub: null,
   pendingProfile: null,
+  invites: [], // convites de recadastro (apenas Admin)
   ensuring: null,
   shellRendered: false,
   currentView: null,
   pendingBlocks: new Set(),
   filters: {
-    escalas: { scope: "all", when: "upcoming", q: "" },
+    escalas: { scope: "all", when: "week", q: "" },
     repertorio: { q: "", key: "", tag: "" },
     membros: { q: "", fn: "" },
     relatorios: { preset: "90", start: "", end: "", minister: "", rankSort: "desc" },
@@ -127,6 +127,8 @@ const toISO = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDat
 const todayISO = () => toISO(new Date());
 const parseISO = (s) => { const [y, m, d] = String(s).split("-").map(Number); return new Date(y, (m || 1) - 1, d || 1); };
 const addDays = (iso, n) => { const d = parseISO(iso); d.setDate(d.getDate() + n); return toISO(d); };
+// Semana de domingo a sábado que contém a data
+const weekRange = (iso) => { const start = addDays(iso, -parseISO(iso).getDay()); return [start, addDays(start, 6)]; };
 const fmtDate = (iso, opts = { day: "2-digit", month: "2-digit", year: "numeric" }) => iso ? parseISO(iso).toLocaleDateString("pt-BR", opts) : "—";
 const fmtLong = (iso) => fmtDate(iso, { weekday: "long", day: "numeric", month: "long" });
 const fmtWeekdayShort = (iso) => fmtDate(iso, { weekday: "short" }).replace(".", "");
@@ -150,12 +152,9 @@ const avatarColor = (seed) => { let h = 0; for (const c of String(seed)) h = (h 
 const avatar = (user, size = "h-9 w-9 text-xs") =>
   `<span class="${size} ${avatarColor(user?.id || user?.uid || user?.name)} inline-flex shrink-0 items-center justify-center rounded-full font-bold text-white ring-2 ring-white dark:ring-slate-900">${esc(initials(user?.name))}</span>`;
 
-// Logo: mostra a imagem oficial se existir em assets/, senão o ícone ❄
-const logoMark = (box = "h-10 w-10 rounded-2xl", text = "text-xl") =>
-  `<span class="${box} relative grid shrink-0 place-items-center overflow-hidden bg-gradient-to-br from-brand-500 to-brand-700 ${text} text-white shadow-lg shadow-brand-600/30">
-     <span aria-hidden="true">❄</span>
-     <img src="${LOGO_SRC}" alt="Bola de Neve" class="absolute inset-0 h-full w-full bg-white object-contain p-1" onerror="this.remove()">
-   </span>`;
+// Ícone do sistema (microfone) – imagem com fundo transparente nos cantos
+const logoMark = (box = "h-10 w-10") =>
+  `<img src="${LOGO_SRC}" alt="Louvor BDN" class="${box} shrink-0 object-contain" width="192" height="192">`;
 
 const phoneDigits = (p) => String(p || "").replace(/\D/g, "");
 const waLink = (phone, text = "") => {
@@ -223,6 +222,8 @@ const ICONS = {
   up: "m4.5 15.75 7.5-7.5 7.5 7.5",
   down: "m19.5 8.25-7.5 7.5-7.5-7.5",
   x: "M6 18 18 6M6 6l12 12",
+  youtube: "M3 7.5A2.5 2.5 0 0 1 5.5 5h13A2.5 2.5 0 0 1 21 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5v-9ZM10 9.5v5l4.5-2.5-4.5-2.5Z",
+  link: "M13.19 8.688a4.5 4.5 0 0 1 1.242 7.244l-4.5 4.5a4.5 4.5 0 0 1-6.364-6.364l1.757-1.757m13.35-.622 1.757-1.757a4.5 4.5 0 0 0-6.364-6.364l-4.5 4.5a4.5 4.5 0 0 0 1.242 7.244",
   external: "M13.5 6H5.25A2.25 2.25 0 0 0 3 8.25v10.5A2.25 2.25 0 0 0 5.25 21h10.5A2.25 2.25 0 0 0 18 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25",
   search: "m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z",
   alert: "M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z",
@@ -323,17 +324,17 @@ function openModal({ title, body, footer = "", size = "md", onClose } = {}) {
   return { el: root, body: $("[data-body]", root), footer: $("[data-footer]", root), close };
 }
 
-function confirmDialog(message, { title = "Confirmar", confirmText = "Confirmar", danger = false } = {}) {
+function confirmDialog(message, { title = "Confirmar", confirmText = "Confirmar", danger = false, hideCancel = false } = {}) {
   return new Promise((resolve) => {
     let answered = false;
     const m = openModal({
       title: esc(title),
       size: "sm",
       body: `<p class="text-sm leading-relaxed text-slate-600 dark:text-slate-300">${message}</p>`,
-      footer: `<button class="${UI.secondary}" data-no>Cancelar</button><button class="${danger ? UI.btn + " bg-rose-600 text-white hover:bg-rose-700" : UI.primary}" data-yes>${esc(confirmText)}</button>`,
+      footer: `${hideCancel ? "" : `<button class="${UI.secondary}" data-no>Cancelar</button>`}<button class="${danger ? UI.btn + " bg-rose-600 text-white hover:bg-rose-700" : UI.primary}" data-yes>${esc(confirmText)}</button>`,
       onClose: () => { if (!answered) resolve(false); }
     });
-    $("[data-no]", m.el).addEventListener("click", () => m.close());
+    $("[data-no]", m.el)?.addEventListener("click", () => m.close());
     $("[data-yes]", m.el).addEventListener("click", () => { answered = true; m.close(); resolve(true); });
   });
 }
@@ -373,6 +374,11 @@ function toggleTheme() {
   localStorage.setItem("theme", dark ? "dark" : "light");
   $$("[data-theme-icon]").forEach((el) => (el.innerHTML = icon(dark ? "sun" : "moon")));
   $$("[data-theme-label]").forEach((el) => (el.textContent = dark ? "Modo claro" : "Modo escuro"));
+  syncThemeColor();
+}
+// Cor da barra do navegador no celular acompanha o tema escolhido no app
+function syncThemeColor() {
+  $$("meta[name='theme-color']").forEach((m) => { m.setAttribute("content", isDark() ? "#282828" : "#efe6de"); m.setAttribute("media", "all"); });
 }
 
 // ---------------------------------------------------------------------
@@ -381,6 +387,17 @@ function toggleTheme() {
 const userById = (id) => state.users.find((u) => u.id === id);
 const activeUsers = () => state.users.filter((u) => u.active !== false);
 const songById = (id) => state.songs.find((s) => s.id === id);
+// Links extras (YouTube e link adicional) vêm sempre da música do repertório
+// para que uma atualização no cadastro apareça em todas as escalas.
+const hasExtraLinks = (it) => { const s = (it.songId && songById(it.songId)) || it; return !!(s.youtubeUrl || s.extraUrl); };
+function extraLinksHTML(it, { compact = false, size = "sm" } = {}) {
+  const s = (it.songId && songById(it.songId)) || it;
+  const pad = size === "xs" ? "px-2 py-1.5 text-[11px]" : "px-2.5 py-1.5 text-xs";
+  const out = [];
+  if (s.youtubeUrl) out.push(`<a href="${esc(s.youtubeUrl)}" target="_blank" rel="noopener" title="Abrir no YouTube" class="inline-flex items-center gap-1 rounded-xl ${pad} font-bold ${compact ? "bg-white/20 text-white hover:bg-white/30" : "bg-red-100 text-red-700 hover:bg-red-200 dark:bg-red-500/15 dark:text-red-300"}">${icon("youtube", "h-3.5 w-3.5")}<span class="${size === "xs" ? "" : "hidden sm:inline"}">YouTube</span></a>`);
+  if (s.extraUrl) out.push(`<a href="${esc(s.extraUrl)}" target="_blank" rel="noopener" title="${esc(s.extraLabel || "Link adicional")}" class="inline-flex max-w-[9rem] items-center gap-1 rounded-xl ${pad} font-bold ${compact ? "bg-white/20 text-white hover:bg-white/30" : "bg-slate-200/70 text-slate-700 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-200"}">${icon("link", "h-3.5 w-3.5 shrink-0")}<span class="${size === "xs" ? "" : "hidden sm:inline"} truncate">${esc(s.extraLabel || "Link")}</span></a>`);
+  return out.join("");
+}
 const scheduleById = (id) => state.schedules.find((s) => s.id === id);
 const isMine = (s) => (s.participantIds || []).includes(myId());
 const myFunctionsIn = (s) => (s.participants || []).filter((p) => p.uid === myId()).map((p) => p.function);
@@ -519,6 +536,38 @@ async function ensureProfile(user) {
   finally { state.ensuring = null; state.pendingProfile = null; }
 }
 
+/**
+ * Membro excluído e recadastrado pelo Admin: o login (Firebase Auth) dele
+ * continuou existindo, então o Admin grava um convite em invites/{email}.
+ * No primeiro acesso o cadastro é recriado com os dados do convite.
+ */
+async function acceptInvite(user) {
+  if (!user.email) return false;
+  const ref = doc(db, "invites", user.email.toLowerCase());
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return false;
+    const inv = snap.data();
+    await setDoc(doc(db, "users", user.uid), {
+      name: inv.name || user.displayName || user.email.split("@")[0],
+      email: user.email,
+      phone: inv.phone || "",
+      birthday: inv.birthday || "",
+      functions: inv.functions || [],
+      role: inv.role || "user",
+      active: true,
+      createdAt: serverTimestamp(),
+      createdBy: inv.createdBy || null
+    });
+    await deleteDoc(ref).catch(() => {});
+    toast("Bem-vindo(a) de volta ao ministério! 🙌", "success", 5000);
+    return true;
+  } catch (err) {
+    console.error("acceptInvite", err);
+    return false;
+  }
+}
+
 function stopSubscriptions() {
   state.unsubs.forEach((u) => u());
   state.unsubs = [];
@@ -545,7 +594,9 @@ function listenProfile(user) {
       }
       // 2) Cadastro em andamento (tela "Criar conta")
       if (state.pendingProfile) { await ensureProfile(user); return; }
-      // 3) Login existe mas não há cadastro (ex.: membro excluído que voltou)
+      // 3) Admin recadastrou este e-mail (convite) -> ativa o cadastro sozinho
+      if (await acceptInvite(user)) return;
+      // 4) Login existe mas não há cadastro (ex.: membro excluído que voltou)
       renderCompleteProfile(user);
       return;
     }
@@ -593,6 +644,13 @@ function subscribeData() {
   sub("schedules", "schedules", (a) => a.sort(bySchedAsc));
   sub("unavailability", "unavail", (a) => a.sort((x, y) => String(x.start).localeCompare(String(y.start))));
   sub("events", "events", (a) => a.sort((x, y) => `${x.date} ${x.time || ""}`.localeCompare(`${y.date} ${y.time || ""}`)));
+  // Convites pendentes (e-mails que já tinham login e aguardam o 1º acesso)
+  if (state.profile?.role === "admin") {
+    state.unsubs.push(onSnapshot(collection(db, "invites"), (snap) => {
+      state.invites = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort(byName);
+      scheduleRefresh();
+    }, (err) => { console.warn("invites", err); state.invites = []; }));
+  }
 }
 
 let refreshQueued = false;
@@ -614,12 +672,12 @@ function scheduleRefresh() {
 // ---------------------------------------------------------------------
 function authLayout(inner) {
   return `
-  <div class="relative flex min-h-screen items-center justify-center overflow-hidden bg-gradient-to-br from-brand-700 via-brand-600 to-indigo-500 px-4 py-10">
+  <div class="relative flex min-h-screen items-center justify-center overflow-hidden bg-gradient-to-br from-[#1e1e1e] via-[#282828] to-[#3b3530] px-4 py-10">
     <div class="pointer-events-none absolute -left-24 -top-24 h-72 w-72 rounded-full bg-white/10 blur-2xl"></div>
-    <div class="pointer-events-none absolute -bottom-32 -right-20 h-96 w-96 rounded-full bg-indigo-300/20 blur-3xl"></div>
+    <div class="pointer-events-none absolute -bottom-32 -right-20 h-96 w-96 rounded-full bg-brand-500/20 blur-3xl"></div>
     <div class="relative w-full max-w-md">
       <div class="mb-6 text-center text-white">
-        <div class="mb-3 flex justify-center">${logoMark("h-20 w-20 rounded-3xl ring-4 ring-white/30", "text-3xl")}</div>
+        <div class="mb-3 flex justify-center">${logoMark("h-24 w-24 rounded-full bg-white/10 p-1.5 ring-1 ring-white/25")}</div>
         <h1 class="text-2xl font-extrabold tracking-tight">Ministério de Louvor</h1>
         <p class="text-sm text-white/80">Bola de Neve · Sorocaba</p>
       </div>
@@ -802,15 +860,15 @@ function renderShell() {
     { action: "metronome", label: "Metrônomo", icon: "metronome" },
     { action: "more", label: "Mais", icon: "more" }
   ].map((n) => n.route
-    ? `<a href="#/${n.route}" data-nav="${n.route}" class="nav-link relative flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">${icon(n.icon, "h-6 w-6")}<span>${n.label}</span>${n.route === "dashboard" ? `<span data-conflict-badge class="absolute right-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-rose-600 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white"></span>` : ""}</a>`
-    : `<button data-action="${n.action}" ${n.action === "more" ? 'data-nav-more' : ""} class="flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">${icon(n.icon, "h-6 w-6")}<span>${n.label}</span></button>`
+    ? `<a href="#/${n.route}" data-nav="${n.route}" class="nav-link relative flex flex-col items-center gap-0.5 rounded-xl py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400"><span class="nav-pill">${icon(n.icon, "h-6 w-6")}</span><span class="nav-label">${n.label}</span>${n.route === "dashboard" ? `<span data-conflict-badge class="absolute right-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-rose-600 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white"></span>` : ""}</a>`
+    : `<button data-action="${n.action}" ${n.action === "more" ? 'data-nav-more' : ""} class="flex flex-col items-center gap-0.5 rounded-xl py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400"><span class="nav-pill">${icon(n.icon, "h-6 w-6")}</span><span class="nav-label">${n.label}</span></button>`
   ).join("");
 
   $("#app").innerHTML = `
   <div class="min-h-screen">
     <aside class="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-slate-200/70 bg-white px-4 py-5 dark:border-slate-800 dark:bg-slate-900 lg:flex">
       <a href="#/dashboard" class="mb-6 flex items-center gap-3 px-2">
-        ${logoMark("h-11 w-11 rounded-2xl", "text-xl")}
+        ${logoMark("h-11 w-11")}
         <span class="leading-tight"><span class="block text-sm font-extrabold text-slate-900 dark:text-white">Louvor BDN</span><span class="block text-xs text-slate-500">Sorocaba</span></span>
       </a>
       <nav class="thin-scroll flex-1 space-y-1 overflow-y-auto">${side}</nav>
@@ -827,7 +885,7 @@ function renderShell() {
     <div class="lg:pl-64">
       <header class="sticky top-0 z-20 flex items-center justify-between border-b border-slate-200/70 bg-white/85 px-4 py-3 backdrop-blur dark:border-slate-800 dark:bg-slate-900/85 lg:hidden">
         <a href="#/dashboard" class="flex items-center gap-2">
-          ${logoMark("h-9 w-9 rounded-xl", "text-lg")}
+          ${logoMark("h-9 w-9")}
           <span class="text-sm font-extrabold text-slate-900 dark:text-white">Louvor BDN</span>
         </a>
         <div class="flex items-center gap-1">
@@ -838,7 +896,7 @@ function renderShell() {
       <main id="view" class="pb-safe-nav mx-auto max-w-5xl px-4 pt-5 sm:px-6 lg:pt-8"></main>
     </div>
 
-    <nav class="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-slate-200/70 bg-white/95 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 lg:hidden">
+    <nav class="bottom-nav safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-slate-200/70 bg-white/95 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 lg:hidden">
       <div class="mx-auto grid max-w-md grid-cols-5 gap-1 px-2 pt-1.5 pb-1">${bottom}</div>
     </nav>
   </div>`;
@@ -849,6 +907,11 @@ function highlightNav(route) {
   const more = ["agenda", "membros", "indisponibilidade", "relatorios", "perfil"];
   $$(".nav-link").forEach((a) => {
     const active = a.dataset.nav === route || (route === "escala" && a.dataset.nav === "escalas");
+    if (a.closest(".bottom-nav")) {
+      a.classList.toggle("is-active", active);
+      a.setAttribute("aria-current", active ? "page" : "false");
+      return;
+    }
     a.classList.toggle("text-brand-600", active);
     a.classList.toggle("dark:text-brand-400", active);
     if (a.closest("aside")) {
@@ -857,7 +920,7 @@ function highlightNav(route) {
     }
   });
   const moreBtn = $("[data-nav-more]");
-  if (moreBtn) { moreBtn.classList.toggle("text-brand-600", more.includes(route)); moreBtn.classList.toggle("dark:text-brand-400", more.includes(route)); }
+  if (moreBtn) moreBtn.classList.toggle("is-active", more.includes(route));
 }
 
 function openMoreMenu() {
@@ -971,14 +1034,15 @@ function setlistRows(s, { compact = false } = {}) {
   const songs = s.songs || [];
   if (!songs.length) return `<p class="text-sm text-slate-500 dark:text-slate-400">Nenhuma música na escala ainda.</p>`;
   return `<ol class="space-y-2">${songs.map((it, i) => `
-    <li class="flex items-center gap-3 rounded-2xl ${compact ? "bg-white/10 p-2.5" : "bg-slate-50 p-3 dark:bg-slate-800/60"}">
+    <li class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl ${compact ? "bg-white/10 p-2.5" : "bg-slate-50 p-3 dark:bg-slate-800/60"}">
       <span class="grid h-8 w-8 shrink-0 place-items-center rounded-xl ${compact ? "bg-white/20 text-white" : "bg-white text-slate-700 shadow-sm dark:bg-slate-900 dark:text-slate-200"} text-sm font-bold">${i + 1}</span>
       <div class="min-w-0 flex-1">
         <p class="truncate text-sm font-semibold ${compact ? "text-white" : "text-slate-900 dark:text-white"}">${esc(it.title)}</p>
         <p class="truncate text-xs ${compact ? "text-white/70" : "text-slate-500 dark:text-slate-400"}">${esc(it.artist || "")}${it.key ? ` · Tom <b>${esc(it.key)}</b>` : ""}${it.bpm ? ` · ${esc(it.bpm)} BPM` : ""}</p>
       </div>
-      <div class="flex shrink-0 gap-1">
+      <div class="flex shrink-0 flex-wrap justify-end gap-1 ${hasExtraLinks(it) ? "basis-full !justify-start pl-11 sm:basis-auto sm:!justify-end sm:pl-0" : ""}">
         <a href="${esc(cifraUrlFor(it))}" target="_blank" rel="noopener" title="Abrir cifra no CifraClub" class="inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold ${compact ? "bg-white/20 text-white hover:bg-white/30" : "bg-orange-100 text-orange-700 hover:bg-orange-200 dark:bg-orange-500/15 dark:text-orange-300"}">Cifra ${icon("external", "h-3.5 w-3.5")}</a>
+        ${extraLinksHTML(it, { compact })}
         ${it.bpm ? `<button data-action="metro" data-bpm="${esc(it.bpm)}" data-title="${esc(it.title)}" title="Tocar BPM no metrônomo" class="inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold ${compact ? "bg-white/20 text-white hover:bg-white/30" : "bg-brand-100 text-brand-700 hover:bg-brand-200 dark:bg-brand-500/15 dark:text-brand-300"}">${icon("play", "h-3.5 w-3.5")}<span class="hidden sm:inline">${esc(it.bpm)}</span></button>` : ""}
       </div>
     </li>`).join("")}</ol>`;
@@ -1143,8 +1207,8 @@ routes.escalas = {
           <button data-v="mine" class="${UI.pill(f.scope === "mine")}">Minhas escalas</button>
         </div>
         <div class="grid grid-cols-2 rounded-xl bg-slate-100 p-1 text-sm dark:bg-slate-800" data-when>
+          <button data-v="week" class="rounded-lg px-4 py-1.5 font-semibold ${f.when === "week" ? "bg-white shadow dark:bg-slate-700" : "text-slate-500"}">Semana</button>
           <button data-v="upcoming" class="rounded-lg px-4 py-1.5 font-semibold ${f.when === "upcoming" ? "bg-white shadow dark:bg-slate-700" : "text-slate-500"}">Próximas</button>
-          <button data-v="past" class="rounded-lg px-4 py-1.5 font-semibold ${f.when === "past" ? "bg-white shadow dark:bg-slate-700" : "text-slate-500"}">Anteriores</button>
         </div>
       </div>
       <div class="relative mb-5">
@@ -1164,14 +1228,20 @@ routes.escalas = {
     const f = state.filters.escalas;
     const today = todayISO();
     const q = norm(f.q);
-    let items = state.schedules.filter((s) => (f.when === "upcoming" ? s.date >= today : s.date < today));
+    const [wStart, wEnd] = weekRange(today);
+    let items = state.schedules.filter((s) => (f.when === "week" ? s.date >= wStart && s.date <= wEnd : s.date >= today));
     if (f.scope === "mine") items = items.filter(isMine);
     if (q) items = items.filter((s) => norm([s.title, s.notes, ...(s.songs || []).map((x) => x.title), ...(s.participants || []).map((p) => p.name)].join(" ")).includes(q));
-    items.sort(f.when === "upcoming" ? bySchedAsc : bySchedDesc);
+    items.sort(bySchedAsc);
     if (!items.length) {
       list.innerHTML = emptyState("🗓️", f.scope === "mine" ? "Você não está em nenhuma escala aqui" : "Nenhuma escala encontrada",
-        f.when === "upcoming" ? "Não há escalas futuras com esse filtro." : "Nenhuma escala anterior com esse filtro.",
-        can.createSchedule() && f.when === "upcoming" ? `<button data-action="new-schedule" class="${UI.primary}">${icon("plus", "h-4 w-4")} Criar escala</button>` : "");
+        f.when === "week" ? `Nada entre ${fmtDate(wStart, { day: "2-digit", month: "2-digit" })} e ${fmtDate(wEnd, { day: "2-digit", month: "2-digit" })}. Veja as próximas.` : "Não há escalas futuras com esse filtro.",
+        can.createSchedule() ? `<button data-action="new-schedule" class="${UI.primary}">${icon("plus", "h-4 w-4")} Criar escala</button>` : "");
+      return;
+    }
+    if (f.when === "week") {
+      list.innerHTML = `<h2 class="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">Semana de ${esc(fmtDate(wStart, { day: "2-digit", month: "2-digit" }))} a ${esc(fmtDate(wEnd, { day: "2-digit", month: "2-digit" }))}</h2>
+        <div class="grid gap-3 md:grid-cols-2">${items.map(scheduleCard).join("")}</div>`;
       return;
     }
     const groups = new Map();
@@ -1349,6 +1419,7 @@ function createSetlistEditor(host, initial) {
               <label class="flex items-center gap-1.5 text-xs text-slate-500">BPM <input data-bpm="${i}" type="number" min="30" max="260" inputmode="numeric" value="${esc(it.bpm || "")}" class="${UI.input} !px-2 !py-1.5 text-center" placeholder="—"></label>
               <a href="${esc(cifraUrlFor(it))}" target="_blank" rel="noopener" class="rounded-lg bg-orange-100 px-2 py-1.5 text-[11px] font-bold text-orange-700 dark:bg-orange-500/15 dark:text-orange-300">Cifra ↗</a>
             </div>
+            ${it.songId && songById(it.songId) && (songById(it.songId).youtubeUrl || songById(it.songId).extraUrl) ? `<div class="mt-2 flex flex-wrap gap-1.5 pl-9">${extraLinksHTML(it, { size: "xs" })}</div>` : ""}
           </div>`).join("") : `<p class="rounded-2xl border-2 border-dashed border-slate-200 p-4 text-center text-sm text-slate-400 dark:border-slate-700">Nenhuma música adicionada. Busque abaixo no repertório.</p>`}
       </div>
       <div class="relative mt-3">
@@ -1800,7 +1871,8 @@ routes.repertorio = {
           <div class="mt-3 flex flex-wrap gap-1.5">${keyBadge(s.key)}${bpmBadge(s.bpm)}${(s.tags || []).map(tagBadge).join("")}</div>
           <div class="mt-auto flex items-center justify-between gap-2 pt-4">
             <p class="text-[11px] text-slate-400">${st ? `Tocada ${st.count}x · última em ${fmtDate(st.last)}` : "Ainda não tocada"}</p>
-            <div class="flex gap-1.5">
+            <div class="flex flex-wrap justify-end gap-1.5">
+              ${extraLinksHTML(s)}
               <a href="${esc(cifraUrlFor(s))}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 rounded-xl bg-orange-100 px-3 py-1.5 text-xs font-bold text-orange-700 hover:bg-orange-200 dark:bg-orange-500/15 dark:text-orange-300">Cifra ${icon("external", "h-3.5 w-3.5")}</a>
               ${s.bpm ? `<button data-action="metro" data-bpm="${esc(s.bpm)}" data-title="${esc(s.title)}" class="inline-flex items-center gap-1 rounded-xl bg-brand-100 px-3 py-1.5 text-xs font-bold text-brand-700 hover:bg-brand-200 dark:bg-brand-500/15 dark:text-brand-300">${icon("play", "h-3.5 w-3.5")} ${esc(s.bpm)}</button>` : ""}
             </div>
@@ -1811,7 +1883,7 @@ routes.repertorio = {
 };
 
 function openSongForm(existing = null) {
-  const s = existing || { title: "", artist: "", key: "", bpm: "", cifraUrl: "", tags: [] };
+  const s = { title: "", artist: "", key: "", bpm: "", cifraUrl: "", youtubeUrl: "", extraUrl: "", extraLabel: "", tags: [], ...(existing || {}) };
   const tags = new Set(s.tags || []);
   const m = openModal({
     title: existing ? "Editar música" : "Nova música",
@@ -1827,6 +1899,14 @@ function openSongForm(existing = null) {
         <div class="sm:col-span-2"><label class="${UI.label}">Link da cifra (CifraClub)</label>
           <div class="flex gap-2"><input name="cifraUrl" type="url" class="${UI.input}" value="${esc(s.cifraUrl)}" placeholder="https://www.cifraclub.com.br/...">
           <button type="button" data-search-cifra class="${UI.secondary} shrink-0 px-3" title="Buscar no CifraClub">${icon("search", "h-4 w-4")}</button></div></div>
+        <div class="sm:col-span-2"><label class="${UI.label}">Link do YouTube</label>
+          <div class="flex gap-2"><input name="youtubeUrl" type="url" class="${UI.input}" value="${esc(s.youtubeUrl)}" placeholder="https://www.youtube.com/watch?v=...">
+          <button type="button" data-search-yt class="${UI.secondary} shrink-0 px-3" title="Buscar no YouTube">${icon("search", "h-4 w-4")}</button></div></div>
+        <div class="sm:col-span-2"><label class="${UI.label}">Link adicional</label>
+          <div class="grid gap-2 sm:grid-cols-[10rem_1fr]">
+            <input name="extraLabel" maxlength="30" class="${UI.input}" value="${esc(s.extraLabel)}" placeholder="Nome (ex: Playback)">
+            <input name="extraUrl" type="url" class="${UI.input}" value="${esc(s.extraUrl)}" placeholder="https://... (Spotify, Drive, partitura…)">
+          </div></div>
         <div class="sm:col-span-2"><label class="${UI.label}">Classificações</label>
           <div class="flex flex-wrap gap-2" data-tags></div>
           <div class="mt-2 flex gap-2"><input data-newtag class="${UI.input}" placeholder="Outra classificação…"><button type="button" data-addtag class="${UI.secondary} px-3">${icon("plus", "h-4 w-4")}</button></div>
@@ -1845,17 +1925,24 @@ function openSongForm(existing = null) {
   $("[data-addtag]", m.el).addEventListener("click", addTag);
   $("[data-newtag]", m.el).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addTag(); } });
   $("[data-search-cifra]", m.el).addEventListener("click", () => window.open(cifraUrlFor({ title: form.title.value, artist: form.artist.value }), "_blank", "noopener"));
+  $("[data-search-yt]", m.el).addEventListener("click", () => window.open(`https://www.youtube.com/results?search_query=${encodeURIComponent(`${form.title.value} ${form.artist.value}`.trim())}`, "_blank", "noopener"));
   $("[data-test-bpm]", m.el).addEventListener("click", () => { const b = Number(form.bpm.value); if (b) metroPanel.open({ bpm: b, title: form.title.value || "Teste" }); else toast("Informe o BPM primeiro.", "warning"); });
   $("[data-cancel]", m.el).addEventListener("click", m.close);
   $("[data-save]", m.el).addEventListener("click", async (e) => {
     const title = form.title.value.trim();
     if (!title) return toast("Informe o nome da música.", "warning");
     const cifraUrl = form.cifraUrl.value.trim();
-    if (cifraUrl && !/^https?:\/\//i.test(cifraUrl)) return toast("O link da cifra deve começar com http(s)://", "warning");
+    const youtubeUrl = form.youtubeUrl.value.trim();
+    const extraUrl = form.extraUrl.value.trim();
+    const badUrl = (u) => u && !/^https?:\/\//i.test(u);
+    if (badUrl(cifraUrl)) return toast("O link da cifra deve começar com http(s)://", "warning");
+    if (badUrl(youtubeUrl)) return toast("O link do YouTube deve começar com http(s)://", "warning");
+    if (badUrl(extraUrl)) return toast("O link adicional deve começar com http(s)://", "warning");
     const data = {
       title, artist: form.artist.value.trim(), key: form.key.value.trim(),
       bpm: form.bpm.value ? Math.min(260, Math.max(30, Number(form.bpm.value))) : null,
-      cifraUrl, tags: [...tags], updatedAt: serverTimestamp()
+      cifraUrl, youtubeUrl, extraUrl, extraLabel: extraUrl ? form.extraLabel.value.trim() : "",
+      tags: [...tags], updatedAt: serverTimestamp()
     };
     try {
       await withBusy(e.currentTarget, async () => {
@@ -1900,8 +1987,21 @@ routes.membros = {
       (isAdmin() || u.active !== false) &&
       (!q || norm(`${u.name} ${u.email} ${u.phone}`).includes(q)) &&
       (!f.fn || (u.functions || []).includes(f.fn)));
-    if (!items.length) { list.innerHTML = emptyState("👥", "Nenhum membro encontrado"); return; }
-    list.innerHTML = `<p class="mb-3 text-xs font-medium text-slate-400">${items.length} membro(s)</p>
+    const invites = isAdmin() ? state.invites.filter((i) => !q || norm(`${i.name} ${i.email}`).includes(q)) : [];
+    const invitesHTML = invites.length ? `
+      <div class="mb-5 rounded-2xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-500/30 dark:bg-amber-500/10">
+        <p class="text-sm font-bold text-amber-800 dark:text-amber-300">⏳ Aguardando primeiro acesso (${invites.length})</p>
+        <p class="mt-0.5 text-xs text-amber-700/80 dark:text-amber-300/80">E-mails recadastrados que já tinham login. O cadastro é ativado quando a pessoa entrar no sistema.</p>
+        <ul class="mt-3 space-y-2">${invites.map((i) => `
+          <li class="flex items-center gap-3 rounded-xl bg-white/80 p-2.5 dark:bg-slate-900/60">
+            ${avatar({ id: i.email, name: i.name }, "h-9 w-9 text-xs")}
+            <span class="min-w-0 flex-1"><span class="block truncate text-sm font-semibold text-slate-900 dark:text-white">${esc(i.name)}</span><span class="block truncate text-xs text-slate-500">${esc(i.email)}</span></span>
+            <button data-action="resend-invite" data-email="${esc(i.email)}" class="${UI.secondary} px-3 py-1.5 text-xs" title="Reenviar link de senha">Reenviar link</button>
+            <button data-action="cancel-invite" data-email="${esc(i.email)}" class="${UI.iconBtn} hover:!text-rose-600" title="Cancelar">${icon("x", "h-4 w-4")}</button>
+          </li>`).join("")}</ul>
+      </div>` : "";
+    if (!items.length) { list.innerHTML = invitesHTML + emptyState("👥", "Nenhum membro encontrado"); return; }
+    list.innerHTML = `${invitesHTML}<p class="mb-3 text-xs font-medium text-slate-400">${items.length} membro(s)</p>
       <div class="grid gap-3 md:grid-cols-2">${items.map((u) => {
         const wa = waLink(u.phone);
         const un = unavailabilityFor(u.id, today);
@@ -2025,6 +2125,7 @@ function openMemberForm(existing = null) {
     if (invalid) return toast(invalid, "warning");
     const roleInput = $("input[name=role]:checked", form);
     const role = roleInput && !roleInput.disabled ? roleInput.value : (u.role || "user");
+    let reinvited = null;
     try {
       await withBusy(e.currentTarget, async () => {
         if (existing) {
@@ -2033,12 +2134,31 @@ function openMemberForm(existing = null) {
           const email = form.email.value.trim().toLowerCase();
           const password = form.password.value;
           if (!email || password.length < 6) throw Object.assign(new Error("Informe e-mail e senha inicial (mín. 6 caracteres)."), { code: "custom" });
-          const uid = await createAuthAccount(email, password);
-          await setDoc(doc(db, "users", uid), { ...data, email, role, active: true, createdAt: serverTimestamp(), createdBy: myId() });
+          if (state.users.some((x) => (x.email || "").toLowerCase() === email)) {
+            throw Object.assign(new Error("Já existe um membro com este e-mail."), { code: "custom" });
+          }
+          try {
+            const uid = await createAuthAccount(email, password);
+            await setDoc(doc(db, "users", uid), { ...data, email, role, active: true, createdAt: serverTimestamp(), createdBy: myId() });
+          } catch (err) {
+            if (err?.code !== "auth/email-already-in-use") throw err;
+            // O e-mail ainda tem login no Firebase Auth (membro excluído antes).
+            // O navegador não consegue apagar esse login, então o cadastro fica
+            // pré-aprovado (convite) e é ativado no primeiro acesso do membro.
+            await setDoc(doc(db, "invites", email), { ...data, email, role, createdAt: serverTimestamp(), createdBy: myId(), createdByName: state.profile.name });
+            let sent = true;
+            try { await sendPasswordResetEmail(auth, email); } catch (e2) { console.warn(e2); sent = false; }
+            reinvited = { email, sent };
+          }
         }
       });
-      toast(existing ? "Membro atualizado!" : "Membro cadastrado! 🙌");
       m.close();
+      if (reinvited) {
+        await confirmDialog(`O e-mail <b>${esc(reinvited.email)}</b> já tinha um login de acesso (de um cadastro anterior), por isso a senha inicial não foi aplicada.<br><br>
+            ${reinvited.sent ? "Enviamos para esse e-mail um <b>link para criar uma nova senha</b>." : "Peça para o membro usar <b>\"Esqueci minha senha\"</b> na tela de login."}
+            Assim que ele(a) entrar, o cadastro é ativado automaticamente com os dados que você informou.`,
+          { title: "Membro recadastrado", confirmText: "Entendi", hideCancel: true });
+      } else toast(existing ? "Membro atualizado!" : "Membro cadastrado! 🙌");
     } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
   });
 }
@@ -2476,6 +2596,15 @@ const actions = {
     try { await updateDoc(doc(db, "users", u.id), { active: activate }); toast(activate ? "Acesso reativado." : "Acesso desativado."); }
     catch (err) { toast(firebaseErrorMessage(err), "error"); }
   },
+  "resend-invite": async (d) => {
+    try { await sendPasswordResetEmail(auth, d.email); toast(`Link de senha reenviado para ${d.email}.`); }
+    catch (err) { toast(firebaseErrorMessage(err), "error"); }
+  },
+  "cancel-invite": async (d) => {
+    if (!(await confirmDialog(`Cancelar o recadastro de <b>${esc(d.email)}</b>?`, { title: "Cancelar recadastro", confirmText: "Cancelar recadastro", danger: true }))) return;
+    try { await deleteDoc(doc(db, "invites", d.email)); toast("Recadastro cancelado."); }
+    catch (err) { toast(firebaseErrorMessage(err), "error"); }
+  },
   "delete-member": async (d) => {
     const u = userById(d.id);
     if (!u || !can.manageMembers() || u.id === myId()) return;
@@ -2561,13 +2690,7 @@ document.addEventListener("click", (e) => {
 function init() {
   document.title = `${APP_NAME}`;
   metroPanel.mount($("#metronome-host"));
-  // Usa a logo oficial como ícone da aba, se o arquivo existir
-  const probe = new Image();
-  probe.onload = () => {
-    $$("link[rel~='icon'], link[rel='apple-touch-icon']").forEach((l) => l.parentNode.removeChild(l));
-    for (const rel of ["icon", "apple-touch-icon"]) { const l = document.createElement("link"); l.rel = rel; l.href = LOGO_SRC; document.head.appendChild(l); }
-  };
-  probe.src = LOGO_SRC;
+  syncThemeColor();
   if (!isConfigured) { renderSetupNeeded(); return; }
   onAuthStateChanged(auth, (user) => {
     stopSubscriptions();

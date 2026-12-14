@@ -18,6 +18,15 @@ service cloud.firestore {
       return /databases/$(database)/documents/users/$(uid);
     }
 
+    function invitePath(email) {
+      return /databases/$(database)/documents/invites/$(email);
+    }
+
+    // E-mail do login atual (minúsculo), usado como id do convite
+    function myEmail() {
+      return request.auth.token.email.lower();
+    }
+
     function bootstrapPath() {
       return /databases/$(database)/documents/meta/bootstrap;
     }
@@ -101,6 +110,18 @@ service cloud.firestore {
         ||
         // 3) Admin cadastrando um novo membro
         isAdmin()
+        ||
+        // 4) Membro excluído e recadastrado pelo Admin (convite em invites/{email}):
+        //    no primeiro acesso ele cria o próprio cadastro com o perfil do convite
+        (
+          request.auth.uid == uid
+          && request.auth.token.email != null
+          && request.resource.data.email == request.auth.token.email
+          && request.resource.data.get('active', true) == true
+          && exists(invitePath(myEmail()))
+          && request.resource.data.role == get(invitePath(myEmail())).data.role
+          && validNewProfile()
+        )
       );
 
       allow update: if
@@ -115,6 +136,18 @@ service cloud.firestore {
         );
 
       allow delete: if isAdmin() && request.auth.uid != uid;
+    }
+
+    // ---------------------------------------------------------------
+    // INVITES (recadastro de e-mail que já tinha login)
+    // Id do documento = e-mail em minúsculas.
+    // ---------------------------------------------------------------
+    match /invites/{email} {
+      allow read: if isAdmin() || (isSignedIn() && request.auth.token.email != null && myEmail() == email);
+      allow create, update: if isAdmin()
+        && request.resource.data.email == email
+        && validRole(request.resource.data.role);
+      allow delete: if isAdmin() || (isSignedIn() && request.auth.token.email != null && myEmail() == email);
     }
 
     // ---------------------------------------------------------------

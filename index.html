@@ -3,12 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#6528f5" />
+  <meta name="theme-color" content="#efe6de" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#282828" media="(prefers-color-scheme: dark)" />
   <meta name="description" content="Escalas, repertório e metrônomo do Ministério de Louvor - Bola de Neve Sorocaba" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Louvor · Bola de Neve Sorocaba</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='24' fill='%236528f5'/><text x='50' y='68' font-size='56' text-anchor='middle'>❄</text></svg>" />
+  <link rel="icon" type="image/png" sizes="64x64" href="assets/favicon-64.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png" />
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
+  <link rel="manifest" href="manifest.webmanifest" />
 
   <!-- Evita "flash" de tema claro quando o usuário prefere modo escuro -->
   <script>
@@ -28,6 +32,12 @@
       theme: {
         extend: {
           colors: {
+            // Neutros do tema: claro #efe6de / escuro #282828
+            slate: {
+              50: "#f8f4f0", 100: "#f1ebe5", 200: "#e3dbd3", 300: "#cdc4bb", 400: "#a39b93",
+              500: "#7c756f", 600: "#5f5a55", 700: "#4a4643", 800: "#3a3836", 900: "#313131", 950: "#282828"
+            },
+            page: { light: "#efe6de", dark: "#282828" },
             brand: {
               50: "#f3f1ff", 100: "#e9e5ff", 200: "#d5cdff", 300: "#b6a6ff", 400: "#9373ff",
               500: "#7646ff", 600: "#6528f5", 700: "#5518d8", 800: "#4614ad", 900: "#3b138c"
@@ -44,7 +54,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
 </head>
-<body class="min-h-screen bg-slate-50 text-slate-800 antialiased dark:bg-slate-950 dark:text-slate-200">
+<body class="min-h-screen bg-page-light text-slate-800 antialiased dark:bg-page-dark dark:text-slate-200">
   <!-- Toda a interface é renderizada pelo app.js -->
   <div id="app">
     <div class="flex min-h-screen flex-col items-center justify-center gap-4">
