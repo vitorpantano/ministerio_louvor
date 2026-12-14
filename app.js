@@ -1054,7 +1054,7 @@ function scheduleCard(s) {
           ${when ? `<span class="${UI.chip} shrink-0 bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">${when}</span>` : ""}
         </div>
         <p class="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">${icon("clock", "h-3.5 w-3.5")} ${esc(s.time || "--:--")} · ${(s.songs || []).length} música(s)
-          ${s.messageCount ? (hasUnreadChat(s)
+          ${s.messageCount && canSeeChat(s) ? (hasUnreadChat(s)
             ? `<span class="ml-auto inline-flex items-center gap-1 rounded-full bg-brand-600 px-2 py-0.5 text-[11px] font-bold text-white" title="Mensagens novas no chat">${icon("chat", "h-3.5 w-3.5")} nova</span>`
             : `<span class="ml-auto inline-flex items-center gap-1 text-slate-400" title="Mensagens no chat">${icon("chat", "h-3.5 w-3.5")} ${s.messageCount}</span>`) : ""}</p>
         <div class="mt-2.5 flex flex-wrap items-center gap-2">
@@ -1313,8 +1313,10 @@ function setChatRead(sid, ms) {
   m[sid] = ms;
   localStorage.setItem(chatReadKey(), JSON.stringify(m));
 }
-const hasUnreadChat = (s) => !!s.lastMessageAt && s.lastMessageBy !== myId() && s.lastMessageAt > chatLastRead(s.id);
-const canDeleteMessage = (s, m) => m.uid === myId() || isAdmin() || (myRole() === "ministro" && s?.createdBy === myId());
+const hasUnreadChat = (s) => canSeeChat(s) && !!s.lastMessageAt && s.lastMessageBy !== myId() && s.lastMessageAt > chatLastRead(s.id);
+const canDeleteMessage = (s, m) => m.uid === myId() || isAdmin();
+// O chat é visível só para quem está escalado (e para Admins)
+const canSeeChat = (s) => !!s && (isAdmin() || isMine(s));
 
 // Texto seguro com links clicáveis
 const linkify = (text) => esc(text).replace(/(https?:\/\/[^\s<]+)/g, (u) => `<a href="${u}" target="_blank" rel="noopener" class="underline break-all">${u}</a>`);
@@ -1328,6 +1330,12 @@ function msgDayLabel(ms) {
 }
 
 function chatSectionHTML(s) {
+  if (!canSeeChat(s)) return `
+    <section id="chat" class="${UI.card} mt-5 p-6 text-center" data-chat-locked data-no-print>
+      <div class="text-3xl">🔒</div>
+      <p class="mt-2 font-bold text-slate-900 dark:text-white">Você não faz parte desta escala</p>
+      <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">O chat é visível apenas para os membros escalados.</p>
+    </section>`;
   return `
     <section id="chat" class="${UI.card} mt-5 flex flex-col overflow-hidden" data-chat data-no-print>
       <div class="flex items-center justify-between gap-2 border-b border-slate-100 px-5 py-4 dark:border-slate-800">
@@ -1350,6 +1358,8 @@ const chat = {
   start(sid, root) {
     this.stop();
     this.sid = sid;
+    this.allowed = canSeeChat(scheduleById(sid));
+    if (!this.allowed) return;
     this.el = $("[data-chat]", root);
     const q = query(collection(db, "schedules", sid, "messages"), orderBy("createdAt"), limitToLast(300));
     this.unsub = onSnapshot(q, (snap) => {
@@ -1370,11 +1380,11 @@ const chat = {
 
   stop() {
     this.unsub?.();
-    this.unsub = null; this.sid = null; this.el = null; this.messages = []; this.loaded = false;
+    this.unsub = null; this.sid = null; this.el = null; this.messages = []; this.loaded = false; this.allowed = false;
   },
 
   markRead() {
-    if (!this.sid) return;
+    if (!this.sid || !this.allowed) return;
     const last = this.messages.length ? this.messages[this.messages.length - 1].at : 0;
     const s = scheduleById(this.sid);
     setChatRead(this.sid, Math.max(last, s?.lastMessageAt || 0));
@@ -1488,7 +1498,7 @@ routes.escala = {
   refresh(el) {
     const main = $("[data-main]", el);
     const s = scheduleById(state.currentView?.param);
-    if (!main || !s || chat.sid !== s.id) return this.render(el);
+    if (!main || !s || chat.sid !== s.id || chat.allowed !== canSeeChat(s)) return this.render(el);
     main.innerHTML = this.mainHTML(s);
     chat.markRead();
   },
@@ -1518,7 +1528,7 @@ routes.escala = {
             <p class="mt-1 text-xs text-slate-400">Criada por ${esc(creator?.name || s.createdByName || "—")}${s.updatedByName && s.updatedBy !== s.createdBy ? ` · editada por ${esc(s.updatedByName)}` : ""}</p>
           </div>
           <div class="flex flex-wrap gap-2" data-no-print>
-            <button data-action="goto-chat" class="${UI.secondary}" title="Chat da escala">${icon("chat", "h-4 w-4")}<span class="sm:hidden lg:inline">Chat</span>${s.messageCount ? `<span class="rounded-full bg-brand-600 px-1.5 text-[10px] font-bold leading-4 text-white">${s.messageCount}</span>` : ""}</button>
+            ${canSeeChat(s) ? `<button data-action="goto-chat" class="${UI.secondary}" title="Chat da escala">${icon("chat", "h-4 w-4")}<span class="sm:hidden lg:inline">Chat</span>${s.messageCount ? `<span class="rounded-full bg-brand-600 px-1.5 text-[10px] font-bold leading-4 text-white">${s.messageCount}</span>` : ""}</button>` : ""}
             <button data-action="share-schedule" data-id="${s.id}" class="${UI.secondary}" title="Compartilhar no WhatsApp">${icon("share", "h-4 w-4")}<span class="sm:hidden lg:inline">Compartilhar</span></button>
             ${can.editScheduleFull(s) ? `<button data-action="edit-schedule" data-id="${s.id}" class="${UI.secondary}">${icon("edit", "h-4 w-4")} Editar</button>` : ""}
             ${can.deleteSchedule(s) ? `<button data-action="delete-schedule" data-id="${s.id}" class="${UI.danger}" title="Excluir">${icon("trash", "h-4 w-4")}</button>` : ""}
@@ -2436,17 +2446,19 @@ function openMemberForm(existing = null) {
 // ---------------------------------------------------------------------
 // VIEW: Indisponibilidade
 // ---------------------------------------------------------------------
+/**
+ * Períodos da lista de indisponibilidades, sempre a partir do mês atual:
+ * Mês atual · Trimestre (este mês + 2) · Anual (este mês + 11).
+ * Assim um bloqueio no ano seguinte (ex.: maio) aparece no "Anual".
+ */
 function periodRange(period) {
-  const t = todayISO();
-  const y = t.slice(0, 4);
-  const m = Number(t.slice(5, 7));
-  if (period === "quarter") {
-    const qs = Math.floor((m - 1) / 3) * 3 + 1;
-    return { start: `${y}-${pad(qs)}-01`, end: lastDayOfMonth(`${y}-${pad(qs + 2)}`),
-      label: `${capitalize(fmtMonthShort(`${y}-${pad(qs)}-01`))}–${fmtMonthShort(`${y}-${pad(qs + 2)}-01`)}` };
-  }
-  if (period === "year") return { start: `${y}-01-01`, end: `${y}-12-31`, label: y };
-  return { start: `${t.slice(0, 7)}-01`, end: lastDayOfMonth(t.slice(0, 7)), label: capitalize(fmtDate(t, { month: "long" })) };
+  const ym = todayISO().slice(0, 7);
+  const months = period === "quarter" ? 3 : period === "year" ? 12 : 1;
+  const endYm = shiftMonth(ym, months - 1);
+  const start = `${ym}-01`;
+  const end = lastDayOfMonth(endYm);
+  const lbl = (x) => `${capitalize(fmtMonthShort(`${x}-01`))}/${x.slice(2, 4)}`;
+  return { start, end, label: months === 1 ? capitalize(fmtDate(start, { month: "long", year: "numeric" })) : `${lbl(ym)} a ${lbl(endYm)}` };
 }
 
 /** Bloqueia/libera um dia para o membro (sem motivo). Ranges antigos são divididos. */
@@ -2873,13 +2885,16 @@ const actions = {
     if (!(await confirmDialog(`Excluir a escala <b>${esc(s.title)}</b> de ${fmtDate(s.date)}? Esta ação não pode ser desfeita.`, { title: "Excluir escala", confirmText: "Excluir", danger: true }))) return;
     try {
       // Apaga também as mensagens do chat (subcoleção não é apagada sozinha)
-      const msgs = await getDocs(collection(db, "schedules", s.id, "messages")).catch(() => null);
-      const refs = msgs ? msgs.docs.map((m) => m.ref) : [];
-      for (let i = 0; i < refs.length; i += 450) {
-        const b = writeBatch(db);
-        refs.slice(i, i + 450).forEach((r) => b.delete(r));
-        await b.commit();
-      }
+      // (só é possível ler o chat quem está na escala ou é Admin; se não der, a escala é excluída mesmo assim)
+      try {
+        const msgs = await getDocs(collection(db, "schedules", s.id, "messages"));
+        const refs = msgs.docs.map((m) => m.ref);
+        for (let i = 0; i < refs.length; i += 450) {
+          const b = writeBatch(db);
+          refs.slice(i, i + 450).forEach((r) => b.delete(r));
+          await b.commit();
+        }
+      } catch (e2) { console.warn("chat cleanup", e2); }
       await deleteDoc(doc(db, "schedules", s.id));
       toast("Escala excluída."); location.hash = "#/escalas";
     }

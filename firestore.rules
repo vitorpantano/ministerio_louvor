@@ -206,20 +206,26 @@ service cloud.firestore {
             && request.resource.data.createdBy == resource.data.createdBy)
         // Qualquer membro (User/Ministro) pode alterar músicas e roteiro
         || (isMember() && onlySetlistFieldsChanged())
-        // Qualquer membro atualiza o resumo do chat ao enviar/apagar mensagem
-        || (isMember() && onlyChatFieldsChanged());
+        // Escalados atualizam o resumo do chat ao enviar/apagar mensagem
+        || (isMember() && onlyChatFieldsChanged()
+            && request.auth.uid in resource.data.get('participantIds', []));
 
       allow delete: if isAdmin()
         || (isMinistro() && resource.data.createdBy == request.auth.uid);
 
       // -------------------------------------------------------------
       // CHAT DA ESCALA (schedules/{id}/messages)
-      // Todos os membros leem e escrevem; cada um apaga as próprias
-      // mensagens; Admin e o Ministro criador da escala apagam qualquer uma.
+      // Só os membros escalados (participantIds) e os Admins leem e
+      // escrevem. Cada um apaga as próprias mensagens; Admin apaga qualquer uma.
       // -------------------------------------------------------------
+      function inSchedule() {
+        return isAdmin()
+          || (isMember() && request.auth.uid in get(schedulePath(scheduleId)).data.get('participantIds', []));
+      }
+
       match /messages/{messageId} {
-        allow read: if isMember();
-        allow create: if isMember()
+        allow read: if inSchedule();
+        allow create: if inSchedule()
           && exists(schedulePath(scheduleId))
           && request.resource.data.keys().hasOnly(['text', 'uid', 'name', 'createdAt', 'clientAt'])
           && request.resource.data.uid == request.auth.uid
@@ -229,7 +235,8 @@ service cloud.firestore {
           && request.resource.data.createdAt == request.time;
         allow update: if false;
         allow delete: if isAdmin()
-          || (isMember() && resource.data.uid == request.auth.uid)
+          || (inSchedule() && resource.data.uid == request.auth.uid)
+          // ao excluir a escala, o Ministro que a criou apaga o chat junto
           || (isMinistro() && get(schedulePath(scheduleId)).data.createdBy == request.auth.uid);
       }
     }
