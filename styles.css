@@ -1,0 +1,56 @@
+/* =====================================================================
+   styles.css - complementos ao Tailwind (animações, safe-area, etc.)
+   ===================================================================== */
+html { -webkit-tap-highlight-color: transparent; }
+body { font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+
+/* Respeita o "notch"/barra de gestos do iPhone e Android */
+.safe-bottom { padding-bottom: max(env(safe-area-inset-bottom), 0px); }
+.pb-safe-nav { padding-bottom: calc(env(safe-area-inset-bottom) + 6rem); }
+@media (min-width: 1024px) { .pb-safe-nav { padding-bottom: 2.5rem; } }
+
+/* Scrollbar discreta */
+.thin-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+.thin-scroll::-webkit-scrollbar-thumb { background: rgba(100,116,139,.35); border-radius: 999px; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { scrollbar-width: none; }
+
+/* Animações */
+@keyframes sheet-in { from { transform: translateY(24px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes toast-in { from { transform: translateY(-12px) scale(.97); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+.animate-sheet { animation: sheet-in .22s cubic-bezier(.2,.8,.2,1); }
+.animate-fade { animation: fade-in .18s ease-out; }
+.animate-toast { animation: toast-in .22s cubic-bezier(.2,.8,.2,1); }
+.spinner { width: 28px; height: 28px; border-radius: 999px; border: 3px solid rgba(118,70,255,.2); border-top-color: #6528f5; animation: spin .8s linear infinite; }
+
+/* Metrônomo */
+.metro-step {
+  flex-shrink: 0; min-width: 2.75rem; border-radius: .9rem; padding: .55rem .5rem;
+  font-weight: 700; font-size: .85rem; background: #f1f5f9; color: #334155; transition: transform .1s;
+}
+.metro-step:active { transform: scale(.92); }
+.dark .metro-step { background: #1e293b; color: #e2e8f0; }
+@keyframes beat { 0% { transform: scale(1.12); opacity: .9; } 100% { transform: scale(1); opacity: .35; } }
+@keyframes beat-strong { 0% { transform: scale(1.22); opacity: 1; } 100% { transform: scale(1); opacity: .35; } }
+.metro-pulse { opacity: .35; }
+.metro-pulse.beat { animation: beat .18s ease-out; }
+.metro-pulse.beat-strong { animation: beat-strong .22s ease-out; background: rgba(251,191,36,.35); }
+.metro-mini-dot.beat { animation: beat .18s ease-out; }
+.metro-mini-dot.beat-strong { animation: beat-strong .22s ease-out; }
+
+/* Texto do roteiro preserva quebras de linha */
+.roteiro { white-space: pre-line; }
+
+/* Inputs de data com ícone visível no modo escuro */
+.dark input[type="date"]::-webkit-calendar-picker-indicator,
+.dark input[type="time"]::-webkit-calendar-picker-indicator { filter: invert(1); }
+
+@media print {
+  nav, aside, header, [data-no-print] { display: none !important; }
+  main { padding: 0 !important; }
+}
+
+/* Evita que textos com "truncate" estourem colunas de grid no mobile */
+.grid > * { min-width: 0; }

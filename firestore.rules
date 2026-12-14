@@ -1,0 +1,166 @@
+rules_version = '2';
+
+// =====================================================================
+//  Ministério de Louvor - Bola de Neve Sorocaba
+//  Firestore Security Rules (RBAC: admin | ministro | user)
+// =====================================================================
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------------------------------------------------------------
+    // Helpers
+    // ---------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function bootstrapPath() {
+      return /databases/$(database)/documents/meta/bootstrap;
+    }
+
+    function me() {
+      return get(userPath(request.auth.uid)).data;
+    }
+
+    // Membro com cadastro no Firestore e acesso ativo
+    function isMember() {
+      return isSignedIn()
+        && exists(userPath(request.auth.uid))
+        && me().get('active', true) == true;
+    }
+
+    function role() {
+      return me().role;
+    }
+
+    function isAdmin()    { return isMember() && role() == 'admin'; }
+    function isMinistro() { return isMember() && role() == 'ministro'; }
+    function isAdminOrMinistro() { return isAdmin() || isMinistro(); }
+
+    function validRole(r) {
+      return r in ['admin', 'ministro', 'user'];
+    }
+
+    // Campos que qualquer membro pode alterar numa escala (músicas e roteiro)
+    function onlySetlistFieldsChanged() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+        .hasOnly(['songs', 'roteiro', 'updatedAt', 'updatedBy', 'updatedByName']);
+    }
+
+    // ---------------------------------------------------------------
+    // META / BOOTSTRAP  -> garante que o PRIMEIRO usuário vire Admin
+    // O documento meta/bootstrap é criado UMA ÚNICA VEZ, na mesma
+    // transação em que o primeiro usuário cria seu perfil com role=admin.
+    // ---------------------------------------------------------------
+    match /meta/bootstrap {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.resource.data.adminUid == request.auth.uid
+        && getAfter(userPath(request.auth.uid)).data.role == 'admin';
+      allow update, delete: if false;
+    }
+
+    // ---------------------------------------------------------------
+    // USERS (membros)
+    // ---------------------------------------------------------------
+    match /users/{uid} {
+      allow read: if (isSignedIn() && request.auth.uid == uid) || isMember();
+
+      allow create: if isSignedIn() && validRole(request.resource.data.role) && (
+        // 1) Auto-cadastro comum: sempre como 'user' e ativo
+        (
+          request.auth.uid == uid
+          && request.resource.data.role == 'user'
+          && request.resource.data.get('active', true) == true
+          && request.resource.data.email == request.auth.token.email
+        )
+        ||
+        // 2) Primeiro usuário do sistema: vira 'admin' (bootstrap)
+        (
+          request.auth.uid == uid
+          && request.resource.data.role == 'admin'
+          && request.resource.data.email == request.auth.token.email
+          && !exists(bootstrapPath())
+          && existsAfter(bootstrapPath())
+          && getAfter(bootstrapPath()).data.adminUid == request.auth.uid
+        )
+        ||
+        // 3) Admin cadastrando um novo membro
+        isAdmin()
+      );
+
+      allow update: if
+        (isAdmin() && validRole(request.resource.data.role))
+        ||
+        // O próprio membro edita seus dados, mas NÃO pode mudar perfil, e-mail ou status
+        (
+          isMember()
+          && request.auth.uid == uid
+          && !request.resource.data.diff(resource.data).affectedKeys()
+                .hasAny(['role', 'email', 'active', 'createdAt'])
+        );
+
+      allow delete: if isAdmin() && request.auth.uid != uid;
+    }
+
+    // ---------------------------------------------------------------
+    // SONGS (repertório)
+    // ---------------------------------------------------------------
+    match /songs/{songId} {
+      allow read: if isMember();
+      allow create: if isAdminOrMinistro()
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0;
+      allow update: if isAdmin()
+        || (isMinistro() && resource.data.createdBy == request.auth.uid
+            && request.resource.data.createdBy == resource.data.createdBy);
+      allow delete: if isAdmin();
+    }
+
+    // ---------------------------------------------------------------
+    // SCHEDULES (escalas)
+    // ---------------------------------------------------------------
+    match /schedules/{scheduleId} {
+      allow read: if isMember();
+
+      allow create: if isAdminOrMinistro()
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.title is string
+        && request.resource.data.date is string;
+
+      allow update: if
+        isAdmin()
+        // Ministro edita por completo as escalas que ele mesmo criou
+        || (isMinistro()
+            && resource.data.createdBy == request.auth.uid
+            && request.resource.data.createdBy == resource.data.createdBy)
+        // Qualquer membro (User/Ministro) pode alterar músicas e roteiro
+        || (isMember() && onlySetlistFieldsChanged());
+
+      allow delete: if isAdmin()
+        || (isMinistro() && resource.data.createdBy == request.auth.uid);
+    }
+
+    // ---------------------------------------------------------------
+    // UNAVAILABILITY (datas indisponíveis)
+    // ---------------------------------------------------------------
+    match /unavailability/{id} {
+      allow read: if isMember();
+      allow create: if isMember()
+        && (request.resource.data.userId == request.auth.uid || isAdmin())
+        && request.resource.data.start is string;
+      allow update, delete: if isMember()
+        && (resource.data.userId == request.auth.uid || isAdmin());
+    }
+
+    // Qualquer outra coleção: bloqueada
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

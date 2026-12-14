@@ -1,0 +1,1940 @@
+// =====================================================================
+//  app.js - Ministério de Louvor · Bola de Neve Sorocaba
+//  SPA em JavaScript puro (ES Modules) + Firebase Auth + Cloud Firestore
+// =====================================================================
+import { auth, db, isConfigured, firebaseConfig } from "./firebase-config.js";
+import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {
+  getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
+  signOut, sendPasswordResetEmail, updateProfile
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {
+  collection, doc, onSnapshot, addDoc, setDoc, updateDoc, deleteDoc,
+  runTransaction, serverTimestamp
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { Metronome, MetronomePanel } from "./metronome.js";
+
+// ---------------------------------------------------------------------
+// Constantes
+// ---------------------------------------------------------------------
+const APP_NAME = "Louvor BDN Sorocaba";
+
+const ROLES = {
+  admin: { label: "Admin", cls: "bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300" },
+  ministro: { label: "Ministro", cls: "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300" },
+  user: { label: "User", cls: "bg-slate-100 text-slate-600 dark:bg-slate-700/60 dark:text-slate-300" }
+};
+
+const FUNCTIONS = ["Ministro", "Vocalista", "Backing vocal", "Violão", "Guitarra", "Baixo", "Teclado", "Bateria", "Cajon", "Áudio"];
+
+const FUNCTION_STYLE = {
+  "Ministro": { icon: "🎤", cls: "bg-violet-100 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300" },
+  "Vocalista": { icon: "🎙️", cls: "bg-fuchsia-100 text-fuchsia-700 dark:bg-fuchsia-500/15 dark:text-fuchsia-300" },
+  "Backing vocal": { icon: "🎶", cls: "bg-pink-100 text-pink-700 dark:bg-pink-500/15 dark:text-pink-300" },
+  "Violão": { icon: "🪕", cls: "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300" },
+  "Guitarra": { icon: "🎸", cls: "bg-orange-100 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300" },
+  "Baixo": { icon: "🎸", cls: "bg-red-100 text-red-700 dark:bg-red-500/15 dark:text-red-300" },
+  "Teclado": { icon: "🎹", cls: "bg-sky-100 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300" },
+  "Bateria": { icon: "🥁", cls: "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300" },
+  "Cajon": { icon: "🪘", cls: "bg-lime-100 text-lime-700 dark:bg-lime-500/15 dark:text-lime-300" },
+  "Áudio": { icon: "🎚️", cls: "bg-cyan-100 text-cyan-700 dark:bg-cyan-500/15 dark:text-cyan-300" }
+};
+
+const SONG_TAGS = ["Celebração", "Adoração", "Abertura", "Ceia", "Oferta", "Apelo", "Encerramento"];
+const TAG_STYLE = {
+  "Celebração": "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300",
+  "Adoração": "bg-violet-100 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300",
+  "Abertura": "bg-sky-100 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300",
+  "Ceia": "bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300",
+  "Oferta": "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300",
+  "Apelo": "bg-indigo-100 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300",
+  "Encerramento": "bg-teal-100 text-teal-700 dark:bg-teal-500/15 dark:text-teal-300"
+};
+
+const MUSIC_KEYS = [
+  "C", "C#", "Db", "D", "D#", "Eb", "E", "F", "F#", "Gb", "G", "G#", "Ab", "A", "A#", "Bb", "B",
+  "Cm", "C#m", "Dm", "D#m", "Ebm", "Em", "Fm", "F#m", "Gm", "G#m", "Am", "A#m", "Bbm", "Bm"
+];
+
+const SCHEDULE_TITLES = ["Culto de Domingo - Manhã", "Culto de Domingo - Noite", "Quinta-feira", "Culto de Jovens", "Ensaio", "Evento Especial", "Conferência"];
+
+const ROTEIRO_TEMPLATE =
+`18:00 - Passagem de som
+18:40 - Oração com a equipe
+19:00 - Abertura / Celebração
+19:20 - Adoração
+19:40 - Avisos e Oferta
+20:00 - Palavra
+21:00 - Apelo / Ministração final`;
+
+// ---------------------------------------------------------------------
+// Estado global
+// ---------------------------------------------------------------------
+const state = {
+  authUser: null,
+  profile: null,
+  users: [],
+  songs: [],
+  schedules: [],
+  unavail: [],
+  loaded: { users: false, songs: false, schedules: false, unavail: false },
+  unsubs: [],
+  profileUnsub: null,
+  pendingProfile: null,
+  ensuring: null,
+  shellRendered: false,
+  currentView: null,
+  filters: {
+    escalas: { scope: "all", when: "upcoming", q: "" },
+    repertorio: { q: "", key: "", tag: "" },
+    membros: { q: "", fn: "" },
+    relatorios: { preset: "90", start: "", end: "", minister: "" }
+  }
+};
+
+const metronome = new Metronome();
+const metroPanel = new MetronomePanel(metronome);
+
+// ---------------------------------------------------------------------
+// Utilitários
+// ---------------------------------------------------------------------
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const pad = (n) => String(n).padStart(2, "0");
+const toISO = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const todayISO = () => toISO(new Date());
+const parseISO = (s) => { const [y, m, d] = String(s).split("-").map(Number); return new Date(y, (m || 1) - 1, d || 1); };
+const addDays = (iso, n) => { const d = parseISO(iso); d.setDate(d.getDate() + n); return toISO(d); };
+const fmtDate = (iso, opts = { day: "2-digit", month: "2-digit", year: "numeric" }) => iso ? parseISO(iso).toLocaleDateString("pt-BR", opts) : "—";
+const fmtLong = (iso) => fmtDate(iso, { weekday: "long", day: "numeric", month: "long" });
+const fmtWeekdayShort = (iso) => fmtDate(iso, { weekday: "short" }).replace(".", "");
+const fmtMonthShort = (iso) => fmtDate(iso, { month: "short" }).replace(".", "");
+const fmtMonthYear = (iso) => fmtDate(iso, { month: "long", year: "numeric" });
+const capitalize = (s) => s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+const norm = (s) => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+const firstName = (name) => String(name || "").trim().split(/\s+/)[0] || "";
+const initials = (name) => String(name || "?").trim().split(/\s+/).slice(0, 2).map((p) => p[0]).join("").toUpperCase();
+const byName = (a, b) => String(a.name || "").localeCompare(String(b.name || ""), "pt-BR");
+const scheduleKey = (s) => `${s.date || ""} ${s.time || "00:00"}`;
+const bySchedAsc = (a, b) => scheduleKey(a).localeCompare(scheduleKey(b));
+const bySchedDesc = (a, b) => scheduleKey(b).localeCompare(scheduleKey(a));
+const daysUntil = (iso) => Math.round((parseISO(iso) - parseISO(todayISO())) / 86400000);
+
+const AVATAR_COLORS = ["bg-violet-500", "bg-sky-500", "bg-emerald-500", "bg-amber-500", "bg-rose-500", "bg-indigo-500", "bg-teal-500", "bg-fuchsia-500", "bg-orange-500"];
+const avatarColor = (seed) => { let h = 0; for (const c of String(seed)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return AVATAR_COLORS[h % AVATAR_COLORS.length]; };
+const avatar = (user, size = "h-9 w-9 text-xs") =>
+  `<span class="${size} ${avatarColor(user?.id || user?.uid || user?.name)} inline-flex shrink-0 items-center justify-center rounded-full font-bold text-white ring-2 ring-white dark:ring-slate-900">${esc(initials(user?.name))}</span>`;
+
+const phoneDigits = (p) => String(p || "").replace(/\D/g, "");
+const waLink = (phone, text = "") => {
+  let d = phoneDigits(phone);
+  if (!d) return "";
+  if (d.length <= 11) d = "55" + d; // padrão Brasil
+  return `https://wa.me/${d}${text ? "?text=" + encodeURIComponent(text) : ""}`;
+};
+const formatPhone = (p) => {
+  const d = phoneDigits(p);
+  if (d.length === 11) return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
+  if (d.length === 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
+  return p || "";
+};
+const cifraUrlFor = (song) => song?.cifraUrl
+  ? song.cifraUrl
+  : `https://www.cifraclub.com.br/?q=${encodeURIComponent(`${song?.title || ""} ${song?.artist || ""}`.trim())}`;
+
+const debounce = (fn, ms = 200) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+
+// ---------------------------------------------------------------------
+// Permissões (RBAC) - espelham o firestore.rules
+// ---------------------------------------------------------------------
+const myId = () => state.authUser?.uid;
+const myRole = () => state.profile?.role || "user";
+const isAdmin = () => myRole() === "admin";
+const isMinistro = () => myRole() === "ministro";
+
+const can = {
+  manageMembers: () => isAdmin(),
+  createSchedule: () => isAdmin() || isMinistro(),
+  editScheduleFull: (s) => isAdmin() || (isMinistro() && s?.createdBy === myId()),
+  deleteSchedule: (s) => isAdmin() || (isMinistro() && s?.createdBy === myId()),
+  editSetlist: () => !!state.profile, // todos os membros
+  createSong: () => isAdmin() || isMinistro(),
+  editSong: (song) => isAdmin() || (isMinistro() && song?.createdBy === myId()),
+  deleteSong: () => isAdmin(),
+  viewReports: () => isAdmin() || isMinistro(),
+  manageUnavail: (u) => isAdmin() || u?.userId === myId()
+};
+
+// ---------------------------------------------------------------------
+// Ícones (SVG inline - estilo Heroicons outline)
+// ---------------------------------------------------------------------
+const ICONS = {
+  home: "m2.25 12 8.954-8.955a1.126 1.126 0 0 1 1.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75M8.25 21h8.25",
+  calendar: "M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 0 1 2.25-2.25h13.5A2.25 2.25 0 0 1 21 7.5v11.25m-18 0A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75m-18 0v-7.5A2.25 2.25 0 0 1 5.25 9h13.5A2.25 2.25 0 0 1 21 11.25v7.5",
+  music: "m9 9 10.5-3m0 6.553v3.75a2.25 2.25 0 0 1-1.632 2.163l-1.32.377a1.803 1.803 0 1 1-.99-3.467l2.31-.66a2.25 2.25 0 0 0 1.632-2.163Zm0 0V2.25L9 5.25v10.303m0 0v3.75a2.25 2.25 0 0 1-1.632 2.163l-1.32.377a1.803 1.803 0 0 1-.99-3.467l2.31-.66A2.25 2.25 0 0 0 9 15.553Z",
+  metronome: "M12 6v6l3.5 3.5M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
+  more: "M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5",
+  users: "M15 19.128a9.38 9.38 0 0 0 2.625.372 9.337 9.337 0 0 0 4.121-.952 4.125 4.125 0 0 0-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 0 1 8.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0 1 11.964-3.07M12 6.375a3.375 3.375 0 1 1-6.75 0 3.375 3.375 0 0 1 6.75 0Zm8.25 2.25a2.625 2.625 0 1 1-5.25 0 2.625 2.625 0 0 1 5.25 0Z",
+  block: "M18.364 18.364A9 9 0 0 0 5.636 5.636m12.728 12.728A9 9 0 0 1 5.636 5.636m12.728 12.728L5.636 5.636",
+  chart: "M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 0 1 3 19.875v-6.75ZM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 0 1-1.125-1.125V8.625ZM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 0 1-1.125-1.125V4.125Z",
+  user: "M15.75 6a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM4.501 20.118a7.5 7.5 0 0 1 14.998 0A17.933 17.933 0 0 1 12 21.75c-2.676 0-5.216-.584-7.499-1.632Z",
+  sun: "M12 3v2.25m6.364.386-1.591 1.591M21 12h-2.25m-.386 6.364-1.591-1.591M12 18.75V21m-4.773-4.227-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0Z",
+  moon: "M21.752 15.002A9.72 9.72 0 0 1 18 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 0 0 3 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 0 0 9.002-5.998Z",
+  logout: "M15.75 9V5.25A2.25 2.25 0 0 0 13.5 3h-6a2.25 2.25 0 0 0-2.25 2.25v13.5A2.25 2.25 0 0 0 7.5 21h6a2.25 2.25 0 0 0 2.25-2.25V15m3 0 3-3m0 0-3-3m3 3H9",
+  plus: "M12 4.5v15m7.5-7.5h-15",
+  edit: "m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0 1 15.75 21H5.25A2.25 2.25 0 0 1 3 18.75V8.25A2.25 2.25 0 0 1 5.25 6H10",
+  trash: "m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0",
+  up: "m4.5 15.75 7.5-7.5 7.5 7.5",
+  down: "m19.5 8.25-7.5 7.5-7.5-7.5",
+  x: "M6 18 18 6M6 6l12 12",
+  external: "M13.5 6H5.25A2.25 2.25 0 0 0 3 8.25v10.5A2.25 2.25 0 0 0 5.25 21h10.5A2.25 2.25 0 0 0 18 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25",
+  search: "m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z",
+  alert: "M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z",
+  check: "m4.5 12.75 6 6 9-13.5",
+  clock: "M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
+  share: "M7.217 10.907a2.25 2.25 0 1 0 0 2.186m0-2.186c.18.324.283.696.283 1.093s-.103.77-.283 1.093m0-2.186 9.566-5.314m-9.566 7.5 9.566 5.314m0 0a2.25 2.25 0 1 0 3.935 2.186 2.25 2.25 0 0 0-3.935-2.186Zm0-12.814a2.25 2.25 0 1 0 3.933-2.185 2.25 2.25 0 0 0-3.933 2.185Z",
+  list: "M8.25 6.75h12M8.25 12h12m-12 5.25h12M3.75 6.75h.007v.008H3.75V6.75Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0ZM3.75 12h.007v.008H3.75V12Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm-.375 5.25h.007v.008H3.75v-.008Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z",
+  phone: "M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 0 0 2.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 0 1-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 0 0-1.091-.852H4.5A2.25 2.25 0 0 0 2.25 4.5v2.25Z",
+  cake: "M12 8.25v-1.5m0 1.5c-1.355 0-2.697.056-4.024.166C6.845 8.51 6 9.473 6 10.608v2.513m6-4.871c1.355 0 2.697.056 4.024.166C17.155 8.51 18 9.473 18 10.608v2.513M15 8.25v-1.5m-6 1.5v-1.5m12 9.75-1.5.75a3.354 3.354 0 0 1-3 0 3.354 3.354 0 0 0-3 0 3.354 3.354 0 0 1-3 0 3.354 3.354 0 0 0-3 0 3.354 3.354 0 0 1-3 0L3 16.5m15-3.379a48.474 48.474 0 0 0-6-.371c-2.032 0-4.034.126-6 .371m12 0c.39.049.777.102 1.163.16 1.07.16 1.837 1.094 1.837 2.175v5.169c0 .621-.504 1.125-1.125 1.125H4.125A1.125 1.125 0 0 1 3 20.625v-5.17c0-1.08.768-2.014 1.837-2.174A47.78 47.78 0 0 1 6 13.12M12.265 3.11a.375.375 0 1 1-.53 0L12 2.845l.265.265Z",
+  back: "M15.75 19.5 8.25 12l7.5-7.5",
+  chevron: "m8.25 4.5 7.5 7.5-7.5 7.5",
+  play: "M5.25 5.653c0-.856.917-1.398 1.667-.986l11.54 6.347a1.125 1.125 0 0 1 0 1.972l-11.54 6.347a1.125 1.125 0 0 1-1.667-.986V5.653Z"
+};
+const icon = (name, cls = "h-5 w-5") =>
+  `<svg class="${cls}" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="${ICONS[name] || ""}"/></svg>`;
+
+// ---------------------------------------------------------------------
+// Classes de UI reutilizáveis
+// ---------------------------------------------------------------------
+const UI = {
+  btn: "inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-50",
+  get primary() { return this.btn + " bg-brand-600 text-white shadow-sm shadow-brand-600/25 hover:bg-brand-700"; },
+  get secondary() { return this.btn + " bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"; },
+  get danger() { return this.btn + " bg-rose-50 text-rose-600 hover:bg-rose-100 dark:bg-rose-500/10 dark:text-rose-300 dark:hover:bg-rose-500/20"; },
+  get ghost() { return this.btn + " text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"; },
+  iconBtn: "inline-flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-700 active:scale-95 disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200",
+  input: "w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100",
+  label: "mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400",
+  card: "rounded-2xl border border-slate-200/70 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900",
+  chip: "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold",
+  pill: (active) => "shrink-0 rounded-full px-4 py-2 text-sm font-semibold transition " +
+    (active ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900" : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-300 dark:border-slate-700 dark:hover:bg-slate-800")
+};
+
+const roleBadge = (role) => { const r = ROLES[role] || ROLES.user; return `<span class="${UI.chip} ${r.cls}">${r.label}</span>`; };
+const fnBadge = (fn) => { const f = FUNCTION_STYLE[fn] || { icon: "🎵", cls: "bg-slate-100 text-slate-600" }; return `<span class="${UI.chip} ${f.cls}">${f.icon} ${esc(fn)}</span>`; };
+const tagBadge = (t) => `<span class="${UI.chip} ${TAG_STYLE[t] || "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"}">${esc(t)}</span>`;
+const keyBadge = (k) => k ? `<span class="${UI.chip} bg-brand-50 text-brand-700 ring-1 ring-inset ring-brand-200 dark:bg-brand-500/10 dark:text-brand-300 dark:ring-brand-500/30">Tom ${esc(k)}</span>` : "";
+const bpmBadge = (b) => b ? `<span class="${UI.chip} bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">${esc(b)} BPM</span>` : "";
+
+const emptyState = (emoji, title, text = "", action = "") => `
+  <div class="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 px-6 py-12 text-center dark:border-slate-800">
+    <div class="text-4xl">${emoji}</div>
+    <p class="mt-3 font-semibold text-slate-700 dark:text-slate-200">${title}</p>
+    ${text ? `<p class="mt-1 max-w-sm text-sm text-slate-500 dark:text-slate-400">${text}</p>` : ""}
+    ${action ? `<div class="mt-4">${action}</div>` : ""}
+  </div>`;
+
+const loadingBlock = () => `<div class="flex justify-center py-16"><div class="spinner"></div></div>`;
+
+// ---------------------------------------------------------------------
+// Toasts e Modais
+// ---------------------------------------------------------------------
+function toast(message, type = "success", ms = 3200) {
+  const styles = {
+    success: { cls: "bg-emerald-600", ic: "check" },
+    error: { cls: "bg-rose-600", ic: "alert" },
+    warning: { cls: "bg-amber-500", ic: "alert" },
+    info: { cls: "bg-slate-800", ic: "clock" }
+  }[type] || { cls: "bg-slate-800", ic: "check" };
+  const el = document.createElement("div");
+  el.className = `pointer-events-auto animate-toast flex w-full max-w-sm items-start gap-3 rounded-2xl ${styles.cls} px-4 py-3 text-sm font-medium text-white shadow-xl`;
+  el.innerHTML = `${icon(styles.ic, "h-5 w-5 shrink-0")}<span class="flex-1">${esc(message)}</span>`;
+  el.addEventListener("click", () => el.remove());
+  $("#toasts").appendChild(el);
+  setTimeout(() => { el.style.transition = "opacity .3s"; el.style.opacity = "0"; setTimeout(() => el.remove(), 300); }, ms);
+}
+
+const MODAL_SIZES = { sm: "sm:max-w-md", md: "sm:max-w-lg", lg: "sm:max-w-2xl", xl: "sm:max-w-4xl" };
+
+function openModal({ title, body, footer = "", size = "md", onClose } = {}) {
+  const root = document.createElement("div");
+  root.dataset.modal = "1";
+  root.className = "fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4";
+  root.innerHTML = `
+    <div class="absolute inset-0 bg-slate-900/50 backdrop-blur-sm animate-fade" data-close></div>
+    <div role="dialog" aria-modal="true" class="relative flex max-h-[94vh] w-full ${MODAL_SIZES[size] || MODAL_SIZES.md} flex-col rounded-t-3xl bg-white shadow-2xl animate-sheet dark:bg-slate-900 sm:max-h-[90vh] sm:rounded-3xl">
+      <div class="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 dark:border-slate-800">
+        <h3 class="truncate text-lg font-bold text-slate-900 dark:text-white">${title}</h3>
+        <button type="button" class="${UI.iconBtn}" data-close aria-label="Fechar">${icon("x")}</button>
+      </div>
+      <div class="thin-scroll flex-1 overflow-y-auto px-5 py-5" data-body>${body}</div>
+      ${footer ? `<div class="safe-bottom flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 px-5 py-3 dark:border-slate-800" data-footer>${footer}</div>` : ""}
+    </div>`;
+  document.body.appendChild(root);
+  document.body.classList.add("overflow-hidden");
+  const onKey = (e) => { if (e.key === "Escape" && root === $$("[data-modal]").pop()) close(); };
+  function close() {
+    root.remove();
+    document.removeEventListener("keydown", onKey);
+    if (!$("[data-modal]")) document.body.classList.remove("overflow-hidden");
+    onClose?.();
+  }
+  $$("[data-close]", root).forEach((b) => b.addEventListener("click", close));
+  document.addEventListener("keydown", onKey);
+  const firstInput = $("input:not([type=hidden]):not([readonly]), textarea, select", root);
+  if (firstInput && window.matchMedia("(min-width: 640px)").matches) setTimeout(() => firstInput.focus(), 50);
+  return { el: root, body: $("[data-body]", root), footer: $("[data-footer]", root), close };
+}
+
+function confirmDialog(message, { title = "Confirmar", confirmText = "Confirmar", danger = false } = {}) {
+  return new Promise((resolve) => {
+    let answered = false;
+    const m = openModal({
+      title: esc(title),
+      size: "sm",
+      body: `<p class="text-sm leading-relaxed text-slate-600 dark:text-slate-300">${message}</p>`,
+      footer: `<button class="${UI.secondary}" data-no>Cancelar</button><button class="${danger ? UI.btn + " bg-rose-600 text-white hover:bg-rose-700" : UI.primary}" data-yes>${esc(confirmText)}</button>`,
+      onClose: () => { if (!answered) resolve(false); }
+    });
+    $("[data-no]", m.el).addEventListener("click", () => m.close());
+    $("[data-yes]", m.el).addEventListener("click", () => { answered = true; m.close(); resolve(true); });
+  });
+}
+
+async function withBusy(button, fn) {
+  const original = button?.innerHTML;
+  if (button) { button.disabled = true; button.innerHTML = `<span class="spinner !h-4 !w-4 !border-2"></span> Salvando…`; }
+  try { return await fn(); }
+  finally { if (button && document.body.contains(button)) { button.disabled = false; button.innerHTML = original; } }
+}
+
+function firebaseErrorMessage(err) {
+  const code = err?.code || "";
+  const map = {
+    "auth/invalid-email": "E-mail inválido.",
+    "auth/user-disabled": "Este usuário foi desativado.",
+    "auth/user-not-found": "Usuário não encontrado.",
+    "auth/wrong-password": "Senha incorreta.",
+    "auth/invalid-credential": "E-mail ou senha incorretos.",
+    "auth/email-already-in-use": "Este e-mail já está cadastrado.",
+    "auth/weak-password": "A senha precisa ter pelo menos 6 caracteres.",
+    "auth/too-many-requests": "Muitas tentativas. Aguarde alguns minutos.",
+    "auth/network-request-failed": "Falha de conexão. Verifique sua internet.",
+    "permission-denied": "Você não tem permissão para esta ação.",
+    "unavailable": "Sem conexão com o servidor. Tente novamente."
+  };
+  return map[code] || err?.message || "Ocorreu um erro inesperado.";
+}
+
+// ---------------------------------------------------------------------
+// Tema claro/escuro
+// ---------------------------------------------------------------------
+const isDark = () => document.documentElement.classList.contains("dark");
+function toggleTheme() {
+  const dark = !isDark();
+  document.documentElement.classList.toggle("dark", dark);
+  localStorage.setItem("theme", dark ? "dark" : "light");
+  $$("[data-theme-icon]").forEach((el) => (el.innerHTML = icon(dark ? "sun" : "moon")));
+  $$("[data-theme-label]").forEach((el) => (el.textContent = dark ? "Modo claro" : "Modo escuro"));
+}
+
+// ---------------------------------------------------------------------
+// Consultas derivadas do estado
+// ---------------------------------------------------------------------
+const userById = (id) => state.users.find((u) => u.id === id);
+const activeUsers = () => state.users.filter((u) => u.active !== false);
+const songById = (id) => state.songs.find((s) => s.id === id);
+const scheduleById = (id) => state.schedules.find((s) => s.id === id);
+const isMine = (s) => (s.participantIds || []).includes(myId());
+const myFunctionsIn = (s) => (s.participants || []).filter((p) => p.uid === myId()).map((p) => p.function);
+
+function unavailabilityFor(uid, date) {
+  if (!uid || !date) return null;
+  return state.unavail.find((u) => u.userId === uid && u.start <= date && date <= (u.end || u.start)) || null;
+}
+
+function groupParticipants(s) {
+  const groups = {};
+  for (const p of s.participants || []) (groups[p.function] ||= []).push(p);
+  return FUNCTIONS.filter((f) => groups[f]).map((f) => [f, groups[f]])
+    .concat(Object.keys(groups).filter((f) => !FUNCTIONS.includes(f)).map((f) => [f, groups[f]]));
+}
+
+// Histórico: escalas passadas (inclui hoje) -> estatísticas por música
+function songKey(item) { return item.songId || `free:${norm(item.title)}`; }
+function computeSongStats(schedules) {
+  const stats = new Map();
+  for (const s of schedules) {
+    for (const item of s.songs || []) {
+      const k = songKey(item);
+      const cur = stats.get(k) || { key: k, songId: item.songId || null, title: item.title, artist: item.artist, count: 0, last: "", lastKey: "" };
+      cur.count++;
+      if (s.date > cur.last) { cur.last = s.date; cur.lastKey = item.key || ""; }
+      stats.set(k, cur);
+    }
+  }
+  return stats;
+}
+function pastSchedules() { const t = todayISO(); return state.schedules.filter((s) => s.date <= t); }
+
+// ---------------------------------------------------------------------
+// Autenticação e bootstrap do perfil
+// ---------------------------------------------------------------------
+/**
+ * Garante que o usuário autenticado tenha um documento em /users.
+ * REGRA DO PRIMEIRO ADMIN: numa transação, se meta/bootstrap ainda não
+ * existe, o perfil é criado como "admin" e meta/bootstrap é gravado com o
+ * uid dele. A partir daí, todo novo cadastro entra como "user".
+ * O firestore.rules valida exatamente essa condição (existsAfter/getAfter).
+ */
+async function ensureProfile(user) {
+  if (state.ensuring) return state.ensuring;
+  const extra = state.pendingProfile || {};
+  state.ensuring = (async () => {
+    const userRef = doc(db, "users", user.uid);
+    const bootRef = doc(db, "meta", "bootstrap");
+    const isFirst = await runTransaction(db, async (tx) => {
+      const existing = await tx.get(userRef);
+      if (existing.exists()) return false;
+      const boot = await tx.get(bootRef);
+      const first = !boot.exists();
+      const data = {
+        name: extra.name || user.displayName || user.email.split("@")[0],
+        email: user.email,
+        phone: extra.phone || "",
+        birthday: extra.birthday || "",
+        functions: extra.functions || [],
+        role: first ? "admin" : "user",
+        active: true,
+        createdAt: serverTimestamp()
+      };
+      tx.set(userRef, data);
+      if (first) tx.set(bootRef, { adminUid: user.uid, createdAt: serverTimestamp() });
+      return first;
+    });
+    if (isFirst) toast("Bem-vindo! Você é o primeiro usuário e recebeu o perfil Admin. 👑", "success", 6000);
+  })();
+  try { await state.ensuring; }
+  catch (err) { console.error(err); toast("Não foi possível criar seu perfil: " + firebaseErrorMessage(err), "error", 6000); }
+  finally { state.ensuring = null; state.pendingProfile = null; }
+}
+
+function stopSubscriptions() {
+  state.unsubs.forEach((u) => u());
+  state.unsubs = [];
+  state.profileUnsub?.();
+  state.profileUnsub = null;
+}
+
+function resetState() {
+  state.profile = null;
+  state.users = []; state.songs = []; state.schedules = []; state.unavail = [];
+  state.loaded = { users: false, songs: false, schedules: false, unavail: false };
+  state.shellRendered = false;
+}
+
+function listenProfile(user) {
+  state.profileUnsub = onSnapshot(doc(db, "users", user.uid), async (snap) => {
+    if (!snap.exists()) { await ensureProfile(user); return; }
+    const prev = state.profile;
+    state.profile = { id: snap.id, ...snap.data() };
+    if (state.profile.active === false) {
+      state.unsubs.forEach((u) => u()); state.unsubs = [];
+      state.shellRendered = false;
+      renderBlocked();
+      return;
+    }
+    if (!state.shellRendered) {
+      renderShell();
+      subscribeData();
+      router();
+    } else if (prev?.role !== state.profile.role || prev?.name !== state.profile.name) {
+      renderShell();
+      router();
+      if (prev && prev.role !== state.profile.role) toast(`Seu perfil foi alterado para ${ROLES[state.profile.role]?.label}.`, "info");
+    }
+  }, (err) => { console.error(err); toast(firebaseErrorMessage(err), "error"); });
+}
+
+function subscribeData() {
+  const sub = (name, key, mapFn = (x) => x) => {
+    state.unsubs.push(onSnapshot(collection(db, name), (snap) => {
+      state[key] = mapFn(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      state.loaded[key] = true;
+      scheduleRefresh();
+    }, (err) => { console.error(name, err); toast(`Erro ao carregar ${name}: ${firebaseErrorMessage(err)}`, "error"); }));
+  };
+  sub("users", "users", (a) => a.sort(byName));
+  sub("songs", "songs", (a) => a.sort((x, y) => String(x.title).localeCompare(String(y.title), "pt-BR")));
+  sub("schedules", "schedules", (a) => a.sort(bySchedAsc));
+  sub("unavailability", "unavail", (a) => a.sort((x, y) => String(x.start).localeCompare(String(y.start))));
+}
+
+let refreshQueued = false;
+function scheduleRefresh() {
+  if (refreshQueued) return;
+  refreshQueued = true;
+  requestAnimationFrame(() => {
+    refreshQueued = false;
+    const v = state.currentView;
+    const el = $("#view");
+    if (!v || !el) return;
+    if (v.refresh) v.refresh(el); else v.render(el);
+  });
+}
+
+// ---------------------------------------------------------------------
+// Telas de Auth (login / cadastro / recuperar senha / setup)
+// ---------------------------------------------------------------------
+function authLayout(inner) {
+  return `
+  <div class="relative flex min-h-screen items-center justify-center overflow-hidden bg-gradient-to-br from-brand-700 via-brand-600 to-indigo-500 px-4 py-10">
+    <div class="pointer-events-none absolute -left-24 -top-24 h-72 w-72 rounded-full bg-white/10 blur-2xl"></div>
+    <div class="pointer-events-none absolute -bottom-32 -right-20 h-96 w-96 rounded-full bg-indigo-300/20 blur-3xl"></div>
+    <div class="relative w-full max-w-md">
+      <div class="mb-6 text-center text-white">
+        <div class="mx-auto mb-3 grid h-16 w-16 place-items-center rounded-3xl bg-white/15 text-3xl shadow-lg ring-1 ring-white/30 backdrop-blur">❄</div>
+        <h1 class="text-2xl font-extrabold tracking-tight">Ministério de Louvor</h1>
+        <p class="text-sm text-white/80">Bola de Neve · Sorocaba</p>
+      </div>
+      <div class="rounded-3xl bg-white p-6 shadow-2xl dark:bg-slate-900 sm:p-8">${inner}</div>
+      <p class="mt-6 text-center text-xs text-white/70">"Tudo o que tem fôlego louve ao Senhor." · Sl 150:6</p>
+    </div>
+  </div>`;
+}
+
+function renderSetupNeeded() {
+  $("#app").innerHTML = authLayout(`
+    <h2 class="text-lg font-bold text-slate-900 dark:text-white">⚙️ Configure o Firebase</h2>
+    <p class="mt-2 text-sm text-slate-600 dark:text-slate-300">Abra o arquivo <code class="rounded bg-slate-100 px-1.5 py-0.5 text-xs dark:bg-slate-800">firebase-config.js</code> e substitua o objeto <b>firebaseConfig</b> pelas credenciais do seu projeto Firebase (Console → Configurações do projeto → Seus apps → Web).</p>
+    <ol class="mt-4 list-decimal space-y-1 pl-5 text-sm text-slate-600 dark:text-slate-300">
+      <li>Ative <b>Authentication → E-mail/senha</b>.</li>
+      <li>Crie o <b>Cloud Firestore</b>.</li>
+      <li>Publique o conteúdo de <b>firestore.rules</b>.</li>
+      <li>Recarregue esta página.</li>
+    </ol>`);
+}
+
+function renderLogin(mode = "login") {
+  const isLogin = mode === "login";
+  $("#app").innerHTML = authLayout(`
+    <div class="mb-6 grid grid-cols-2 rounded-2xl bg-slate-100 p-1 dark:bg-slate-800">
+      <button data-mode="login" class="rounded-xl py-2 text-sm font-semibold transition ${isLogin ? "bg-white text-slate-900 shadow dark:bg-slate-700 dark:text-white" : "text-slate-500"}">Entrar</button>
+      <button data-mode="register" class="rounded-xl py-2 text-sm font-semibold transition ${!isLogin ? "bg-white text-slate-900 shadow dark:bg-slate-700 dark:text-white" : "text-slate-500"}">Criar conta</button>
+    </div>
+    <form id="authForm" class="space-y-4" novalidate>
+      ${!isLogin ? `
+        <div><label class="${UI.label}">Nome completo</label><input name="name" required autocomplete="name" class="${UI.input}" placeholder="Seu nome"></div>
+        <div><label class="${UI.label}">Telefone (WhatsApp)</label><input name="phone" type="tel" autocomplete="tel" class="${UI.input}" placeholder="(15) 99999-9999"></div>` : ""}
+      <div><label class="${UI.label}">E-mail</label><input name="email" type="email" required autocomplete="email" class="${UI.input}" placeholder="voce@email.com"></div>
+      <div>
+        <label class="${UI.label}">Senha</label>
+        <input name="password" type="password" required minlength="6" autocomplete="${isLogin ? "current-password" : "new-password"}" class="${UI.input}" placeholder="••••••••">
+      </div>
+      <button type="submit" class="${UI.primary} w-full py-3">${isLogin ? "Entrar" : "Criar minha conta"}</button>
+      ${isLogin ? `<button type="button" data-forgot class="w-full text-center text-sm font-medium text-brand-600 hover:underline dark:text-brand-400">Esqueci minha senha</button>`
+                : `<p class="text-center text-xs text-slate-500">O <b>primeiro</b> cadastro do sistema recebe automaticamente o perfil <b>Admin</b>. Os demais entram como <b>User</b>.</p>`}
+    </form>`);
+
+  $$("[data-mode]").forEach((b) => b.addEventListener("click", () => renderLogin(b.dataset.mode)));
+  $("[data-forgot]")?.addEventListener("click", () => openForgotPassword($("#authForm").email.value));
+  $("#authForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const email = f.email.value.trim();
+    const password = f.password.value;
+    if (!email || password.length < 6) return toast("Informe e-mail e senha (mínimo 6 caracteres).", "warning");
+    const btn = f.querySelector("button[type=submit]");
+    try {
+      await withBusy(btn, async () => {
+        if (isLogin) {
+          await signInWithEmailAndPassword(auth, email, password);
+        } else {
+          const name = f.name.value.trim();
+          if (!name) throw Object.assign(new Error("Informe seu nome."), { code: "custom" });
+          state.pendingProfile = { name, phone: f.phone.value.trim() };
+          const cred = await createUserWithEmailAndPassword(auth, email, password);
+          await updateProfile(cred.user, { displayName: name }).catch(() => {});
+        }
+      });
+    } catch (err) {
+      state.pendingProfile = null;
+      toast(firebaseErrorMessage(err), "error");
+    }
+  });
+}
+
+function openForgotPassword(prefill = "") {
+  const m = openModal({
+    title: "Recuperar senha",
+    size: "sm",
+    body: `<p class="mb-4 text-sm text-slate-600 dark:text-slate-300">Enviaremos um link de redefinição para seu e-mail.</p>
+           <input id="fpEmail" type="email" class="${UI.input}" placeholder="voce@email.com" value="${esc(prefill)}">`,
+    footer: `<button class="${UI.secondary}" data-close-btn>Cancelar</button><button class="${UI.primary}" data-send>Enviar link</button>`
+  });
+  $("[data-close-btn]", m.el).addEventListener("click", m.close);
+  $("[data-send]", m.el).addEventListener("click", async (e) => {
+    const email = $("#fpEmail", m.el).value.trim();
+    if (!email) return toast("Informe seu e-mail.", "warning");
+    try { await withBusy(e.currentTarget, () => sendPasswordResetEmail(auth, email)); toast("Link enviado! Confira sua caixa de entrada."); m.close(); }
+    catch (err) { toast(firebaseErrorMessage(err), "error"); }
+  });
+}
+
+function renderBlocked() {
+  $("#app").innerHTML = authLayout(`
+    <div class="text-center">
+      <div class="text-4xl">🔒</div>
+      <h2 class="mt-3 text-lg font-bold text-slate-900 dark:text-white">Acesso desativado</h2>
+      <p class="mt-2 text-sm text-slate-600 dark:text-slate-300">Seu acesso ao sistema está desativado. Fale com um administrador do ministério.</p>
+      <button class="${UI.secondary} mt-6 w-full" data-action="logout">Sair</button>
+    </div>`);
+}
+
+// ---------------------------------------------------------------------
+// Layout principal (sidebar desktop + bottom nav mobile)
+// ---------------------------------------------------------------------
+function navItems() {
+  return [
+    { route: "dashboard", label: "Início", icon: "home" },
+    { route: "escalas", label: "Escalas", icon: "calendar" },
+    { route: "repertorio", label: "Repertório", icon: "music" },
+    { action: "metronome", label: "Metrônomo", icon: "metronome" },
+    { route: "indisponibilidade", label: "Indisponibilidade", icon: "block" },
+    { route: "membros", label: "Membros", icon: "users" },
+    can.viewReports() && { route: "relatorios", label: "Relatórios", icon: "chart" },
+    { route: "perfil", label: "Meu perfil", icon: "user" }
+  ].filter(Boolean);
+}
+
+function renderShell() {
+  const p = state.profile;
+  const side = navItems().map((n) => n.route
+    ? `<a href="#/${n.route}" data-nav="${n.route}" class="nav-link flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">${icon(n.icon)}<span>${n.label}</span></a>`
+    : `<button data-action="${n.action}" class="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">${icon(n.icon)}<span>${n.label}</span></button>`
+  ).join("");
+
+  const bottom = [
+    { route: "dashboard", label: "Início", icon: "home" },
+    { route: "escalas", label: "Escalas", icon: "calendar" },
+    { route: "repertorio", label: "Músicas", icon: "music" },
+    { action: "metronome", label: "Metrônomo", icon: "metronome" },
+    { action: "more", label: "Mais", icon: "more" }
+  ].map((n) => n.route
+    ? `<a href="#/${n.route}" data-nav="${n.route}" class="nav-link flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">${icon(n.icon, "h-6 w-6")}<span>${n.label}</span></a>`
+    : `<button data-action="${n.action}" ${n.action === "more" ? 'data-nav-more' : ""} class="flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">${icon(n.icon, "h-6 w-6")}<span>${n.label}</span></button>`
+  ).join("");
+
+  $("#app").innerHTML = `
+  <div class="min-h-screen">
+    <aside class="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-slate-200/70 bg-white px-4 py-5 dark:border-slate-800 dark:bg-slate-900 lg:flex">
+      <a href="#/dashboard" class="mb-6 flex items-center gap-3 px-2">
+        <span class="grid h-10 w-10 place-items-center rounded-2xl bg-gradient-to-br from-brand-500 to-brand-700 text-xl text-white shadow-lg shadow-brand-600/30">❄</span>
+        <span class="leading-tight"><span class="block text-sm font-extrabold text-slate-900 dark:text-white">Louvor BDN</span><span class="block text-xs text-slate-500">Sorocaba</span></span>
+      </a>
+      <nav class="thin-scroll flex-1 space-y-1 overflow-y-auto">${side}</nav>
+      <div class="mt-4 space-y-1 border-t border-slate-100 pt-4 dark:border-slate-800">
+        <button data-action="theme" class="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"><span data-theme-icon>${icon(isDark() ? "sun" : "moon")}</span><span data-theme-label>${isDark() ? "Modo claro" : "Modo escuro"}</span></button>
+        <a href="#/perfil" class="flex items-center gap-3 rounded-xl px-3 py-2.5 hover:bg-slate-100 dark:hover:bg-slate-800">
+          ${avatar(p)}
+          <span class="min-w-0 flex-1"><span class="block truncate text-sm font-semibold text-slate-800 dark:text-slate-100">${esc(p.name)}</span>${roleBadge(p.role)}</span>
+        </a>
+        <button data-action="logout" class="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10">${icon("logout")}Sair</button>
+      </div>
+    </aside>
+
+    <div class="lg:pl-64">
+      <header class="sticky top-0 z-20 flex items-center justify-between border-b border-slate-200/70 bg-white/85 px-4 py-3 backdrop-blur dark:border-slate-800 dark:bg-slate-900/85 lg:hidden">
+        <a href="#/dashboard" class="flex items-center gap-2">
+          <span class="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-lg text-white">❄</span>
+          <span class="text-sm font-extrabold text-slate-900 dark:text-white">Louvor BDN</span>
+        </a>
+        <div class="flex items-center gap-1">
+          <button data-action="theme" class="${UI.iconBtn}" aria-label="Alternar tema"><span data-theme-icon>${icon(isDark() ? "sun" : "moon")}</span></button>
+          <a href="#/perfil" aria-label="Meu perfil">${avatar(p, "h-9 w-9 text-xs")}</a>
+        </div>
+      </header>
+      <main id="view" class="pb-safe-nav mx-auto max-w-5xl px-4 pt-5 sm:px-6 lg:pt-8"></main>
+    </div>
+
+    <nav class="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-slate-200/70 bg-white/95 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 lg:hidden">
+      <div class="mx-auto grid max-w-md grid-cols-5 gap-1 px-2 pt-1.5 pb-1">${bottom}</div>
+    </nav>
+  </div>`;
+  state.shellRendered = true;
+}
+
+function highlightNav(route) {
+  const more = ["membros", "indisponibilidade", "relatorios", "perfil"];
+  $$(".nav-link").forEach((a) => {
+    const active = a.dataset.nav === route || (route === "escala" && a.dataset.nav === "escalas");
+    a.classList.toggle("text-brand-600", active);
+    a.classList.toggle("dark:text-brand-400", active);
+    if (a.closest("aside")) {
+      a.classList.toggle("bg-brand-50", active);
+      a.classList.toggle("dark:bg-brand-500/10", active);
+    }
+  });
+  const moreBtn = $("[data-nav-more]");
+  if (moreBtn) { moreBtn.classList.toggle("text-brand-600", more.includes(route)); moreBtn.classList.toggle("dark:text-brand-400", more.includes(route)); }
+}
+
+function openMoreMenu() {
+  const items = [
+    { route: "indisponibilidade", label: "Datas indisponíveis", icon: "block", desc: "Bloqueie sua agenda" },
+    { route: "membros", label: "Membros", icon: "users", desc: "Equipe do ministério" },
+    can.viewReports() && { route: "relatorios", label: "Relatórios", icon: "chart", desc: "Músicas mais tocadas" },
+    { route: "perfil", label: "Meu perfil", icon: "user", desc: "Seus dados e funções" }
+  ].filter(Boolean);
+  const m = openModal({
+    title: "Menu",
+    size: "sm",
+    body: `
+      <div class="space-y-2">
+        ${items.map((i) => `
+          <a href="#/${i.route}" data-go class="flex items-center gap-3 rounded-2xl p-3 hover:bg-slate-50 dark:hover:bg-slate-800">
+            <span class="grid h-10 w-10 place-items-center rounded-xl bg-brand-50 text-brand-600 dark:bg-brand-500/10 dark:text-brand-300">${icon(i.icon)}</span>
+            <span class="flex-1"><span class="block text-sm font-semibold text-slate-800 dark:text-slate-100">${i.label}</span><span class="block text-xs text-slate-500">${i.desc}</span></span>
+            ${icon("chevron", "h-4 w-4 text-slate-400")}
+          </a>`).join("")}
+        <button data-go data-action="theme" class="flex w-full items-center gap-3 rounded-2xl p-3 hover:bg-slate-50 dark:hover:bg-slate-800">
+          <span class="grid h-10 w-10 place-items-center rounded-xl bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300" data-theme-icon>${icon(isDark() ? "sun" : "moon")}</span>
+          <span class="text-sm font-semibold" data-theme-label>${isDark() ? "Modo claro" : "Modo escuro"}</span>
+        </button>
+        <button data-go data-action="logout" class="flex w-full items-center gap-3 rounded-2xl p-3 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10">
+          <span class="grid h-10 w-10 place-items-center rounded-xl bg-rose-50 dark:bg-rose-500/10">${icon("logout")}</span>
+          <span class="text-sm font-semibold">Sair</span>
+        </button>
+      </div>`
+  });
+  $$("[data-go]", m.el).forEach((a) => a.addEventListener("click", () => setTimeout(m.close, 0)));
+}
+
+// ---------------------------------------------------------------------
+// Roteador (hash)
+// ---------------------------------------------------------------------
+const routes = {};
+function router() {
+  if (!state.shellRendered) return;
+  const [, route = "dashboard", param] = (location.hash || "#/dashboard").split("/");
+  const view = routes[route] || routes.dashboard;
+  if (route === "relatorios" && !can.viewReports()) { location.hash = "#/dashboard"; return; }
+  state.currentView = { ...view, param };
+  const el = $("#view");
+  el.innerHTML = "";
+  state.currentView.render(el, param);
+  highlightNav(route);
+  window.scrollTo({ top: 0 });
+}
+window.addEventListener("hashchange", router);
+
+const pageHeader = (title, subtitle = "", actions = "") => `
+  <div class="mb-5 flex flex-wrap items-end justify-between gap-3">
+    <div>
+      <h1 class="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white sm:text-3xl">${title}</h1>
+      ${subtitle ? `<p class="mt-1 text-sm text-slate-500 dark:text-slate-400">${subtitle}</p>` : ""}
+    </div>
+    ${actions ? `<div class="flex flex-wrap gap-2">${actions}</div>` : ""}
+  </div>`;
+
+const allLoaded = () => Object.values(state.loaded).every(Boolean);
+
+// ---------------------------------------------------------------------
+// Componentes de escala
+// ---------------------------------------------------------------------
+function dateBlock(iso, highlight = false) {
+  return `
+    <div class="flex w-14 shrink-0 flex-col items-center justify-center rounded-2xl py-2 ${highlight ? "bg-brand-600 text-white" : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200"}">
+      <span class="text-[10px] font-bold uppercase tracking-wider ${highlight ? "text-white/80" : "text-slate-400"}">${esc(fmtWeekdayShort(iso))}</span>
+      <span class="text-xl font-extrabold leading-none">${esc(parseISO(iso).getDate())}</span>
+      <span class="text-[10px] font-bold uppercase ${highlight ? "text-white/80" : "text-slate-400"}">${esc(fmtMonthShort(iso))}</span>
+    </div>`;
+}
+
+function avatarStack(s, max = 5) {
+  const uniq = [...new Map((s.participants || []).map((p) => [p.uid, p])).values()];
+  const shown = uniq.slice(0, max).map((p) => avatar({ id: p.uid, name: p.name }, "h-7 w-7 text-[10px]")).join("");
+  const more = uniq.length > max ? `<span class="inline-flex h-7 w-7 items-center justify-center rounded-full bg-slate-200 text-[10px] font-bold text-slate-600 ring-2 ring-white dark:bg-slate-700 dark:text-slate-200 dark:ring-slate-900">+${uniq.length - max}</span>` : "";
+  return uniq.length ? `<div class="flex -space-x-2">${shown}${more}</div>` : `<span class="text-xs text-slate-400">Sem participantes</span>`;
+}
+
+function scheduleCard(s) {
+  const mine = isMine(s);
+  const fns = myFunctionsIn(s);
+  const today = todayISO();
+  const conflicts = (s.participants || []).filter((p) => unavailabilityFor(p.uid, s.date));
+  const d = daysUntil(s.date);
+  const when = s.date === today ? "Hoje" : d === 1 ? "Amanhã" : d > 1 && d <= 7 ? `Em ${d} dias` : "";
+  return `
+    <a href="#/escala/${s.id}" class="${UI.card} group flex gap-4 p-4 transition hover:-translate-y-0.5 hover:shadow-md">
+      ${dateBlock(s.date, mine && s.date >= today)}
+      <div class="min-w-0 flex-1">
+        <div class="flex items-start justify-between gap-2">
+          <h3 class="truncate font-bold text-slate-900 dark:text-white">${esc(s.title)}</h3>
+          ${when ? `<span class="${UI.chip} shrink-0 bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">${when}</span>` : ""}
+        </div>
+        <p class="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">${icon("clock", "h-3.5 w-3.5")} ${esc(s.time || "--:--")} · ${(s.songs || []).length} música(s)</p>
+        <div class="mt-2.5 flex flex-wrap items-center gap-2">
+          ${avatarStack(s)}
+          ${mine ? `<span class="${UI.chip} bg-brand-100 text-brand-700 dark:bg-brand-500/20 dark:text-brand-200">Você · ${esc(fns.join(", "))}</span>` : ""}
+          ${conflicts.length ? `<span class="${UI.chip} bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">⚠ ${conflicts.length} indisponível(is)</span>` : ""}
+        </div>
+      </div>
+      <span class="hidden self-center text-slate-300 transition group-hover:text-brand-500 sm:block">${icon("chevron")}</span>
+    </a>`;
+}
+
+function setlistRows(s, { compact = false } = {}) {
+  const songs = s.songs || [];
+  if (!songs.length) return `<p class="text-sm text-slate-500 dark:text-slate-400">Nenhuma música no roteiro ainda.</p>`;
+  return `<ol class="space-y-2">${songs.map((it, i) => `
+    <li class="flex items-center gap-3 rounded-2xl ${compact ? "bg-white/10 p-2.5" : "bg-slate-50 p-3 dark:bg-slate-800/60"}">
+      <span class="grid h-8 w-8 shrink-0 place-items-center rounded-xl ${compact ? "bg-white/20 text-white" : "bg-white text-slate-700 shadow-sm dark:bg-slate-900 dark:text-slate-200"} text-sm font-bold">${i + 1}</span>
+      <div class="min-w-0 flex-1">
+        <p class="truncate text-sm font-semibold ${compact ? "text-white" : "text-slate-900 dark:text-white"}">${esc(it.title)}</p>
+        <p class="truncate text-xs ${compact ? "text-white/70" : "text-slate-500 dark:text-slate-400"}">${esc(it.artist || "")}${it.key ? ` · Tom <b>${esc(it.key)}</b>` : ""}${it.bpm ? ` · ${esc(it.bpm)} BPM` : ""}</p>
+      </div>
+      <div class="flex shrink-0 gap-1">
+        <a href="${esc(cifraUrlFor(it))}" target="_blank" rel="noopener" title="Abrir cifra no CifraClub" class="inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold ${compact ? "bg-white/20 text-white hover:bg-white/30" : "bg-orange-100 text-orange-700 hover:bg-orange-200 dark:bg-orange-500/15 dark:text-orange-300"}">Cifra ${icon("external", "h-3.5 w-3.5")}</a>
+        ${it.bpm ? `<button data-action="metro" data-bpm="${esc(it.bpm)}" data-title="${esc(it.title)}" title="Tocar BPM no metrônomo" class="inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold ${compact ? "bg-white/20 text-white hover:bg-white/30" : "bg-brand-100 text-brand-700 hover:bg-brand-200 dark:bg-brand-500/15 dark:text-brand-300"}">${icon("play", "h-3.5 w-3.5")}<span class="hidden sm:inline">${esc(it.bpm)}</span></button>` : ""}
+      </div>
+    </li>`).join("")}</ol>`;
+}
+
+// ---------------------------------------------------------------------
+// VIEW: Dashboard
+// ---------------------------------------------------------------------
+routes.dashboard = {
+  render(el) {
+    if (!allLoaded()) { el.innerHTML = loadingBlock(); return; }
+    const me = state.profile;
+    const today = todayISO();
+    const mine = state.schedules.filter(isMine);
+    const upcoming = mine.filter((s) => s.date >= today).sort(bySchedAsc);
+    const monthKey = today.slice(0, 7);
+    const monthCount = mine.filter((s) => s.date.startsWith(monthKey)).length;
+    const yearCount = mine.filter((s) => s.date.startsWith(today.slice(0, 4))).length;
+    const next = upcoming[0];
+    const myUnav = state.unavail.filter((u) => u.userId === me.id && (u.end || u.start) >= today);
+    const month = new Date().getMonth() + 1;
+    const birthdays = activeUsers()
+      .filter((u) => u.birthday && Number(u.birthday.split("-")[1]) === month)
+      .sort((a, b) => Number(a.birthday.split("-")[2]) - Number(b.birthday.split("-")[2]));
+    const hour = new Date().getHours();
+    const greet = hour < 12 ? "Bom dia" : hour < 18 ? "Boa tarde" : "Boa noite";
+    const nextAll = state.schedules.filter((s) => s.date >= today && !isMine(s)).sort(bySchedAsc).slice(0, 3);
+
+    const stat = (value, label, ic, color) => `
+      <div class="${UI.card} p-4">
+        <div class="flex items-center justify-between"><span class="grid h-9 w-9 place-items-center rounded-xl ${color}">${icon(ic, "h-5 w-5")}</span></div>
+        <p class="mt-3 text-3xl font-extrabold text-slate-900 dark:text-white">${value}</p>
+        <p class="text-xs font-medium text-slate-500 dark:text-slate-400">${label}</p>
+      </div>`;
+
+    el.innerHTML = `
+      <div class="mb-6">
+        <p class="text-sm text-slate-500 dark:text-slate-400">${capitalize(fmtLong(today))}</p>
+        <h1 class="mt-1 text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white sm:text-3xl">${greet}, ${esc(firstName(me.name))} 👋</h1>
+        <div class="mt-2 flex flex-wrap gap-1.5">${roleBadge(me.role)}${(me.functions || []).map(fnBadge).join("")}</div>
+      </div>
+
+      <div class="grid grid-cols-3 gap-3">
+        ${stat(upcoming.length, "Próximas escalas", "calendar", "bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300")}
+        ${stat(monthCount, "Neste mês", "clock", "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300")}
+        ${stat(yearCount, `Em ${today.slice(0, 4)}`, "chart", "bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-300")}
+      </div>
+
+      <div class="mt-6 grid gap-6 lg:grid-cols-3">
+        <section class="min-w-0 lg:col-span-2">
+          <h2 class="mb-3 text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Sua próxima escala</h2>
+          ${next ? `
+            <div class="overflow-hidden rounded-3xl bg-gradient-to-br from-brand-600 via-brand-700 to-indigo-700 p-5 text-white shadow-xl shadow-brand-700/20 sm:p-6">
+              <div class="flex items-start justify-between gap-3">
+                <div class="min-w-0">
+                  <p class="text-xs font-semibold uppercase tracking-wider text-white/70">${capitalize(fmtLong(next.date))} · ${esc(next.time || "")}</p>
+                  <h3 class="mt-1 text-xl font-extrabold sm:text-2xl">${esc(next.title)}</h3>
+                  <div class="mt-2 flex flex-wrap gap-1.5">${myFunctionsIn(next).map((f) => `<span class="${UI.chip} bg-white/20 text-white">${FUNCTION_STYLE[f]?.icon || "🎵"} ${esc(f)}</span>`).join("")}</div>
+                </div>
+                <span class="shrink-0 rounded-2xl bg-white/15 px-3 py-2 text-center">${daysUntil(next.date) === 0 ? `<span class="block text-base font-extrabold leading-tight">HOJE</span>` : `<span class="block text-2xl font-extrabold leading-none">${daysUntil(next.date)}</span><span class="text-[10px] font-semibold uppercase">${daysUntil(next.date) === 1 ? "dia" : "dias"}</span>`}</span>
+              </div>
+              ${next.notes ? `<p class="mt-4 rounded-2xl bg-white/10 p-3 text-sm text-white/90">📌 ${esc(next.notes)}</p>` : ""}
+              <div class="mt-4">${setlistRows(next, { compact: true })}</div>
+              <div class="mt-4 flex flex-wrap gap-2">
+                <a href="#/escala/${next.id}" class="${UI.btn} bg-white text-brand-700 hover:bg-white/90">${icon("list", "h-4 w-4")} Ver roteiro completo</a>
+              </div>
+            </div>`
+          : emptyState("🙌", "Você não está em nenhuma escala futura", "Quando um ministro te escalar, ela aparecerá aqui.", `<a href="#/escalas" class="${UI.secondary}">Ver todas as escalas</a>`)}
+
+          ${upcoming.length > 1 ? `
+            <h2 class="mb-3 mt-6 text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Suas outras escalas</h2>
+            <div class="space-y-3">${upcoming.slice(1, 4).map(scheduleCard).join("")}</div>` : ""}
+
+          ${nextAll.length ? `
+            <h2 class="mb-3 mt-6 text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Próximas do ministério</h2>
+            <div class="space-y-3">${nextAll.map(scheduleCard).join("")}</div>` : ""}
+        </section>
+
+        <aside class="min-w-0 space-y-4">
+          <div class="${UI.card} p-5">
+            <div class="flex items-center gap-3">
+              <span class="grid h-10 w-10 place-items-center rounded-xl bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300">${icon("block")}</span>
+              <div><p class="font-bold text-slate-900 dark:text-white">Datas indisponíveis</p><p class="text-xs text-slate-500">${myUnav.length ? `${myUnav.length} bloqueio(s) futuro(s)` : "Nenhum bloqueio futuro"}</p></div>
+            </div>
+            ${myUnav.slice(0, 3).map((u) => `<p class="mt-3 flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-xs dark:bg-slate-800/60"><b>${fmtDate(u.start)}${u.end && u.end !== u.start ? " → " + fmtDate(u.end) : ""}</b><span class="truncate pl-2 text-slate-500">${esc(u.reason || "")}</span></p>`).join("")}
+            <div class="mt-4 grid grid-cols-2 gap-2">
+              <button data-action="new-unavail" class="${UI.primary} px-3">${icon("plus", "h-4 w-4")} Registrar</button>
+              <a href="#/indisponibilidade" class="${UI.secondary} px-3">Ver todas</a>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <button data-action="metronome" class="${UI.card} flex flex-col items-start gap-2 p-4 text-left transition hover:shadow-md"><span class="grid h-9 w-9 place-items-center rounded-xl bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300">${icon("metronome")}</span><span class="text-sm font-bold">Metrônomo</span></button>
+            <a href="#/repertorio" class="${UI.card} flex flex-col items-start gap-2 p-4 transition hover:shadow-md"><span class="grid h-9 w-9 place-items-center rounded-xl bg-orange-50 text-orange-600 dark:bg-orange-500/15 dark:text-orange-300">${icon("music")}</span><span class="text-sm font-bold">Repertório</span></a>
+          </div>
+
+          <div class="${UI.card} p-5">
+            <p class="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">🎂 Aniversariantes de ${esc(fmtDate(today, { month: "long" }))}</p>
+            ${birthdays.length ? `<ul class="mt-3 space-y-2">${birthdays.map((u) => {
+              const day = Number(u.birthday.split("-")[2]);
+              const isToday = day === new Date().getDate();
+              return `<li class="flex items-center gap-3 ${isToday ? "rounded-xl bg-amber-50 p-2 dark:bg-amber-500/10" : ""}">${avatar(u, "h-8 w-8 text-[10px]")}<span class="flex-1 truncate text-sm">${esc(u.name)}</span><span class="text-xs font-bold ${isToday ? "text-amber-600" : "text-slate-400"}">${isToday ? "Hoje! 🎉" : pad(day) + "/" + pad(month)}</span></li>`;
+            }).join("")}</ul>` : `<p class="mt-2 text-xs text-slate-500">Nenhum aniversariante neste mês.</p>`}
+          </div>
+        </aside>
+      </div>`;
+  }
+};
+
+// ---------------------------------------------------------------------
+// VIEW: Lista de Escalas
+// ---------------------------------------------------------------------
+routes.escalas = {
+  render(el) {
+    const f = state.filters.escalas;
+    el.innerHTML = `
+      ${pageHeader("Escalas", "Cultos, ensaios e eventos do ministério", can.createSchedule() ? `<button data-action="new-schedule" class="${UI.primary}">${icon("plus", "h-4 w-4")} Nova escala</button>` : "")}
+      <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div class="no-scrollbar flex gap-2 overflow-x-auto" data-scope>
+          <button data-v="all" class="${UI.pill(f.scope === "all")}">Todas as escalas</button>
+          <button data-v="mine" class="${UI.pill(f.scope === "mine")}">Minhas escalas</button>
+        </div>
+        <div class="grid grid-cols-2 rounded-xl bg-slate-100 p-1 text-sm dark:bg-slate-800" data-when>
+          <button data-v="upcoming" class="rounded-lg px-4 py-1.5 font-semibold ${f.when === "upcoming" ? "bg-white shadow dark:bg-slate-700" : "text-slate-500"}">Próximas</button>
+          <button data-v="past" class="rounded-lg px-4 py-1.5 font-semibold ${f.when === "past" ? "bg-white shadow dark:bg-slate-700" : "text-slate-500"}">Anteriores</button>
+        </div>
+      </div>
+      <div class="relative mb-5">
+        <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400">${icon("search", "h-4 w-4")}</span>
+        <input data-q type="search" value="${esc(f.q)}" placeholder="Buscar por título, música ou membro…" class="${UI.input} pl-10">
+      </div>
+      <div data-list></div>`;
+    $$("[data-scope] button", el).forEach((b) => b.addEventListener("click", () => { f.scope = b.dataset.v; this.render(el); }));
+    $$("[data-when] button", el).forEach((b) => b.addEventListener("click", () => { f.when = b.dataset.v; this.render(el); }));
+    $("[data-q]", el).addEventListener("input", debounce((e) => { f.q = e.target.value; this.refresh(el); }, 150));
+    this.refresh(el);
+  },
+  refresh(el) {
+    const list = $("[data-list]", el);
+    if (!list) return this.render(el);
+    if (!state.loaded.schedules) { list.innerHTML = loadingBlock(); return; }
+    const f = state.filters.escalas;
+    const today = todayISO();
+    const q = norm(f.q);
+    let items = state.schedules.filter((s) => (f.when === "upcoming" ? s.date >= today : s.date < today));
+    if (f.scope === "mine") items = items.filter(isMine);
+    if (q) items = items.filter((s) => norm([s.title, s.notes, ...(s.songs || []).map((x) => x.title), ...(s.participants || []).map((p) => p.name)].join(" ")).includes(q));
+    items.sort(f.when === "upcoming" ? bySchedAsc : bySchedDesc);
+    if (!items.length) {
+      list.innerHTML = emptyState("🗓️", f.scope === "mine" ? "Você não está em nenhuma escala aqui" : "Nenhuma escala encontrada",
+        f.when === "upcoming" ? "Não há escalas futuras com esse filtro." : "Nenhuma escala anterior com esse filtro.",
+        can.createSchedule() && f.when === "upcoming" ? `<button data-action="new-schedule" class="${UI.primary}">${icon("plus", "h-4 w-4")} Criar escala</button>` : "");
+      return;
+    }
+    const groups = new Map();
+    for (const s of items) { const k = s.date.slice(0, 7); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(s); }
+    list.innerHTML = [...groups.entries()].map(([k, arr]) => `
+      <h2 class="mb-2 mt-5 text-xs font-bold uppercase tracking-wider text-slate-400 first:mt-0">${esc(capitalize(fmtMonthYear(k + "-01")))}</h2>
+      <div class="grid gap-3 md:grid-cols-2">${arr.map(scheduleCard).join("")}</div>`).join("");
+  }
+};
+
+// ---------------------------------------------------------------------
+// VIEW: Detalhe da Escala
+// ---------------------------------------------------------------------
+routes.escala = {
+  render(el, id) {
+    id = id || state.currentView?.param;
+    if (!state.loaded.schedules || !state.loaded.users) { el.innerHTML = loadingBlock(); return; }
+    const s = scheduleById(id);
+    if (!s) {
+      el.innerHTML = emptyState("🔎", "Escala não encontrada", "Ela pode ter sido excluída.", `<a href="#/escalas" class="${UI.secondary}">Voltar para escalas</a>`);
+      return;
+    }
+    const creator = userById(s.createdBy);
+    const groups = groupParticipants(s);
+    const conflicts = (s.participants || []).filter((p) => unavailabilityFor(p.uid, s.date));
+    el.innerHTML = `
+      <a href="#/escalas" class="mb-4 inline-flex items-center gap-1 text-sm font-semibold text-slate-500 hover:text-brand-600">${icon("back", "h-4 w-4")} Escalas</a>
+      <div class="${UI.card} overflow-hidden">
+        <div class="flex flex-col gap-4 bg-gradient-to-br from-slate-50 to-white p-5 dark:from-slate-900 dark:to-slate-900 sm:flex-row sm:items-center sm:p-6">
+          ${dateBlock(s.date, isMine(s))}
+          <div class="min-w-0 flex-1">
+            <h1 class="text-xl font-extrabold text-slate-900 dark:text-white sm:text-2xl">${esc(s.title)}</h1>
+            <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">${capitalize(fmtLong(s.date))} · ${esc(s.time || "")}</p>
+            <p class="mt-1 text-xs text-slate-400">Criada por ${esc(creator?.name || s.createdByName || "—")}${s.updatedByName && s.updatedBy !== s.createdBy ? ` · editada por ${esc(s.updatedByName)}` : ""}</p>
+          </div>
+          <div class="flex flex-wrap gap-2" data-no-print>
+            <button data-action="share-schedule" data-id="${s.id}" class="${UI.secondary}" title="Compartilhar no WhatsApp">${icon("share", "h-4 w-4")}<span class="sm:hidden lg:inline">Compartilhar</span></button>
+            ${can.editScheduleFull(s) ? `<button data-action="edit-schedule" data-id="${s.id}" class="${UI.secondary}">${icon("edit", "h-4 w-4")} Editar</button>` : ""}
+            ${can.deleteSchedule(s) ? `<button data-action="delete-schedule" data-id="${s.id}" class="${UI.danger}" title="Excluir">${icon("trash", "h-4 w-4")}</button>` : ""}
+          </div>
+        </div>
+        ${s.notes ? `<div class="border-t border-slate-100 px-5 py-4 text-sm dark:border-slate-800 sm:px-6"><p class="${UI.label}">Observações</p><p class="roteiro text-slate-700 dark:text-slate-300">${esc(s.notes)}</p></div>` : ""}
+      </div>
+
+      ${conflicts.length ? `
+        <div class="mt-4 flex gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
+          ${icon("alert", "h-5 w-5 shrink-0")}
+          <div><b>Atenção:</b> ${conflicts.map((p) => `${esc(p.name)} (${esc(p.function)})`).join(", ")} ${conflicts.length > 1 ? "registraram" : "registrou"} indisponibilidade nesta data.</div>
+        </div>` : ""}
+
+      <div class="mt-5 grid gap-5 lg:grid-cols-5">
+        <section class="${UI.card} min-w-0 p-5 lg:col-span-3">
+          <div class="mb-4 flex items-center justify-between gap-2">
+            <h2 class="flex items-center gap-2 text-lg font-bold text-slate-900 dark:text-white">${icon("music", "h-5 w-5 text-brand-600")} Músicas</h2>
+            ${can.editSetlist() ? `<button data-action="edit-setlist" data-id="${s.id}" class="${UI.secondary} px-3 py-2 text-xs" data-no-print>${icon("edit", "h-4 w-4")} Editar<span class="hidden sm:inline"> músicas</span></button>` : ""}
+          </div>
+          ${setlistRows(s)}
+
+          <div class="mt-6 flex items-center justify-between gap-2 border-t border-slate-100 pt-5 dark:border-slate-800">
+            <h2 class="flex items-center gap-2 text-lg font-bold text-slate-900 dark:text-white">${icon("list", "h-5 w-5 text-brand-600")} Roteiro</h2>
+            ${can.editSetlist() ? `<button data-action="edit-roteiro" data-id="${s.id}" class="${UI.secondary} px-3 py-2 text-xs" data-no-print>${icon("edit", "h-4 w-4")} Editar<span class="hidden sm:inline"> roteiro</span></button>` : ""}
+          </div>
+          ${s.roteiro ? `<div class="roteiro mt-3 rounded-2xl bg-slate-50 p-4 text-sm leading-relaxed text-slate-700 dark:bg-slate-800/60 dark:text-slate-200">${esc(s.roteiro)}</div>`
+                      : `<p class="mt-3 text-sm text-slate-500">Nenhum roteiro cadastrado.</p>`}
+        </section>
+
+        <section class="${UI.card} min-w-0 p-5 lg:col-span-2">
+          <h2 class="mb-4 flex items-center gap-2 text-lg font-bold text-slate-900 dark:text-white">${icon("users", "h-5 w-5 text-brand-600")} Equipe <span class="text-sm font-medium text-slate-400">(${new Set((s.participants || []).map((p) => p.uid)).size})</span></h2>
+          ${groups.length ? `<div class="space-y-4">${groups.map(([fn, ps]) => `
+            <div>
+              <div class="mb-2">${fnBadge(fn)}</div>
+              <ul class="space-y-2">${ps.map((p) => {
+                const u = userById(p.uid);
+                const un = unavailabilityFor(p.uid, s.date);
+                const wa = waLink(u?.phone, `Olá ${firstName(p.name)}! Sobre a escala "${s.title}" em ${fmtDate(s.date)}:`);
+                return `<li class="flex items-center gap-3 rounded-xl ${un ? "bg-rose-50 dark:bg-rose-500/10" : ""} p-1.5">
+                  ${avatar({ id: p.uid, name: p.name }, "h-8 w-8 text-[10px]")}
+                  <div class="min-w-0 flex-1">
+                    <p class="truncate text-sm font-semibold ${p.uid === myId() ? "text-brand-700 dark:text-brand-300" : ""}">${esc(p.name)}${p.uid === myId() ? " (você)" : ""}</p>
+                    ${un ? `<p class="truncate text-[11px] font-semibold text-rose-600">⚠ Indisponível${un.reason ? ": " + esc(un.reason) : ""}</p>` : ""}
+                  </div>
+                  ${wa && p.uid !== myId() ? `<a href="${wa}" target="_blank" rel="noopener" class="${UI.iconBtn} text-emerald-600" title="WhatsApp">${icon("phone", "h-4 w-4")}</a>` : ""}
+                </li>`;
+              }).join("")}</ul>
+            </div>`).join("")}</div>` : `<p class="text-sm text-slate-500">Nenhum participante escalado.</p>`}
+        </section>
+      </div>`;
+  }
+};
+
+// ---------------------------------------------------------------------
+// Componente: Seletor de participantes (agrupado por função)
+// ---------------------------------------------------------------------
+function createParticipantPicker(host, initial, getDate) {
+  const sel = new Map(); // key "uid|fn" -> {uid,name,function}
+  for (const p of initial || []) sel.set(`${p.uid}|${p.function}`, { ...p });
+  let showAll = false;
+
+  function render() {
+    const date = getDate();
+    const users = activeUsers();
+    const selectedUnav = [...new Set([...sel.values()].map((p) => p.uid))]
+      .map((uid) => ({ uid, un: unavailabilityFor(uid, date), name: (userById(uid) || {}).name }))
+      .filter((x) => x.un);
+    host.innerHTML = `
+      <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <p class="text-xs text-slate-500"><b data-count>${new Set([...sel.values()].map((p) => p.uid)).size}</b> pessoa(s) selecionada(s) ${date ? "" : "· <span class='text-amber-600'>defina a data para checar indisponibilidades</span>"}</p>
+        <label class="flex items-center gap-2 text-xs font-medium text-slate-500"><input type="checkbox" data-showall ${showAll ? "checked" : ""} class="rounded accent-brand-600"> Mostrar todos os membros em cada função</label>
+      </div>
+      ${selectedUnav.length ? `<div class="mb-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">⚠ <b>Indisponíveis nesta data:</b> ${selectedUnav.map((x) => `${esc(x.name)}${x.un.reason ? ` (${esc(x.un.reason)})` : ""}`).join(", ")}</div>` : ""}
+      <div class="space-y-4">
+        ${FUNCTIONS.map((fn) => {
+          const members = showAll ? users : users.filter((u) => (u.functions || []).includes(fn));
+          return `
+            <div>
+              <div class="mb-2 flex items-center gap-2">${fnBadge(fn)}<span class="text-[11px] text-slate-400">${[...sel.values()].filter((p) => p.function === fn).length || ""}</span></div>
+              ${members.length ? `<div class="flex flex-wrap gap-2">${members.map((u) => {
+                const key = `${u.id}|${fn}`;
+                const on = sel.has(key);
+                const un = unavailabilityFor(u.id, date);
+                const cls = on
+                  ? (un ? "border-rose-500 bg-rose-500 text-white" : "border-brand-600 bg-brand-600 text-white")
+                  : (un ? "border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-300" : "border-slate-200 bg-white text-slate-700 hover:border-brand-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200");
+                return `<button type="button" data-pick="${esc(key)}" title="${un ? "Indisponível" + (un.reason ? ": " + esc(un.reason) : "") : ""}" class="inline-flex items-center gap-1.5 rounded-full border py-1 pl-1 pr-3 text-xs font-semibold transition ${cls}">
+                  ${avatar(u, "h-6 w-6 text-[9px] !ring-0")}${esc(firstName(u.name))} ${esc(u.name.split(" ").slice(-1)[0] !== firstName(u.name) ? u.name.split(" ").slice(-1)[0][0] + "." : "")}${un ? " ⚠" : ""}${on ? " ✓" : ""}
+                </button>`;
+              }).join("")}</div>` : `<p class="text-xs text-slate-400">Nenhum membro com esta função cadastrada.</p>`}
+            </div>`;
+        }).join("")}
+      </div>`;
+    $("[data-showall]", host).addEventListener("change", (e) => { showAll = e.target.checked; render(); });
+    $$("[data-pick]", host).forEach((b) => b.addEventListener("click", () => {
+      const key = b.dataset.pick;
+      const [uid, fn] = key.split("|");
+      if (sel.has(key)) sel.delete(key);
+      else {
+        const u = userById(uid);
+        sel.set(key, { uid, name: u?.name || "", function: fn });
+        const un = unavailabilityFor(uid, getDate());
+        if (un) toast(`${firstName(u?.name)} está indisponível em ${fmtDate(getDate())}${un.reason ? ` (${un.reason})` : ""}.`, "warning", 4500);
+      }
+      render();
+    }));
+  }
+  render();
+  return {
+    refresh: render,
+    get: () => [...sel.values()].sort((a, b) => FUNCTIONS.indexOf(a.function) - FUNCTIONS.indexOf(b.function))
+  };
+}
+
+// ---------------------------------------------------------------------
+// Componente: Editor de músicas da escala (ordem, tom, BPM)
+// ---------------------------------------------------------------------
+function createSetlistEditor(host, initial) {
+  let items = (initial || []).map((x) => ({ ...x }));
+
+  function render(focusSearch = false) {
+    host.innerHTML = `
+      <div class="space-y-2" data-items>
+        ${items.length ? items.map((it, i) => `
+          <div class="rounded-2xl border border-slate-200 bg-slate-50/60 p-3 dark:border-slate-700 dark:bg-slate-800/50">
+            <div class="flex items-center gap-2">
+              <span class="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-white text-xs font-bold shadow-sm dark:bg-slate-900">${i + 1}</span>
+              <div class="min-w-0 flex-1">
+                <p class="truncate text-sm font-semibold text-slate-900 dark:text-white">${esc(it.title)}</p>
+                <p class="truncate text-xs text-slate-500">${esc(it.artist || (it.songId ? "" : "Música avulsa"))}</p>
+              </div>
+              <button type="button" data-up="${i}" class="${UI.iconBtn} h-8 w-8" ${i === 0 ? "disabled" : ""} title="Subir">${icon("up", "h-4 w-4")}</button>
+              <button type="button" data-down="${i}" class="${UI.iconBtn} h-8 w-8" ${i === items.length - 1 ? "disabled" : ""} title="Descer">${icon("down", "h-4 w-4")}</button>
+              <button type="button" data-remove="${i}" class="${UI.iconBtn} h-8 w-8 hover:!text-rose-600" title="Remover">${icon("x", "h-4 w-4")}</button>
+            </div>
+            <div class="mt-2 grid grid-cols-[1fr_1fr_auto] items-center gap-2 pl-9">
+              <label class="flex items-center gap-1.5 text-xs text-slate-500">Tom <input data-key="${i}" list="keysList" value="${esc(it.key || "")}" class="${UI.input} !px-2 !py-1.5 text-center font-bold" placeholder="G"></label>
+              <label class="flex items-center gap-1.5 text-xs text-slate-500">BPM <input data-bpm="${i}" type="number" min="30" max="260" inputmode="numeric" value="${esc(it.bpm || "")}" class="${UI.input} !px-2 !py-1.5 text-center" placeholder="—"></label>
+              <a href="${esc(cifraUrlFor(it))}" target="_blank" rel="noopener" class="rounded-lg bg-orange-100 px-2 py-1.5 text-[11px] font-bold text-orange-700 dark:bg-orange-500/15 dark:text-orange-300">Cifra ↗</a>
+            </div>
+          </div>`).join("") : `<p class="rounded-2xl border-2 border-dashed border-slate-200 p-4 text-center text-sm text-slate-400 dark:border-slate-700">Nenhuma música adicionada. Busque abaixo no repertório.</p>`}
+      </div>
+      <div class="relative mt-3">
+        <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400">${icon("search", "h-4 w-4")}</span>
+        <input data-search type="search" autocomplete="off" placeholder="Adicionar música do repertório…" class="${UI.input} pl-10">
+        <div data-results class="thin-scroll absolute inset-x-0 top-full z-10 mt-1 hidden max-h-64 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-1 shadow-xl dark:border-slate-700 dark:bg-slate-800"></div>
+      </div>
+      <datalist id="keysList">${MUSIC_KEYS.map((k) => `<option value="${k}">`).join("")}</datalist>`;
+
+    const move = (from, to) => { const [x] = items.splice(from, 1); items.splice(to, 0, x); render(); };
+    $$("[data-up]", host).forEach((b) => b.addEventListener("click", () => move(+b.dataset.up, +b.dataset.up - 1)));
+    $$("[data-down]", host).forEach((b) => b.addEventListener("click", () => move(+b.dataset.down, +b.dataset.down + 1)));
+    $$("[data-remove]", host).forEach((b) => b.addEventListener("click", () => { items.splice(+b.dataset.remove, 1); render(); }));
+    $$("[data-key]", host).forEach((inp) => inp.addEventListener("input", () => (items[+inp.dataset.key].key = inp.value.trim())));
+    $$("[data-bpm]", host).forEach((inp) => inp.addEventListener("input", () => (items[+inp.dataset.bpm].bpm = inp.value ? Number(inp.value) : null)));
+
+    const search = $("[data-search]", host);
+    const results = $("[data-results]", host);
+    const showResults = () => {
+      const q = norm(search.value);
+      const used = new Set(items.map((x) => x.songId).filter(Boolean));
+      const found = state.songs.filter((s) => !used.has(s.id) && (!q || norm(`${s.title} ${s.artist} ${(s.tags || []).join(" ")}`).includes(q))).slice(0, 30);
+      results.innerHTML = found.map((s) => `
+        <button type="button" data-add="${s.id}" class="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-700">
+          <span class="min-w-0 flex-1"><span class="block truncate text-sm font-semibold">${esc(s.title)}</span><span class="block truncate text-xs text-slate-500">${esc(s.artist || "")}</span></span>
+          ${keyBadge(s.key)}${bpmBadge(s.bpm)}
+        </button>`).join("")
+        + (q ? `<button type="button" data-add-free class="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-semibold text-brand-600 hover:bg-brand-50 dark:text-brand-300 dark:hover:bg-brand-500/10">${icon("plus", "h-4 w-4")} Adicionar "${esc(search.value.trim())}" como música avulsa</button>` : "")
+        + (!found.length && !q ? `<p class="px-3 py-2 text-xs text-slate-400">Repertório vazio.</p>` : "");
+      results.classList.remove("hidden");
+      $$("[data-add]", results).forEach((b) => b.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        const s = songById(b.dataset.add);
+        items.push({ songId: s.id, title: s.title, artist: s.artist || "", key: s.key || "", bpm: s.bpm || null, cifraUrl: s.cifraUrl || "" });
+        render(true);
+      }));
+      $("[data-add-free]", results)?.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        items.push({ songId: null, title: search.value.trim(), artist: "", key: "", bpm: null, cifraUrl: "" });
+        render(true);
+      });
+    };
+    search.addEventListener("focus", showResults);
+    search.addEventListener("input", showResults);
+    search.addEventListener("blur", () => setTimeout(() => results.classList.add("hidden"), 120));
+    if (focusSearch) search.focus();
+  }
+  render();
+  return {
+    get: () => items.map((it, i) => ({
+      songId: it.songId || null, title: it.title, artist: it.artist || "",
+      key: (it.key || "").trim(), bpm: it.bpm ? Number(it.bpm) : null, cifraUrl: it.cifraUrl || "", order: i + 1
+    }))
+  };
+}
+
+// ---------------------------------------------------------------------
+// Formulário de Escala (criar / editar completo)
+// ---------------------------------------------------------------------
+function openScheduleForm(existing = null) {
+  const s = existing || { title: "", date: addDays(todayISO(), (7 - new Date().getDay()) % 7), time: "19:00", notes: "", participants: [], songs: [], roteiro: "" };
+  const m = openModal({
+    title: existing ? "Editar escala" : "Nova escala",
+    size: "xl",
+    body: `
+      <form id="schedForm" class="space-y-6" novalidate>
+        <section class="grid gap-4 sm:grid-cols-6">
+          <div class="sm:col-span-6"><label class="${UI.label}">Título da escala *</label>
+            <input name="title" list="titlesList" required class="${UI.input}" value="${esc(s.title)}" placeholder="Ex: Culto de Domingo - Noite">
+            <datalist id="titlesList">${SCHEDULE_TITLES.map((t) => `<option value="${esc(t)}">`).join("")}</datalist></div>
+          <div class="sm:col-span-3"><label class="${UI.label}">Data *</label><input name="date" type="date" required class="${UI.input}" value="${esc(s.date)}"></div>
+          <div class="sm:col-span-3"><label class="${UI.label}">Horário</label><input name="time" type="time" class="${UI.input}" value="${esc(s.time)}"></div>
+          <div class="sm:col-span-6"><label class="${UI.label}">Observações gerais</label><textarea name="notes" rows="2" class="${UI.input}" placeholder="Passagem de som às 17h30 · Dress code: preto">${esc(s.notes || "")}</textarea></div>
+        </section>
+        <section>
+          <h4 class="mb-3 flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">${icon("users", "h-5 w-5 text-brand-600")} Participantes</h4>
+          <div data-participants></div>
+        </section>
+        <section>
+          <h4 class="mb-3 flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">${icon("music", "h-5 w-5 text-brand-600")} Músicas</h4>
+          <div data-setlist></div>
+        </section>
+        <section>
+          <div class="mb-2 flex items-center justify-between">
+            <h4 class="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">${icon("list", "h-5 w-5 text-brand-600")} Roteiro</h4>
+            <button type="button" data-template class="text-xs font-semibold text-brand-600 hover:underline dark:text-brand-400">Inserir modelo</button>
+          </div>
+          <textarea name="roteiro" rows="6" class="${UI.input} font-mono text-[13px]" placeholder="${esc(ROTEIRO_TEMPLATE)}">${esc(s.roteiro || "")}</textarea>
+        </section>
+      </form>`,
+    footer: `<button class="${UI.secondary}" data-cancel>Cancelar</button><button class="${UI.primary}" data-save>${icon("check", "h-4 w-4")} ${existing ? "Salvar alterações" : "Criar escala"}</button>`
+  });
+  const form = $("#schedForm", m.el);
+  const picker = createParticipantPicker($("[data-participants]", m.el), s.participants, () => form.date.value);
+  const setlist = createSetlistEditor($("[data-setlist]", m.el), s.songs);
+  form.date.addEventListener("change", () => picker.refresh());
+  $("[data-template]", m.el).addEventListener("click", () => { if (!form.roteiro.value.trim() || confirm("Substituir o roteiro atual pelo modelo?")) form.roteiro.value = ROTEIRO_TEMPLATE; });
+  $("[data-cancel]", m.el).addEventListener("click", m.close);
+  $("[data-save]", m.el).addEventListener("click", async (e) => {
+    const title = form.title.value.trim();
+    const date = form.date.value;
+    if (!title || !date) return toast("Preencha o título e a data da escala.", "warning");
+    const participants = picker.get();
+    const data = {
+      title, date,
+      time: form.time.value || "",
+      notes: form.notes.value.trim(),
+      participants,
+      participantIds: [...new Set(participants.map((p) => p.uid))],
+      songs: setlist.get(),
+      roteiro: form.roteiro.value.trim(),
+      updatedAt: serverTimestamp(),
+      updatedBy: myId(),
+      updatedByName: state.profile.name
+    };
+    try {
+      await withBusy(e.currentTarget, async () => {
+        if (existing) {
+          await updateDoc(doc(db, "schedules", existing.id), data);
+          toast("Escala atualizada!");
+        } else {
+          const ref = await addDoc(collection(db, "schedules"), { ...data, createdBy: myId(), createdByName: state.profile.name, createdAt: serverTimestamp() });
+          toast("Escala criada com sucesso! 🎉");
+          location.hash = `#/escala/${ref.id}`;
+        }
+      });
+      m.close();
+    } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
+  });
+}
+
+function openSetlistEditor(s) {
+  const m = openModal({
+    title: "Músicas da escala",
+    size: "lg",
+    body: `<p class="mb-3 text-sm text-slate-500">${esc(s.title)} · ${fmtDate(s.date)} — ajuste a ordem, o tom e o BPM para esta escala.</p><div data-setlist></div>`,
+    footer: `<button class="${UI.secondary}" data-cancel>Cancelar</button><button class="${UI.primary}" data-save>${icon("check", "h-4 w-4")} Salvar músicas</button>`
+  });
+  const editor = createSetlistEditor($("[data-setlist]", m.el), s.songs);
+  $("[data-cancel]", m.el).addEventListener("click", m.close);
+  $("[data-save]", m.el).addEventListener("click", async (e) => {
+    try {
+      await withBusy(e.currentTarget, () => updateDoc(doc(db, "schedules", s.id), {
+        songs: editor.get(), updatedAt: serverTimestamp(), updatedBy: myId(), updatedByName: state.profile.name
+      }));
+      toast("Músicas atualizadas!"); m.close();
+    } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
+  });
+}
+
+function openRoteiroEditor(s) {
+  const m = openModal({
+    title: "Roteiro da escala",
+    size: "lg",
+    body: `
+      <div class="mb-2 flex items-center justify-between"><p class="text-sm text-slate-500">${esc(s.title)} · ${fmtDate(s.date)}</p>
+      <button type="button" data-template class="text-xs font-semibold text-brand-600 hover:underline dark:text-brand-400">Inserir modelo</button></div>
+      <textarea data-roteiro rows="12" class="${UI.input} font-mono text-[13px]" placeholder="${esc(ROTEIRO_TEMPLATE)}">${esc(s.roteiro || "")}</textarea>
+      <p class="mt-2 text-xs text-slate-400">Dica: use uma linha por momento do culto (horário - descrição).</p>`,
+    footer: `<button class="${UI.secondary}" data-cancel>Cancelar</button><button class="${UI.primary}" data-save>${icon("check", "h-4 w-4")} Salvar roteiro</button>`
+  });
+  const ta = $("[data-roteiro]", m.el);
+  $("[data-template]", m.el).addEventListener("click", () => { if (!ta.value.trim() || confirm("Substituir o roteiro atual pelo modelo?")) ta.value = ROTEIRO_TEMPLATE; });
+  $("[data-cancel]", m.el).addEventListener("click", m.close);
+  $("[data-save]", m.el).addEventListener("click", async (e) => {
+    try {
+      await withBusy(e.currentTarget, () => updateDoc(doc(db, "schedules", s.id), {
+        roteiro: ta.value.trim(), updatedAt: serverTimestamp(), updatedBy: myId(), updatedByName: state.profile.name
+      }));
+      toast("Roteiro salvo!"); m.close();
+    } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
+  });
+}
+
+function shareSchedule(s) {
+  const lines = [
+    `*${s.title}*`,
+    `📅 ${capitalize(fmtLong(s.date))}${s.time ? " · " + s.time : ""}`,
+    s.notes ? `📌 ${s.notes}` : "",
+    "",
+    "*Equipe:*",
+    ...groupParticipants(s).map(([fn, ps]) => `${FUNCTION_STYLE[fn]?.icon || "•"} ${fn}: ${ps.map((p) => p.name).join(", ")}`),
+    "",
+    "*Músicas:*",
+    ...(s.songs || []).map((it, i) => `${i + 1}. ${it.title}${it.artist ? " - " + it.artist : ""}${it.key ? ` (${it.key})` : ""}${it.bpm ? ` · ${it.bpm} BPM` : ""}`)
+  ].filter((l, i, arr) => !(l === "" && arr[i - 1] === ""));
+  const text = lines.join("\n");
+  if (navigator.share) navigator.share({ title: s.title, text }).catch(() => {});
+  else window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener");
+}
+
+// ---------------------------------------------------------------------
+// VIEW: Repertório
+// ---------------------------------------------------------------------
+routes.repertorio = {
+  render(el) {
+    const f = state.filters.repertorio;
+    el.innerHTML = `
+      ${pageHeader("Repertório", "Músicas, tons, BPM e cifras", can.createSong() ? `<button data-action="new-song" class="${UI.primary}">${icon("plus", "h-4 w-4")} Nova música</button>` : "")}
+      <div class="mb-3 grid gap-2 sm:grid-cols-[1fr_auto]">
+        <div class="relative">
+          <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400">${icon("search", "h-4 w-4")}</span>
+          <input data-q type="search" value="${esc(f.q)}" placeholder="Buscar por nome ou cantor/banda…" class="${UI.input} pl-10">
+        </div>
+        <select data-key class="${UI.input} sm:w-40"><option value="">Todos os tons</option></select>
+      </div>
+      <div class="no-scrollbar mb-5 flex gap-2 overflow-x-auto pb-1" data-tags></div>
+      <div data-list></div>`;
+    $("[data-q]", el).addEventListener("input", debounce((e) => { f.q = e.target.value; this.refresh(el); }, 150));
+    $("[data-key]", el).addEventListener("change", (e) => { f.key = e.target.value; this.refresh(el); });
+    this.refresh(el);
+  },
+  refresh(el) {
+    const list = $("[data-list]", el);
+    if (!list) return this.render(el);
+    const f = state.filters.repertorio;
+    // opções de tom e tags (dinâmicas)
+    const keys = [...new Set(state.songs.map((s) => s.key).filter(Boolean))].sort();
+    $("[data-key]", el).innerHTML = `<option value="">Todos os tons</option>` + keys.map((k) => `<option ${k === f.key ? "selected" : ""}>${esc(k)}</option>`).join("");
+    const tags = [...new Set([...SONG_TAGS, ...state.songs.flatMap((s) => s.tags || [])])];
+    $("[data-tags]", el).innerHTML = [`<button data-tag="" class="${UI.pill(!f.tag)}">Todas</button>`, ...tags.map((t) => `<button data-tag="${esc(t)}" class="${UI.pill(f.tag === t)}">${esc(t)}</button>`)].join("");
+    $$("[data-tag]", el).forEach((b) => b.addEventListener("click", () => { f.tag = b.dataset.tag; this.refresh(el); }));
+
+    if (!state.loaded.songs) { list.innerHTML = loadingBlock(); return; }
+    const q = norm(f.q);
+    const stats = computeSongStats(pastSchedules());
+    const items = state.songs.filter((s) =>
+      (!q || norm(`${s.title} ${s.artist}`).includes(q)) &&
+      (!f.key || s.key === f.key) &&
+      (!f.tag || (s.tags || []).includes(f.tag)));
+    if (!items.length) {
+      list.innerHTML = emptyState("🎵", state.songs.length ? "Nenhuma música encontrada" : "Repertório vazio",
+        state.songs.length ? "Tente outro filtro." : "Cadastre as músicas que o ministério toca.",
+        can.createSong() && !state.songs.length ? `<button data-action="new-song" class="${UI.primary}">${icon("plus", "h-4 w-4")} Cadastrar música</button>` : "");
+      return;
+    }
+    list.innerHTML = `<p class="mb-3 text-xs font-medium text-slate-400">${items.length} música(s)</p>
+      <div class="grid gap-3 md:grid-cols-2">${items.map((s) => {
+        const st = stats.get(s.id);
+        return `
+        <div class="${UI.card} flex flex-col p-4">
+          <div class="flex items-start gap-3">
+            <span class="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-brand-100 to-brand-50 text-lg font-extrabold text-brand-700 dark:from-brand-500/20 dark:to-brand-500/5 dark:text-brand-300">${esc(s.key || "♪")}</span>
+            <div class="min-w-0 flex-1">
+              <h3 class="truncate font-bold text-slate-900 dark:text-white">${esc(s.title)}</h3>
+              <p class="truncate text-sm text-slate-500 dark:text-slate-400">${esc(s.artist || "—")}</p>
+            </div>
+            ${can.editSong(s) || can.deleteSong() ? `<div class="flex shrink-0">
+              ${can.editSong(s) ? `<button data-action="edit-song" data-id="${s.id}" class="${UI.iconBtn}" title="Editar">${icon("edit", "h-4 w-4")}</button>` : ""}
+              ${can.deleteSong() ? `<button data-action="delete-song" data-id="${s.id}" class="${UI.iconBtn} hover:!text-rose-600" title="Excluir">${icon("trash", "h-4 w-4")}</button>` : ""}
+            </div>` : ""}
+          </div>
+          <div class="mt-3 flex flex-wrap gap-1.5">${keyBadge(s.key)}${bpmBadge(s.bpm)}${(s.tags || []).map(tagBadge).join("")}</div>
+          <div class="mt-auto flex items-center justify-between gap-2 pt-4">
+            <p class="text-[11px] text-slate-400">${st ? `Tocada ${st.count}x · última em ${fmtDate(st.last)}` : "Ainda não tocada"}</p>
+            <div class="flex gap-1.5">
+              <a href="${esc(cifraUrlFor(s))}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 rounded-xl bg-orange-100 px-3 py-1.5 text-xs font-bold text-orange-700 hover:bg-orange-200 dark:bg-orange-500/15 dark:text-orange-300">Cifra ${icon("external", "h-3.5 w-3.5")}</a>
+              ${s.bpm ? `<button data-action="metro" data-bpm="${esc(s.bpm)}" data-title="${esc(s.title)}" class="inline-flex items-center gap-1 rounded-xl bg-brand-100 px-3 py-1.5 text-xs font-bold text-brand-700 hover:bg-brand-200 dark:bg-brand-500/15 dark:text-brand-300">${icon("play", "h-3.5 w-3.5")} ${esc(s.bpm)}</button>` : ""}
+            </div>
+          </div>
+        </div>`;
+      }).join("")}</div>`;
+  }
+};
+
+function openSongForm(existing = null) {
+  const s = existing || { title: "", artist: "", key: "", bpm: "", cifraUrl: "", tags: [] };
+  const tags = new Set(s.tags || []);
+  const m = openModal({
+    title: existing ? "Editar música" : "Nova música",
+    size: "md",
+    body: `
+      <form id="songForm" class="grid gap-4 sm:grid-cols-2" novalidate>
+        <div class="sm:col-span-2"><label class="${UI.label}">Nome da música *</label><input name="title" required class="${UI.input}" value="${esc(s.title)}" placeholder="Ex: Grande é o Senhor"></div>
+        <div class="sm:col-span-2"><label class="${UI.label}">Cantor / Banda</label><input name="artist" class="${UI.input}" value="${esc(s.artist)}" placeholder="Ex: Bola de Neve Music"></div>
+        <div><label class="${UI.label}">Tonalidade padrão</label><input name="key" list="songKeys" class="${UI.input}" value="${esc(s.key)}" placeholder="Ex: G, Em, C#m"><datalist id="songKeys">${MUSIC_KEYS.map((k) => `<option value="${k}">`).join("")}</datalist></div>
+        <div><label class="${UI.label}">BPM padrão</label>
+          <div class="flex gap-2"><input name="bpm" type="number" min="30" max="260" inputmode="numeric" class="${UI.input}" value="${esc(s.bpm)}" placeholder="Ex: 72">
+          <button type="button" data-test-bpm class="${UI.secondary} px-3" title="Testar no metrônomo">${icon("play", "h-4 w-4")}</button></div></div>
+        <div class="sm:col-span-2"><label class="${UI.label}">Link da cifra (CifraClub)</label>
+          <div class="flex gap-2"><input name="cifraUrl" type="url" class="${UI.input}" value="${esc(s.cifraUrl)}" placeholder="https://www.cifraclub.com.br/...">
+          <button type="button" data-search-cifra class="${UI.secondary} shrink-0 px-3" title="Buscar no CifraClub">${icon("search", "h-4 w-4")}</button></div></div>
+        <div class="sm:col-span-2"><label class="${UI.label}">Classificações</label>
+          <div class="flex flex-wrap gap-2" data-tags></div>
+          <div class="mt-2 flex gap-2"><input data-newtag class="${UI.input}" placeholder="Outra classificação…"><button type="button" data-addtag class="${UI.secondary} px-3">${icon("plus", "h-4 w-4")}</button></div>
+        </div>
+      </form>`,
+    footer: `<button class="${UI.secondary}" data-cancel>Cancelar</button><button class="${UI.primary}" data-save>${icon("check", "h-4 w-4")} Salvar</button>`
+  });
+  const form = $("#songForm", m.el);
+  const renderTags = () => {
+    const all = [...new Set([...SONG_TAGS, ...tags])];
+    $("[data-tags]", m.el).innerHTML = all.map((t) => `<button type="button" data-t="${esc(t)}" class="rounded-full border px-3 py-1.5 text-xs font-semibold transition ${tags.has(t) ? "border-brand-600 bg-brand-600 text-white" : "border-slate-200 text-slate-600 hover:border-brand-300 dark:border-slate-700 dark:text-slate-300"}">${tags.has(t) ? "✓ " : ""}${esc(t)}</button>`).join("");
+    $$("[data-t]", m.el).forEach((b) => b.addEventListener("click", () => { tags.has(b.dataset.t) ? tags.delete(b.dataset.t) : tags.add(b.dataset.t); renderTags(); }));
+  };
+  renderTags();
+  const addTag = () => { const v = $("[data-newtag]", m.el).value.trim(); if (v) { tags.add(capitalize(v)); $("[data-newtag]", m.el).value = ""; renderTags(); } };
+  $("[data-addtag]", m.el).addEventListener("click", addTag);
+  $("[data-newtag]", m.el).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addTag(); } });
+  $("[data-search-cifra]", m.el).addEventListener("click", () => window.open(cifraUrlFor({ title: form.title.value, artist: form.artist.value }), "_blank", "noopener"));
+  $("[data-test-bpm]", m.el).addEventListener("click", () => { const b = Number(form.bpm.value); if (b) metroPanel.open({ bpm: b, title: form.title.value || "Teste" }); else toast("Informe o BPM primeiro.", "warning"); });
+  $("[data-cancel]", m.el).addEventListener("click", m.close);
+  $("[data-save]", m.el).addEventListener("click", async (e) => {
+    const title = form.title.value.trim();
+    if (!title) return toast("Informe o nome da música.", "warning");
+    const cifraUrl = form.cifraUrl.value.trim();
+    if (cifraUrl && !/^https?:\/\//i.test(cifraUrl)) return toast("O link da cifra deve começar com http(s)://", "warning");
+    const data = {
+      title, artist: form.artist.value.trim(), key: form.key.value.trim(),
+      bpm: form.bpm.value ? Math.min(260, Math.max(30, Number(form.bpm.value))) : null,
+      cifraUrl, tags: [...tags], updatedAt: serverTimestamp()
+    };
+    try {
+      await withBusy(e.currentTarget, async () => {
+        if (existing) await updateDoc(doc(db, "songs", existing.id), data);
+        else await addDoc(collection(db, "songs"), { ...data, createdBy: myId(), createdByName: state.profile.name, createdAt: serverTimestamp() });
+      });
+      toast(existing ? "Música atualizada!" : "Música adicionada ao repertório! 🎶");
+      m.close();
+    } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
+  });
+}
+
+// ---------------------------------------------------------------------
+// VIEW: Membros
+// ---------------------------------------------------------------------
+routes.membros = {
+  render(el) {
+    const f = state.filters.membros;
+    el.innerHTML = `
+      ${pageHeader("Membros", "Equipe do Ministério de Louvor", can.manageMembers() ? `<button data-action="new-member" class="${UI.primary}">${icon("plus", "h-4 w-4")} Novo membro</button>` : "")}
+      <div class="relative mb-3">
+        <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400">${icon("search", "h-4 w-4")}</span>
+        <input data-q type="search" value="${esc(f.q)}" placeholder="Buscar membro…" class="${UI.input} pl-10">
+      </div>
+      <div class="no-scrollbar mb-5 flex gap-2 overflow-x-auto pb-1">
+        <button data-fn="" class="${UI.pill(!f.fn)}">Todos</button>
+        ${FUNCTIONS.map((fn) => `<button data-fn="${esc(fn)}" class="${UI.pill(f.fn === fn)}">${FUNCTION_STYLE[fn].icon} ${esc(fn)}</button>`).join("")}
+      </div>
+      <div data-list></div>`;
+    $("[data-q]", el).addEventListener("input", debounce((e) => { f.q = e.target.value; this.refresh(el); }, 150));
+    $$("[data-fn]", el).forEach((b) => b.addEventListener("click", () => { f.fn = b.dataset.fn; this.render(el); }));
+    this.refresh(el);
+  },
+  refresh(el) {
+    const list = $("[data-list]", el);
+    if (!list) return this.render(el);
+    if (!state.loaded.users) { list.innerHTML = loadingBlock(); return; }
+    const f = state.filters.membros;
+    const q = norm(f.q);
+    const today = todayISO();
+    const items = state.users.filter((u) =>
+      (isAdmin() || u.active !== false) &&
+      (!q || norm(`${u.name} ${u.email} ${u.phone}`).includes(q)) &&
+      (!f.fn || (u.functions || []).includes(f.fn)));
+    if (!items.length) { list.innerHTML = emptyState("👥", "Nenhum membro encontrado"); return; }
+    list.innerHTML = `<p class="mb-3 text-xs font-medium text-slate-400">${items.length} membro(s)</p>
+      <div class="grid gap-3 md:grid-cols-2">${items.map((u) => {
+        const wa = waLink(u.phone);
+        const un = unavailabilityFor(u.id, today);
+        return `
+        <div class="${UI.card} p-4 ${u.active === false ? "opacity-60" : ""}">
+          <div class="flex items-start gap-3">
+            ${avatar(u, "h-12 w-12 text-sm")}
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <h3 class="truncate font-bold text-slate-900 dark:text-white">${esc(u.name)}</h3>
+                ${roleBadge(u.role)}
+                ${u.active === false ? `<span class="${UI.chip} bg-slate-200 text-slate-600">Desativado</span>` : ""}
+              </div>
+              <p class="truncate text-xs text-slate-500">${esc(u.email || "")}</p>
+              <div class="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-slate-500">
+                ${u.phone ? `<span>📱 ${esc(formatPhone(u.phone))}</span>` : ""}
+                ${u.birthday ? `<span>🎂 ${esc(fmtDate(u.birthday, { day: "2-digit", month: "2-digit" }))}</span>` : ""}
+                ${un ? `<span class="font-semibold text-rose-600">⚠ Indisponível hoje</span>` : ""}
+              </div>
+            </div>
+          </div>
+          <div class="mt-3 flex flex-wrap gap-1.5">${(u.functions || []).map(fnBadge).join("") || `<span class="text-xs text-slate-400">Sem funções definidas</span>`}</div>
+          <div class="mt-3 flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+            ${wa ? `<a href="${wa}" target="_blank" rel="noopener" class="${UI.btn} bg-emerald-50 px-3 py-1.5 text-xs text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:text-emerald-300">${icon("phone", "h-4 w-4")} WhatsApp</a>` : ""}
+            ${can.manageMembers() ? `
+              <button data-action="edit-member" data-id="${u.id}" class="${UI.secondary} px-3 py-1.5 text-xs">${icon("edit", "h-4 w-4")} Editar</button>
+              ${u.id !== myId() ? `<button data-action="toggle-member" data-id="${u.id}" class="${UI.secondary} px-3 py-1.5 text-xs">${u.active === false ? "Reativar" : "Desativar"}</button>
+              <button data-action="delete-member" data-id="${u.id}" class="${UI.danger} px-3 py-1.5 text-xs" title="Excluir">${icon("trash", "h-4 w-4")}</button>` : ""}` : ""}
+          </div>
+        </div>`;
+      }).join("")}</div>`;
+  }
+};
+
+/**
+ * Formulário de membro.
+ * mode: "new" (admin cria conta) | "admin" (admin edita) | "self" (perfil próprio)
+ */
+function memberFormHTML(u, mode) {
+  const fns = new Set(u.functions || []);
+  return `
+    <form id="memberForm" class="grid gap-4 sm:grid-cols-2" novalidate>
+      <div class="sm:col-span-2"><label class="${UI.label}">Nome completo *</label><input name="name" required class="${UI.input}" value="${esc(u.name || "")}"></div>
+      <div><label class="${UI.label}">Telefone (WhatsApp)</label><input name="phone" type="tel" class="${UI.input}" value="${esc(u.phone || "")}" placeholder="(15) 99999-9999"></div>
+      <div><label class="${UI.label}">Data de aniversário</label><input name="birthday" type="date" class="${UI.input}" value="${esc(u.birthday || "")}"></div>
+      <div class="${mode === "new" ? "" : "sm:col-span-2"}"><label class="${UI.label}">E-mail ${mode === "new" ? "*" : "(login)"}</label>
+        <input name="email" type="email" class="${UI.input} ${mode === "new" ? "" : "bg-slate-50 text-slate-500 dark:bg-slate-800/50"}" value="${esc(u.email || "")}" ${mode === "new" ? "required" : "readonly"}></div>
+      ${mode === "new" ? `<div><label class="${UI.label}">Senha inicial *</label><input name="password" type="text" minlength="6" class="${UI.input}" placeholder="mín. 6 caracteres"></div>` : ""}
+      ${mode !== "self" ? `
+        <div class="sm:col-span-2"><label class="${UI.label}">Perfil de acesso</label>
+          <div class="grid grid-cols-3 gap-2">${Object.entries(ROLES).map(([k, r]) => `
+            <label class="cursor-pointer"><input type="radio" name="role" value="${k}" class="peer sr-only" ${(u.role || "user") === k ? "checked" : ""} ${u.id === myId() ? "disabled" : ""}>
+              <span class="block rounded-xl border border-slate-200 px-3 py-2.5 text-center text-sm font-semibold text-slate-600 transition peer-checked:border-brand-600 peer-checked:bg-brand-600 peer-checked:text-white peer-disabled:opacity-60 dark:border-slate-700 dark:text-slate-300">${r.label}</span></label>`).join("")}
+          </div>
+          ${u.id === myId() ? `<p class="mt-1 text-xs text-slate-400">Você não pode alterar o seu próprio perfil de acesso.</p>` : `<p class="mt-1 text-xs text-slate-400"><b>Admin:</b> acesso total · <b>Ministro:</b> cria escalas e músicas · <b>User:</b> visualiza e edita músicas/roteiro.</p>`}
+        </div>` : ""}
+      <div class="sm:col-span-2"><label class="${UI.label}">Funções no ministério</label>
+        <div class="flex flex-wrap gap-2">${FUNCTIONS.map((fn) => `
+          <label class="cursor-pointer"><input type="checkbox" name="functions" value="${esc(fn)}" class="peer sr-only" ${fns.has(fn) ? "checked" : ""}>
+            <span class="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 transition peer-checked:border-brand-600 peer-checked:bg-brand-600 peer-checked:text-white dark:border-slate-700 dark:text-slate-300">${FUNCTION_STYLE[fn].icon} ${esc(fn)}</span></label>`).join("")}
+        </div>
+      </div>
+    </form>`;
+}
+
+function readMemberForm(form) {
+  return {
+    name: form.name.value.trim(),
+    phone: form.phone.value.trim(),
+    birthday: form.birthday.value || "",
+    functions: $$("input[name=functions]:checked", form).map((i) => i.value)
+  };
+}
+
+/** Cria a conta no Firebase Auth usando uma instância secundária,
+ *  para que o Admin continue logado na instância principal. */
+async function createAuthAccount(email, password) {
+  const secondary = initializeApp(firebaseConfig, `secondary-${Date.now()}`);
+  try {
+    const secAuth = getAuth(secondary);
+    const cred = await createUserWithEmailAndPassword(secAuth, email, password);
+    await signOut(secAuth);
+    return cred.user.uid;
+  } finally {
+    await deleteApp(secondary).catch(() => {});
+  }
+}
+
+function openMemberForm(existing = null) {
+  const mode = existing ? "admin" : "new";
+  const u = existing || { role: "user", functions: [] };
+  const m = openModal({
+    title: existing ? "Editar membro" : "Novo membro",
+    size: "lg",
+    body: memberFormHTML(u, mode) + (mode === "new" ? `<p class="mt-4 rounded-xl bg-amber-50 p-3 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">A conta será criada com a senha inicial informada. Oriente o membro a trocá-la em "Esqueci minha senha".</p>` : ""),
+    footer: `<button class="${UI.secondary}" data-cancel>Cancelar</button><button class="${UI.primary}" data-save>${icon("check", "h-4 w-4")} Salvar</button>`
+  });
+  const form = $("#memberForm", m.el);
+  $("[data-cancel]", m.el).addEventListener("click", m.close);
+  $("[data-save]", m.el).addEventListener("click", async (e) => {
+    const data = readMemberForm(form);
+    if (!data.name) return toast("Informe o nome.", "warning");
+    const roleInput = $("input[name=role]:checked", form);
+    const role = roleInput && !roleInput.disabled ? roleInput.value : (u.role || "user");
+    try {
+      await withBusy(e.currentTarget, async () => {
+        if (existing) {
+          await updateDoc(doc(db, "users", existing.id), { ...data, role, updatedAt: serverTimestamp() });
+        } else {
+          const email = form.email.value.trim().toLowerCase();
+          const password = form.password.value;
+          if (!email || password.length < 6) throw Object.assign(new Error("Informe e-mail e senha inicial (mín. 6 caracteres)."), { code: "custom" });
+          const uid = await createAuthAccount(email, password);
+          await setDoc(doc(db, "users", uid), { ...data, email, role, active: true, createdAt: serverTimestamp(), createdBy: myId() });
+        }
+      });
+      toast(existing ? "Membro atualizado!" : "Membro cadastrado! 🙌");
+      m.close();
+    } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
+  });
+}
+
+// ---------------------------------------------------------------------
+// VIEW: Indisponibilidade
+// ---------------------------------------------------------------------
+routes.indisponibilidade = {
+  render(el) {
+    if (!state.loaded.unavail || !state.loaded.users) { el.innerHTML = loadingBlock(); return; }
+    const today = todayISO();
+    const mineAll = state.unavail.filter((u) => u.userId === myId());
+    const mineFuture = mineAll.filter((u) => (u.end || u.start) >= today);
+    const minePast = mineAll.filter((u) => (u.end || u.start) < today).reverse();
+    const team = state.unavail.filter((u) => u.userId !== myId() && (u.end || u.start) >= today);
+    const row = (u, showName = false) => {
+      const usr = userById(u.userId);
+      const range = u.end && u.end !== u.start ? `${fmtDate(u.start)} → ${fmtDate(u.end)}` : capitalize(fmtLong(u.start));
+      return `
+        <li class="flex items-center gap-3 rounded-2xl bg-slate-50 p-3 dark:bg-slate-800/60">
+          ${showName ? avatar(usr || { name: u.userName }, "h-9 w-9 text-[10px]") : `<span class="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-rose-100 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300">${icon("block", "h-4 w-4")}</span>`}
+          <div class="min-w-0 flex-1">
+            ${showName ? `<p class="truncate text-sm font-semibold">${esc(usr?.name || u.userName || "—")}</p>` : ""}
+            <p class="text-sm ${showName ? "text-slate-500" : "font-semibold text-slate-800 dark:text-slate-100"}">${esc(range)}</p>
+            ${u.reason ? `<p class="truncate text-xs text-slate-500">${esc(u.reason)}</p>` : ""}
+          </div>
+          ${can.manageUnavail(u) ? `<button data-action="delete-unavail" data-id="${u.id}" class="${UI.iconBtn} hover:!text-rose-600" title="Remover">${icon("trash", "h-4 w-4")}</button>` : ""}
+        </li>`;
+    };
+    el.innerHTML = `
+      ${pageHeader("Datas indisponíveis", "Avise a liderança quando não puder servir", `<button data-action="new-unavail" class="${UI.primary}">${icon("plus", "h-4 w-4")} Registrar data</button>`)}
+      <div class="grid gap-5 lg:grid-cols-2">
+        <section class="${UI.card} p-5">
+          <h2 class="mb-4 text-lg font-bold text-slate-900 dark:text-white">Minhas datas</h2>
+          ${mineFuture.length ? `<ul class="space-y-2">${mineFuture.map((u) => row(u)).join("")}</ul>` : emptyState("📅", "Nenhuma data bloqueada", "Registre os dias em que você não poderá servir.")}
+          ${minePast.length ? `<details class="mt-4"><summary class="cursor-pointer text-sm font-semibold text-slate-500">Anteriores (${minePast.length})</summary><ul class="mt-3 space-y-2 opacity-70">${minePast.slice(0, 20).map((u) => row(u)).join("")}</ul></details>` : ""}
+        </section>
+        <section class="${UI.card} p-5">
+          <h2 class="mb-4 text-lg font-bold text-slate-900 dark:text-white">Equipe <span class="text-sm font-medium text-slate-400">(próximas)</span></h2>
+          ${team.length ? `<ul class="space-y-2">${team.map((u) => row(u, true)).join("")}</ul>` : `<p class="text-sm text-slate-500">Ninguém da equipe registrou indisponibilidade futura.</p>`}
+        </section>
+      </div>`;
+  }
+};
+
+function openUnavailForm() {
+  const users = activeUsers();
+  const m = openModal({
+    title: "Registrar indisponibilidade",
+    size: "sm",
+    body: `
+      <form id="unavForm" class="space-y-4" novalidate>
+        ${isAdmin() ? `<div><label class="${UI.label}">Membro</label><select name="userId" class="${UI.input}">${users.map((u) => `<option value="${u.id}" ${u.id === myId() ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select></div>` : ""}
+        <div class="grid grid-cols-2 gap-3">
+          <div><label class="${UI.label}">Data *</label><input name="start" type="date" required min="${todayISO()}" value="${todayISO()}" class="${UI.input}"></div>
+          <div><label class="${UI.label}">Até (opcional)</label><input name="end" type="date" min="${todayISO()}" class="${UI.input}"></div>
+        </div>
+        <div><label class="${UI.label}">Motivo (opcional)</label><input name="reason" maxlength="120" class="${UI.input}" placeholder="Ex: viagem, trabalho, prova…"></div>
+        <div data-warn></div>
+      </form>`,
+    footer: `<button class="${UI.secondary}" data-cancel>Cancelar</button><button class="${UI.primary}" data-save>${icon("check", "h-4 w-4")} Salvar</button>`
+  });
+  const form = $("#unavForm", m.el);
+  const checkConflicts = () => {
+    const uid = form.userId?.value || myId();
+    const start = form.start.value; const end = form.end.value || start;
+    const hits = state.schedules.filter((s) => (s.participantIds || []).includes(uid) && s.date >= start && s.date <= end);
+    $("[data-warn]", m.el).innerHTML = hits.length ? `<div class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">⚠ Já existe escala neste período: ${hits.map((s) => `<b>${esc(s.title)}</b> (${fmtDate(s.date)})`).join(", ")}. Avise o ministro responsável.</div>` : "";
+  };
+  ["start", "end"].forEach((n) => form[n].addEventListener("change", () => { if (n === "start") form.end.min = form.start.value; checkConflicts(); }));
+  form.userId?.addEventListener("change", checkConflicts);
+  checkConflicts();
+  $("[data-cancel]", m.el).addEventListener("click", m.close);
+  $("[data-save]", m.el).addEventListener("click", async (e) => {
+    const start = form.start.value;
+    let end = form.end.value || start;
+    if (!start) return toast("Informe a data.", "warning");
+    if (end < start) return toast("A data final deve ser depois da inicial.", "warning");
+    const uid = form.userId?.value || myId();
+    try {
+      await withBusy(e.currentTarget, () => addDoc(collection(db, "unavailability"), {
+        userId: uid, userName: userById(uid)?.name || state.profile.name,
+        start, end, reason: form.reason.value.trim(), createdBy: myId(), createdAt: serverTimestamp()
+      }));
+      toast("Indisponibilidade registrada!"); m.close();
+    } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
+  });
+}
+
+// ---------------------------------------------------------------------
+// VIEW: Relatórios (histórico de músicas tocadas)
+// ---------------------------------------------------------------------
+routes.relatorios = {
+  render(el) {
+    const f = state.filters.relatorios;
+    const ministers = activeUsers().filter((u) => (u.functions || []).includes("Ministro"));
+    el.innerHTML = `
+      ${pageHeader("Relatórios", "Histórico gerado automaticamente a partir das escalas passadas")}
+      <div class="${UI.card} mb-5 grid gap-3 p-4 sm:grid-cols-4">
+        <div class="sm:col-span-2"><label class="${UI.label}">Período</label>
+          <select data-preset class="${UI.input}">
+            ${[["30", "Últimos 30 dias"], ["90", "Últimos 3 meses"], ["180", "Últimos 6 meses"], ["365", "Últimos 12 meses"], ["year", "Este ano"], ["all", "Todo o histórico"], ["custom", "Personalizado"]]
+              .map(([v, l]) => `<option value="${v}" ${f.preset === v ? "selected" : ""}>${l}</option>`).join("")}
+          </select></div>
+        <div class="sm:col-span-2"><label class="${UI.label}">Ministro</label>
+          <select data-minister class="${UI.input}"><option value="">Todos os ministros</option>${ministers.map((u) => `<option value="${u.id}" ${f.minister === u.id ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select></div>
+        <div data-custom class="grid grid-cols-2 gap-3 sm:col-span-4 ${f.preset === "custom" ? "" : "hidden"}">
+          <div><label class="${UI.label}">De</label><input data-start type="date" value="${esc(f.start)}" class="${UI.input}"></div>
+          <div><label class="${UI.label}">Até</label><input data-end type="date" value="${esc(f.end)}" class="${UI.input}"></div>
+        </div>
+      </div>
+      <div data-list></div>`;
+    $("[data-preset]", el).addEventListener("change", (e) => { f.preset = e.target.value; $("[data-custom]", el).classList.toggle("hidden", f.preset !== "custom"); this.refresh(el); });
+    $("[data-minister]", el).addEventListener("change", (e) => { f.minister = e.target.value; this.refresh(el); });
+    $("[data-start]", el).addEventListener("change", (e) => { f.start = e.target.value; this.refresh(el); });
+    $("[data-end]", el).addEventListener("change", (e) => { f.end = e.target.value; this.refresh(el); });
+    this.refresh(el);
+  },
+  refresh(el) {
+    const list = $("[data-list]", el);
+    if (!list) return this.render(el);
+    if (!allLoaded()) { list.innerHTML = loadingBlock(); return; }
+    const f = state.filters.relatorios;
+    const today = todayISO();
+    let start = "0000-00-00", end = today;
+    if (["30", "90", "180", "365"].includes(f.preset)) start = addDays(today, -Number(f.preset));
+    else if (f.preset === "year") start = `${today.slice(0, 4)}-01-01`;
+    else if (f.preset === "custom") { start = f.start || start; end = f.end && f.end < today ? f.end : today; }
+
+    let scheds = pastSchedules().filter((s) => s.date >= start && s.date <= end);
+    if (f.minister) scheds = scheds.filter((s) => (s.participants || []).some((p) => p.uid === f.minister && p.function === "Ministro"));
+    const stats = [...computeSongStats(scheds).values()].sort((a, b) => b.count - a.count || b.last.localeCompare(a.last));
+    const totalPlays = stats.reduce((a, s) => a + s.count, 0);
+    const max = stats[0]?.count || 1;
+    const tagCount = {};
+    for (const st of stats) for (const t of songById(st.songId)?.tags || []) tagCount[t] = (tagCount[t] || 0) + st.count;
+    const topTag = Object.entries(tagCount).sort((a, b) => b[1] - a[1])[0];
+
+    // participação de membros (apenas Admin)
+    const part = {};
+    for (const s of scheds) for (const uid of s.participantIds || []) part[uid] = (part[uid] || 0) + 1;
+    const partList = Object.entries(part).map(([uid, n]) => ({ u: userById(uid) || { id: uid, name: "Ex-membro" }, n })).sort((a, b) => b.n - a.n);
+
+    // músicas do repertório não tocadas no período
+    const playedIds = new Set(stats.map((s) => s.songId).filter(Boolean));
+    const notPlayed = state.songs.filter((s) => !playedIds.has(s.id));
+
+    const kpi = (v, l) => `<div class="${UI.card} p-4"><p class="text-2xl font-extrabold text-slate-900 dark:text-white">${v}</p><p class="text-xs text-slate-500">${l}</p></div>`;
+    list.innerHTML = `
+      <div class="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        ${kpi(scheds.length, "Escalas no período")}
+        ${kpi(stats.length, "Músicas diferentes")}
+        ${kpi(totalPlays, "Execuções")}
+        ${kpi(topTag ? esc(topTag[0]) : "—", "Classificação + tocada")}
+      </div>
+      <div class="grid gap-5 lg:grid-cols-3">
+        <section class="${UI.card} min-w-0 p-5 lg:col-span-2">
+          <h2 class="mb-4 text-lg font-bold text-slate-900 dark:text-white">🏆 Músicas mais tocadas</h2>
+          ${stats.length ? `<ol class="space-y-3">${stats.map((s, i) => `
+            <li>
+              <div class="flex items-center gap-3">
+                <span class="w-6 text-center text-sm font-extrabold ${i < 3 ? "text-brand-600" : "text-slate-400"}">${i + 1}</span>
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-baseline justify-between gap-2">
+                    <p class="truncate text-sm font-semibold text-slate-900 dark:text-white">${esc(s.title)} <span class="font-normal text-slate-400">${esc(s.artist ? "· " + s.artist : "")}</span></p>
+                    <span class="shrink-0 text-sm font-bold">${s.count}x</span>
+                  </div>
+                  <div class="mt-1 h-2 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800"><div class="h-full rounded-full bg-gradient-to-r from-brand-500 to-indigo-500" style="width:${Math.max(4, (s.count / max) * 100)}%"></div></div>
+                  <p class="mt-1 text-[11px] text-slate-400">Última vez: ${fmtDate(s.last)}${s.lastKey ? ` · Tom ${esc(s.lastKey)}` : ""}</p>
+                </div>
+              </div>
+            </li>`).join("")}</ol>` : emptyState("📊", "Sem dados no período", "As estatísticas aparecem conforme as escalas com músicas forem acontecendo.")}
+        </section>
+        <div class="space-y-5">
+          ${isAdmin() ? `
+          <section class="${UI.card} p-5">
+            <h2 class="mb-4 text-lg font-bold text-slate-900 dark:text-white">🙋 Participação</h2>
+            ${partList.length ? `<ul class="space-y-2">${partList.map(({ u, n }) => `<li class="flex items-center gap-3">${avatar(u, "h-8 w-8 text-[10px]")}<span class="flex-1 truncate text-sm">${esc(u.name)}</span><span class="text-sm font-bold">${n}</span></li>`).join("")}</ul>` : `<p class="text-sm text-slate-500">Sem dados.</p>`}
+          </section>` : ""}
+          <section class="${UI.card} p-5">
+            <h2 class="mb-1 text-lg font-bold text-slate-900 dark:text-white">💤 Não tocadas no período</h2>
+            <p class="mb-3 text-xs text-slate-500">${notPlayed.length} música(s) do repertório</p>
+            <ul class="thin-scroll max-h-72 space-y-1 overflow-y-auto">${notPlayed.map((s) => `<li class="truncate text-sm text-slate-600 dark:text-slate-300">• ${esc(s.title)}</li>`).join("") || `<li class="text-sm text-slate-500">Todas foram tocadas! 🎉</li>`}</ul>
+          </section>
+        </div>
+      </div>
+      <section class="${UI.card} mt-5 p-5">
+        <h2 class="mb-4 text-lg font-bold text-slate-900 dark:text-white">🗂️ Histórico de escalas</h2>
+        ${scheds.length ? `<div class="thin-scroll overflow-x-auto"><table class="w-full min-w-[560px] text-left text-sm">
+          <thead><tr class="text-xs uppercase tracking-wider text-slate-400"><th class="py-2 pr-3">Data</th><th class="py-2 pr-3">Escala</th><th class="py-2 pr-3">Ministro</th><th class="py-2">Músicas</th></tr></thead>
+          <tbody class="divide-y divide-slate-100 dark:divide-slate-800">${[...scheds].sort(bySchedDesc).map((s) => `
+            <tr class="align-top"><td class="whitespace-nowrap py-2.5 pr-3 font-semibold">${fmtDate(s.date)}</td>
+              <td class="py-2.5 pr-3"><a href="#/escala/${s.id}" class="font-semibold text-brand-600 hover:underline dark:text-brand-400">${esc(s.title)}</a></td>
+              <td class="py-2.5 pr-3 text-slate-600 dark:text-slate-300">${esc((s.participants || []).filter((p) => p.function === "Ministro").map((p) => p.name).join(", ") || "—")}</td>
+              <td class="py-2.5 text-slate-600 dark:text-slate-300">${esc((s.songs || []).map((x) => x.title).join(" · ") || "—")}</td></tr>`).join("")}
+          </tbody></table></div>` : `<p class="text-sm text-slate-500">Nenhuma escala no período.</p>`}
+      </section>`;
+  }
+};
+
+// ---------------------------------------------------------------------
+// VIEW: Meu perfil
+// ---------------------------------------------------------------------
+routes.perfil = {
+  render(el) {
+    const p = state.profile;
+    el.innerHTML = `
+      ${pageHeader("Meu perfil", "Seus dados e funções no ministério")}
+      <div class="grid gap-5 lg:grid-cols-3">
+        <section class="${UI.card} p-5 text-center lg:col-span-1">
+          <div class="flex justify-center">${avatar(p, "h-20 w-20 text-2xl")}</div>
+          <h2 class="mt-3 text-lg font-bold text-slate-900 dark:text-white">${esc(p.name)}</h2>
+          <p class="text-sm text-slate-500">${esc(p.email)}</p>
+          <div class="mt-2 flex flex-wrap justify-center gap-1.5">${roleBadge(p.role)}</div>
+          <div class="mt-4 space-y-2">
+            <button data-action="reset-password" class="${UI.secondary} w-full">Redefinir senha por e-mail</button>
+            <button data-action="theme" class="${UI.secondary} w-full"><span data-theme-icon>${icon(isDark() ? "sun" : "moon")}</span><span data-theme-label>${isDark() ? "Modo claro" : "Modo escuro"}</span></button>
+            <button data-action="logout" class="${UI.danger} w-full">${icon("logout", "h-4 w-4")} Sair</button>
+          </div>
+        </section>
+        <section class="${UI.card} p-5 lg:col-span-2">
+          ${memberFormHTML(p, "self")}
+          <div class="mt-5 flex justify-end"><button data-save class="${UI.primary}">${icon("check", "h-4 w-4")} Salvar meus dados</button></div>
+        </section>
+      </div>`;
+    $("[data-save]", el).addEventListener("click", async (e) => {
+      const data = readMemberForm($("#memberForm", el));
+      if (!data.name) return toast("Informe seu nome.", "warning");
+      try {
+        await withBusy(e.currentTarget, () => updateDoc(doc(db, "users", myId()), { ...data, updatedAt: serverTimestamp() }));
+        updateProfile(auth.currentUser, { displayName: data.name }).catch(() => {});
+        toast("Perfil atualizado!");
+      } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
+    });
+  },
+  // Não re-renderiza a cada snapshot para não apagar o que está sendo digitado
+  refresh() {}
+};
+
+// ---------------------------------------------------------------------
+// Ações globais (delegação de eventos via data-action)
+// ---------------------------------------------------------------------
+const actions = {
+  theme: toggleTheme,
+  more: openMoreMenu,
+  metronome: () => metroPanel.open({ title: "" }),
+  metro: (d) => metroPanel.open({ bpm: Number(d.bpm), title: d.title || "" }),
+  logout: async () => {
+    if (!(await confirmDialog("Deseja sair da sua conta?", { title: "Sair", confirmText: "Sair" }))) return;
+    metronome.stop();
+    await signOut(auth);
+  },
+  "reset-password": async () => {
+    try { await sendPasswordResetEmail(auth, state.profile.email); toast("Enviamos um link de redefinição para seu e-mail."); }
+    catch (err) { toast(firebaseErrorMessage(err), "error"); }
+  },
+
+  "new-schedule": () => can.createSchedule() ? openScheduleForm() : toast("Sem permissão.", "error"),
+  "edit-schedule": (d) => { const s = scheduleById(d.id); if (s && can.editScheduleFull(s)) openScheduleForm(s); },
+  "edit-setlist": (d) => { const s = scheduleById(d.id); if (s) openSetlistEditor(s); },
+  "edit-roteiro": (d) => { const s = scheduleById(d.id); if (s) openRoteiroEditor(s); },
+  "share-schedule": (d) => { const s = scheduleById(d.id); if (s) shareSchedule(s); },
+  "delete-schedule": async (d) => {
+    const s = scheduleById(d.id);
+    if (!s || !can.deleteSchedule(s)) return toast("Você só pode excluir escalas criadas por você.", "error");
+    if (!(await confirmDialog(`Excluir a escala <b>${esc(s.title)}</b> de ${fmtDate(s.date)}? Esta ação não pode ser desfeita.`, { title: "Excluir escala", confirmText: "Excluir", danger: true }))) return;
+    try { await deleteDoc(doc(db, "schedules", s.id)); toast("Escala excluída."); location.hash = "#/escalas"; }
+    catch (err) { toast(firebaseErrorMessage(err), "error"); }
+  },
+
+  "new-song": () => can.createSong() ? openSongForm() : toast("Sem permissão.", "error"),
+  "edit-song": (d) => { const s = songById(d.id); if (s && can.editSong(s)) openSongForm(s); },
+  "delete-song": async (d) => {
+    const s = songById(d.id);
+    if (!s || !can.deleteSong()) return;
+    if (!(await confirmDialog(`Excluir <b>${esc(s.title)}</b> do repertório? As escalas que já usam essa música manterão o registro.`, { title: "Excluir música", confirmText: "Excluir", danger: true }))) return;
+    try { await deleteDoc(doc(db, "songs", s.id)); toast("Música excluída."); }
+    catch (err) { toast(firebaseErrorMessage(err), "error"); }
+  },
+
+  "new-member": () => can.manageMembers() && openMemberForm(),
+  "edit-member": (d) => { const u = userById(d.id); if (u && can.manageMembers()) openMemberForm(u); },
+  "toggle-member": async (d) => {
+    const u = userById(d.id);
+    if (!u || !can.manageMembers()) return;
+    const activate = u.active === false;
+    if (!(await confirmDialog(`${activate ? "Reativar" : "Desativar"} o acesso de <b>${esc(u.name)}</b>?`, { confirmText: activate ? "Reativar" : "Desativar", danger: !activate }))) return;
+    try { await updateDoc(doc(db, "users", u.id), { active: activate }); toast(activate ? "Acesso reativado." : "Acesso desativado."); }
+    catch (err) { toast(firebaseErrorMessage(err), "error"); }
+  },
+  "delete-member": async (d) => {
+    const u = userById(d.id);
+    if (!u || !can.manageMembers()) return;
+    if (!(await confirmDialog(`Excluir o cadastro de <b>${esc(u.name)}</b>?<br><br><span class="text-xs">Obs.: a conta de login (Firebase Auth) não é removida pelo navegador. Para bloquear o acesso definitivamente, prefira <b>Desativar</b> ou remova o usuário no Console do Firebase → Authentication.</span>`, { title: "Excluir membro", confirmText: "Excluir", danger: true }))) return;
+    try { await deleteDoc(doc(db, "users", u.id)); toast("Cadastro excluído."); }
+    catch (err) { toast(firebaseErrorMessage(err), "error"); }
+  },
+
+  "new-unavail": () => openUnavailForm(),
+  "delete-unavail": async (d) => {
+    const u = state.unavail.find((x) => x.id === d.id);
+    if (!u || !can.manageUnavail(u)) return;
+    if (!(await confirmDialog("Remover esta data indisponível?", { confirmText: "Remover", danger: true }))) return;
+    try { await deleteDoc(doc(db, "unavailability", u.id)); toast("Data removida."); }
+    catch (err) { toast(firebaseErrorMessage(err), "error"); }
+  }
+};
+
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-action]");
+  if (!t) return;
+  const fn = actions[t.dataset.action];
+  if (!fn) return;
+  e.preventDefault();
+  fn(t.dataset, t, e);
+});
+
+// ---------------------------------------------------------------------
+// Inicialização
+// ---------------------------------------------------------------------
+function init() {
+  document.title = `${APP_NAME}`;
+  metroPanel.mount($("#metronome-host"));
+  if (!isConfigured) { renderSetupNeeded(); return; }
+  onAuthStateChanged(auth, (user) => {
+    stopSubscriptions();
+    resetState();
+    state.authUser = user;
+    if (!user) { renderLogin("login"); return; }
+    $("#app").innerHTML = `<div class="flex min-h-screen items-center justify-center">${loadingBlock()}</div>`;
+    listenProfile(user);
+  });
+}
+
+init();
