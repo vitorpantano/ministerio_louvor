@@ -204,8 +204,9 @@ service cloud.firestore {
         || (isMinistro()
             && resource.data.createdBy == request.auth.uid
             && request.resource.data.createdBy == resource.data.createdBy)
-        // Qualquer membro (User/Ministro) pode alterar músicas e roteiro
-        || (isMember() && onlySetlistFieldsChanged())
+        // Membros ESCALADOS podem alterar músicas e comentários (roteiro)
+        || (isMember() && onlySetlistFieldsChanged()
+            && request.auth.uid in resource.data.get('participantIds', []))
         // Escalados atualizam o resumo do chat ao enviar/apagar mensagem
         || (isMember() && onlyChatFieldsChanged()
             && request.auth.uid in resource.data.get('participantIds', []));

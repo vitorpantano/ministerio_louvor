@@ -188,7 +188,8 @@ const can = {
   createSchedule: () => isAdmin() || isMinistro(),
   editScheduleFull: (s) => isAdmin() || (isMinistro() && s?.createdBy === myId()),
   deleteSchedule: (s) => isAdmin() || (isMinistro() && s?.createdBy === myId()),
-  editSetlist: () => !!state.profile, // todos os membros
+  // Músicas e comentários: quem está na escala, além de Admin e do Ministro que a criou
+  editSetlist: (s) => !!s && (isMine(s) || can.editScheduleFull(s)),
   createSong: () => isAdmin() || isMinistro(),
   editSong: (song) => isAdmin() || (isMinistro() && song?.createdBy === myId()),
   deleteSong: () => isAdmin(),
@@ -1547,13 +1548,13 @@ routes.escala = {
         <section class="${UI.card} min-w-0 p-5 lg:col-span-3">
           <div class="mb-4 flex items-center justify-between gap-2">
             <h2 class="flex items-center gap-2 text-lg font-bold text-slate-900 dark:text-white">${icon("music", "h-5 w-5 text-brand-600")} Músicas</h2>
-            ${can.editSetlist() ? `<button data-action="edit-setlist" data-id="${s.id}" class="${UI.secondary} px-3 py-2 text-xs" data-no-print>${icon("edit", "h-4 w-4")} Editar<span class="hidden sm:inline"> músicas</span></button>` : ""}
+            ${can.editSetlist(s) ? `<button data-action="edit-setlist" data-id="${s.id}" class="${UI.secondary} px-3 py-2 text-xs" data-no-print>${icon("edit", "h-4 w-4")} Editar<span class="hidden sm:inline"> músicas</span></button>` : ""}
           </div>
           ${setlistRows(s)}
 
           <div class="mt-6 flex items-center justify-between gap-2 border-t border-slate-100 pt-5 dark:border-slate-800">
             <h2 class="flex items-center gap-2 text-lg font-bold text-slate-900 dark:text-white">${icon("list", "h-5 w-5 text-brand-600")} Comentários</h2>
-            ${can.editSetlist() ? `<button data-action="edit-roteiro" data-id="${s.id}" class="${UI.secondary} px-3 py-2 text-xs" data-no-print>${icon("edit", "h-4 w-4")} Editar<span class="hidden sm:inline"> comentários</span></button>` : ""}
+            ${can.editSetlist(s) ? `<button data-action="edit-roteiro" data-id="${s.id}" class="${UI.secondary} px-3 py-2 text-xs" data-no-print>${icon("edit", "h-4 w-4")} Editar<span class="hidden sm:inline"> comentários</span></button>` : ""}
           </div>
           ${s.roteiro ? `<div class="roteiro mt-3 rounded-2xl bg-slate-50 p-4 text-sm leading-relaxed text-slate-700 dark:bg-slate-800/60 dark:text-slate-200">${esc(s.roteiro)}</div>`
                       : `<p class="mt-3 text-sm text-slate-500">Nenhum comentário cadastrado.</p>`}
@@ -2870,8 +2871,8 @@ const actions = {
 
   "new-schedule": () => can.createSchedule() ? openScheduleForm() : toast("Sem permissão.", "error"),
   "edit-schedule": (d) => { const s = scheduleById(d.id); if (s && can.editScheduleFull(s)) openScheduleForm(s); },
-  "edit-setlist": (d) => { const s = scheduleById(d.id); if (s) openSetlistEditor(s); },
-  "edit-roteiro": (d) => { const s = scheduleById(d.id); if (s) openRoteiroEditor(s); },
+  "edit-setlist": (d) => { const s = scheduleById(d.id); if (s && can.editSetlist(s)) openSetlistEditor(s); else toast("Só quem está na escala pode editar as músicas.", "warning"); },
+  "edit-roteiro": (d) => { const s = scheduleById(d.id); if (s && can.editSetlist(s)) openRoteiroEditor(s); else toast("Só quem está na escala pode editar os comentários.", "warning"); },
   "share-schedule": (d) => { const s = scheduleById(d.id); if (s) shareSchedule(s); },
   "goto-chat": () => {
     const sec = $("#chat");

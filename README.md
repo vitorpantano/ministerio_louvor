@@ -48,7 +48,7 @@ ministerio_louvor/
 | Criar escala | ✅ | ✅ | ❌ |
 | Editar escala completa (data, equipe…) | ✅ qualquer | ✅ só as que criou | ❌ |
 | Excluir escala | ✅ qualquer | ✅ só as que criou | ❌ |
-| Editar músicas/comentários da escala | ✅ | ✅ | ✅ |
+| Editar músicas/comentários da escala | ✅ | ✅ se estiver escalado ou se criou a escala | ✅ só se estiver escalado |
 | Cadastrar música no repertório | ✅ | ✅ | ❌ |
 | Editar música do repertório | ✅ | ✅ só as que cadastrou | ❌ |
 | Excluir música | ✅ | ❌ | ❌ |
