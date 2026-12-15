@@ -6,12 +6,20 @@
 //  2) lembretesEscalas  -> todo dia às 9h (horário de Brasília) lembra
 //                          quem está escalado daqui a 7, 3 ou 1 dia.
 //
+//  3) lembretesAudio     -> todo dia às 9h17 lembra quem está escalado no
+//                          MINISTÉRIO DE ÁUDIO, por e-mail (Gmail),
+//                          WhatsApp (CallMeBot) e notificação no celular.
+//  4) lembretesAudioAgora -> o mesmo envio, chamado pelo botão
+//                          "Simular hoje" / "Enviar agora" da aba Áudio.
+//
 //  Os aparelhos ficam em pushTokens/{token} = { uid, url, ... }.
 //  Eles são gravados pelo próprio app quando a pessoa ativa as
 //  notificações em "Meu perfil".
 // =====================================================================
 const { onDocumentCreated } = require("firebase-functions/v2/firestore");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
+const { onCall, HttpsError } = require("firebase-functions/v2/https");
+const { defineSecret } = require("firebase-functions/params");
 const { setGlobalOptions, logger } = require("firebase-functions/v2");
 const admin = require("firebase-admin");
 
@@ -185,4 +193,167 @@ exports.lembretesEscalas = onSchedule({ schedule: "0 9 * * *", timeZone: TIME_ZO
     logger.info("Lembrete", { sid: d.id, date: s.date, days, ...result });
   }
   logger.info(`Lembretes de ${today}: ${snap.size} escala(s), ${total} notificação(ões).`);
+});
+
+// =====================================================================
+// 3) e 4) MINISTÉRIO DE ÁUDIO: lembretes por e-mail, WhatsApp e celular
+//    (antes eram enviados pelo GitHub Actions do site escala-audio)
+//
+//  - Lembretes configurados na aba Áudio > Notificações (padrão: 7 e 3 dias).
+//  - Cada lembrete vai UMA vez por escala e por responsável; fica marcado
+//    na escala (autoEmail7d, autoWhats7d, autoPush7d...).
+//  - Se um dia não rodar, o lembrete sai no dia seguinte.
+//  - Escalas VAGO e nomes sem cadastro no app são ignorados.
+//
+//  Senhas (Secret Manager), definidas uma vez no Cloud Shell:
+//    npx firebase-tools functions:secrets:set GMAIL_USER
+//    npx firebase-tools functions:secrets:set GMAIL_APP_PASSWORD
+// =====================================================================
+const GMAIL_USER = defineSecret("GMAIL_USER");
+const GMAIL_APP_PASSWORD = defineSecret("GMAIL_APP_PASSWORD");
+const APP_URL = "https://vitorpantano.github.io/ministerio_louvor/";
+
+const AUDIO_CONFIG_PADRAO = {
+  whatsappAtivo: true,
+  emailAtivo: true,
+  pushAtivo: true,
+  automaticoAtivo: true,
+  lembretesDias: [7, 3],
+  emailsCopia: "",
+  assunto: "Escala Áudio — {data} ({tipo})",
+  link: "",
+  mensagem: "Olá {nome}! 🎧\n\nLembrete da escala do Ministério de Áudio:\n📅 {diaSemana}, {data} — {tipo}\n{titulo}\n\nConfirme sua presença em: {link}\n\nDeus abençoe! 🙌"
+};
+
+function diasEntre(a, b) {
+  return Math.round((new Date(`${b}T12:00:00Z`) - new Date(`${a}T12:00:00Z`)) / 86400000);
+}
+function montarTexto(modelo, e, nome, link) {
+  const d = new Date(`${e.date}T12:00:00Z`);
+  const vars = {
+    nome: String(nome || "").trim().split(/\s+/)[0],
+    data: d.toLocaleDateString("pt-BR", { timeZone: "UTC" }),
+    diaSemana: d.toLocaleDateString("pt-BR", { weekday: "long", timeZone: "UTC" }),
+    tipo: e.tipo || "",
+    titulo: e.titulo || "",
+    link: link || ""
+  };
+  return String(modelo || "").replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m)).replace(/\n{3,}/g, "\n\n").trim();
+}
+const cabecalho = (faltam) => faltam === 0 ? "⏰ Sua escala é HOJE!" : faltam === 1 ? "⏰ Sua escala é AMANHÃ!" : `⏰ Faltam ${faltam} dias para a sua escala!`;
+const numeroWhats = (tel) => { const d = String(tel || "").replace(/\D/g, ""); return d.length === 10 || d.length === 11 ? "55" + d : d; };
+const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let transporter = null;
+async function enviarEmail(para, cc, assunto, texto) {
+  const user = GMAIL_USER.value();
+  const pass = String(GMAIL_APP_PASSWORD.value() || "").replace(/\s/g, "");
+  if (!user || !pass || user === "-" || pass === "-") throw new Error("Gmail não configurado (secrets GMAIL_USER / GMAIL_APP_PASSWORD)");
+  if (!transporter) {
+    const nodemailer = require("nodemailer");
+    transporter = nodemailer.createTransport({ service: "gmail", auth: { user, pass } });
+  }
+  await transporter.sendMail({ from: `"Ministério de Áudio" <${user}>`, to: para, cc: cc || undefined, subject: assunto, text: texto });
+}
+
+async function enviarWhats(telefone, apikey, texto) {
+  const url = `https://api.callmebot.com/whatsapp.php?phone=${encodeURIComponent("+" + numeroWhats(telefone))}&apikey=${encodeURIComponent(apikey)}&text=${encodeURIComponent(texto)}`;
+  const res = await fetch(url);
+  const corpo = (await res.text()).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  if (!res.ok || /invalid|error|not\s+(?:a\s+)?valid|blocked/i.test(corpo)) throw new Error(`CallMeBot ${res.status}: ${corpo.slice(0, 200)}`);
+  await esperar(4000); // o CallMeBot pede intervalo entre mensagens
+}
+
+// Faz o envio do dia. simular = true: só descreve o que seria enviado.
+async function lembretesAudioDoDia({ simular = false } = {}) {
+  const log = [];
+  const say = (t) => { log.push(t); logger.info(t); };
+  const fake = simular || DRY_RUN;
+
+  const cfgSnap = await db.doc("audioConfig/notificacoes").get();
+  const config = { ...AUDIO_CONFIG_PADRAO, ...(cfgSnap.exists ? cfgSnap.data() : {}) };
+  const dias = [...new Set((config.lembretesDias || []).map(Number).filter((n) => Number.isInteger(n) && n >= 0))].sort((a, b) => b - a);
+  const link = config.link || `${APP_URL}#/audio`;
+  say(`${simular ? "🧪 SIMULAÇÃO (nada é enviado)" : "Envio"} · lembretes: ${dias.join(", ") || "nenhum"} dia(s) antes`);
+  if (!config.automaticoAtivo) { say("Envio automático desativado em Notificações. Nada a fazer."); return log; }
+  if (!dias.length) { say("Nenhum lembrete configurado."); return log; }
+
+  const hoje = todayISO();
+  const snap = await db.collection("audioSchedules").where("date", ">=", hoje).where("date", "<=", addDays(hoje, dias[0])).get();
+  const escalas = snap.docs.map((d) => ({ id: d.id, ref: d.ref, ...d.data() })).sort((a, b) => a.date.localeCompare(b.date));
+  const cc = String(config.emailsCopia || "").split(",").map((x) => x.trim()).filter(Boolean).join(",");
+
+  let enviados = 0, falhas = 0, pulados = 0;
+  for (const e of escalas) {
+    const faltam = diasEntre(hoje, e.date);
+    // Lembrete "da vez": o menor N com faltam <= N (faltam 5 -> lembrete de 7; faltam 2 -> lembrete de 3)
+    const n = [...dias].reverse().find((d) => faltam <= d);
+    if (n === undefined) continue;
+    const rotulo = `${e.date} ${e.tipo} — ${e.responsavel || "VAGO"} (lembrete ${n}d, faltam ${faltam})`;
+    if (!e.responsavelId) {
+      if (e.responsavel && String(e.responsavel).trim() !== "VAGO") say(`⚠️ ${rotulo}: nome sem cadastro no app, nada enviado`);
+      continue;
+    }
+    const [uSnap, pSnap] = await db.getAll(db.doc(`users/${e.responsavelId}`), db.doc(`audioPrivate/${e.responsavelId}`));
+    const u = uSnap.exists ? uSnap.data() : {};
+    if (!uSnap.exists || u.active === false) { say(`⚠️ ${rotulo}: cadastro inativo ou excluído`); continue; }
+    const key = pSnap.exists ? String(pSnap.get("callmebotKey") || "") : "";
+    const marca = e.responsavelId;
+    const texto = `${cabecalho(faltam)}\n\n${montarTexto(config.mensagem, e, u.name, link)}`;
+    const assunto = montarTexto(config.assunto, e, u.name, link);
+
+    const canais = [
+      { ativo: config.emailAtivo, campo: `autoEmail${n}d`, nome: "✉️ E-mail", pronto: !!u.email, motivo: "sem e-mail no cadastro",
+        enviar: () => enviarEmail(u.email, cc, assunto, texto) },
+      { ativo: config.whatsappAtivo, campo: `autoWhats${n}d`, nome: "💬 WhatsApp", pronto: !!(u.phone && key), motivo: u.phone ? "sem WhatsApp automático (chave CallMeBot)" : "sem telefone no cadastro",
+        enviar: () => enviarWhats(u.phone, key, texto) },
+      { ativo: config.pushAtivo, campo: `autoPush${n}d`, nome: "📱 Celular", pronto: true, motivo: "",
+        enviar: async () => {
+          const r = await sendToUsers([marca], () => ({
+            title: faltam === 0 ? "🎧 Escala do áudio HOJE" : faltam === 1 ? "🎧 Escala do áudio amanhã" : `🎧 Escala do áudio em ${faltam} dias`,
+            body: cut(`${fmtDay(e.date)} · ${e.tipo || ""}${e.titulo ? " · " + e.titulo : ""}${e.confirmado ? "" : " · toque para confirmar"}`, 180),
+            path: "#/audio",
+            tag: `audio-${e.id}`
+          }));
+          if (!r.sent) throw Object.assign(new Error("nenhum celular com notificações ativadas"), { quiet: true });
+        } }
+    ];
+    for (const c of canais) {
+      if (!c.ativo) continue;
+      if (e[c.campo] === marca) { pulados++; continue; }
+      if (!c.pronto) { say(`⚠️ ${c.nome} não enviado: ${rotulo} — ${c.motivo}`); continue; }
+      if (fake) { say(`🧪 ${c.nome} seria enviado: ${rotulo}`); continue; }
+      try {
+        await c.enviar();
+        await e.ref.update({ [c.campo]: marca });
+        enviados++;
+        say(`✅ ${c.nome}: ${rotulo}`);
+      } catch (err) {
+        if (err.quiet) { say(`⚠️ ${c.nome} não enviado: ${rotulo} — ${err.message}`); continue; }
+        falhas++;
+        say(`❌ ${c.nome}: ${rotulo} — ${err.message}`);
+      }
+    }
+  }
+  say(`Resumo: ${enviados} enviado(s), ${falhas} falha(s), ${pulados} já enviado(s) antes.`);
+  return log;
+}
+
+exports.lembretesAudio = onSchedule({
+  schedule: "17 9 * * *", timeZone: TIME_ZONE, retryCount: 0, timeoutSeconds: 300,
+  secrets: [GMAIL_USER, GMAIL_APP_PASSWORD]
+}, async () => {
+  await lembretesAudioDoDia();
+});
+
+// Botão da aba Áudio (só liderança do áudio: Admin, ou Ministro com a função Áudio)
+exports.lembretesAudioAgora = onCall({ timeoutSeconds: 300, secrets: [GMAIL_USER, GMAIL_APP_PASSWORD] }, async (req) => {
+  if (!req.auth) throw new HttpsError("unauthenticated", "Faça login.");
+  const me = await db.doc(`users/${req.auth.uid}`).get();
+  const p = me.exists ? me.data() : {};
+  const ok = p.active !== false && (p.status || "approved") === "approved"
+    && (p.role === "admin" || (p.role === "ministro" && (p.functions || []).includes("Áudio")));
+  if (!ok) throw new HttpsError("permission-denied", "Só a liderança do áudio pode fazer isso.");
+  const log = await lembretesAudioDoDia({ simular: req.data?.simular !== false });
+  return { log };
 });

@@ -51,7 +51,7 @@
       window.__LOUVOR_DEMO = persona;
       window.__LOUVOR_DEMO_KEY = K;
       var base = "https://www.gstatic.com/firebasejs/10.12.2/firebase-", map = {};
-      ["app", "auth", "firestore", "messaging"].forEach(function (n) {
+      ["app", "auth", "firestore", "messaging", "functions"].forEach(function (n) {
         map[base + n + ".js"] = new URL("demo/firebase-" + n + ".js", location.href).href;
       });
       document.write('<script type="importmap">' + JSON.stringify({ imports: map }) + "<\/script>");

@@ -2,7 +2,7 @@
 //  app.js - Ministério de Louvor · Bola de Neve Sorocaba
 //  SPA em JavaScript puro (ES Modules) + Firebase Auth + Cloud Firestore
 // =====================================================================
-import { auth, db, isConfigured, firebaseConfig } from "./firebase-config.js";
+import { app, auth, db, isConfigured, firebaseConfig } from "./firebase-config.js";
 import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
@@ -12,6 +12,7 @@ import {
   collection, doc, getDoc, getDocs, onSnapshot, addDoc, setDoc, updateDoc, deleteDoc,
   runTransaction, serverTimestamp, writeBatch, query, orderBy, limitToLast, increment
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-functions.js";
 import { Metronome, MetronomePanel } from "./metronome.js";
 import { pushStatus, enablePush, disablePush, refreshPush, forgetDevice } from "./push.js";
 
@@ -112,13 +113,16 @@ const state = {
   shellRendered: false,
   currentView: null,
   pendingBlocks: new Set(),
+  // Ministério de áudio (só para quem tem a função Áudio)
+  audio: [], audioConfig: null, audioPrivate: {}, audioUnsubs: [], audioLoaded: false, audioAccess: "",
   filters: {
     escalas: { scope: "all", when: "week", q: "" },
     repertorio: { q: "", key: "", tag: "" },
     membros: { q: "", fn: "" },
     relatorios: { preset: "90", start: "", end: "", minister: "", rankSort: "desc" },
     agenda: { ym: todayISOInit().slice(0, 7), selected: todayISOInit() },
-    indisp: { ym: todayISOInit().slice(0, 7), period: "month", q: "", target: null }
+    indisp: { ym: todayISOInit().slice(0, 7), period: "month", q: "", target: null },
+    audio: { ym: todayISOInit().slice(0, 7) }
   }
 };
 
@@ -219,6 +223,7 @@ const ICONS = {
   calendar: "M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 0 1 2.25-2.25h13.5A2.25 2.25 0 0 1 21 7.5v11.25m-18 0A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75m-18 0v-7.5A2.25 2.25 0 0 1 5.25 9h13.5A2.25 2.25 0 0 1 21 11.25v7.5",
   music: "m9 9 10.5-3m0 6.553v3.75a2.25 2.25 0 0 1-1.632 2.163l-1.32.377a1.803 1.803 0 1 1-.99-3.467l2.31-.66a2.25 2.25 0 0 0 1.632-2.163Zm0 0V2.25L9 5.25v10.303m0 0v3.75a2.25 2.25 0 0 1-1.632 2.163l-1.32.377a1.803 1.803 0 0 1-.99-3.467l2.31-.66A2.25 2.25 0 0 0 9 15.553Z",
   metronome: "M12 6v6l3.5 3.5M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
+  audio: "M19.114 5.636a9 9 0 0 1 0 12.728M16.463 8.288a5.25 5.25 0 0 1 0 7.424M6.75 8.25l4.72-4.72a.75.75 0 0 1 1.28.53v15.88a.75.75 0 0 1-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.009 9.009 0 0 1 2.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75Z",
   bell: "M14.857 17.082a23.848 23.848 0 0 0 5.454-1.31A8.967 8.967 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.967 8.967 0 0 1-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 0 1-5.714 0m5.714 0a3 3 0 1 1-5.714 0",
   more: "M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5",
   users: "M15 19.128a9.38 9.38 0 0 0 2.625.372 9.337 9.337 0 0 0 4.121-.952 4.125 4.125 0 0 0-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 0 1 8.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0 1 11.964-3.07M12 6.375a3.375 3.375 0 1 1-6.75 0 3.375 3.375 0 0 1 6.75 0Zm8.25 2.25a2.625 2.625 0 1 1-5.25 0 2.625 2.625 0 0 1 5.25 0Z",
@@ -598,12 +603,14 @@ function stopSubscriptions() {
   state.unsubs = [];
   state.profileUnsub?.();
   state.profileUnsub = null;
+  stopAudio();
 }
 
 function resetState() {
   state.profile = null;
   state.users = []; state.songs = []; state.schedules = []; state.unavail = []; state.events = [];
   state.loaded = { users: false, songs: false, schedules: false, unavail: false, events: false };
+  state.audio = []; state.audioConfig = null; state.audioPrivate = {}; state.audioLoaded = false; state.audioAccess = "";
   state.shellRendered = false;
 }
 
@@ -630,6 +637,7 @@ function listenProfile(user) {
     state.profile = { id: snap.id, ...snap.data() };
     if (state.profile.active === false || !isApproved(state.profile)) {
       state.unsubs.forEach((u) => u()); state.unsubs = [];
+      stopAudio(); state.audioAccess = "";
       state.shellRendered = false;
       if (state.profile.active === false) renderBlocked();
       else renderAwaitingApproval(state.profile);
@@ -639,9 +647,12 @@ function listenProfile(user) {
     if (!state.shellRendered) {
       renderShell();
       subscribeData();
+      subscribeAudio();
       router();
       refreshPush(user.uid);
-    } else if (prev?.role !== state.profile.role || prev?.name !== state.profile.name) {
+    } else if (prev?.role !== state.profile.role || prev?.name !== state.profile.name || hasAudio(prev) !== hasAudio()) {
+      const accessChanged = state.audioAccess !== (hasAudio() ? (isAudioLeader() ? "leader" : "member") : "");
+      if (accessChanged) subscribeAudio();
       renderShell();
       router();
       if (prev && prev.role !== state.profile.role) toast(`Seu perfil foi alterado para ${ROLES[state.profile.role]?.label}.`, "info");
@@ -693,6 +704,7 @@ function scheduleRefresh() {
     if (v.refresh) v.refresh(el); else v.render(el);
     updateConflictBadge();
     updateChatBadge();
+    updateAudioBadge();
   });
 }
 
@@ -924,6 +936,7 @@ function navItems() {
   return [
     { route: "dashboard", label: "Início", icon: "home" },
     { route: "escalas", label: "Escalas", icon: "calendar" },
+    hasAudio() && { route: "audio", label: "Áudio", icon: "audio" },
     { route: "agenda", label: "Agenda da igreja", icon: "agenda" },
     { route: "repertorio", label: "Repertório", icon: "music" },
     { action: "metronome", label: "Metrônomo", icon: "metronome" },
@@ -937,7 +950,7 @@ function navItems() {
 function renderShell() {
   const p = state.profile;
   const side = navItems().map((n) => n.route
-    ? `<a href="#/${n.route}" data-nav="${n.route}" class="nav-link flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">${icon(n.icon)}<span class="flex-1">${n.label}</span>${n.route === "dashboard" ? `<span data-conflict-badge class="hidden rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}${n.route === "escalas" ? `<span data-chat-badge title="Escalas com mensagens novas" class="hidden rounded-full bg-brand-600 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}${n.route === "membros" ? `<span data-pending-badge title="Cadastros aguardando aprovação" class="hidden rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}</a>`
+    ? `<a href="#/${n.route}" data-nav="${n.route}" class="nav-link flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">${icon(n.icon)}<span class="flex-1">${n.label}</span>${n.route === "dashboard" ? `<span data-conflict-badge class="hidden rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}${n.route === "escalas" ? `<span data-chat-badge title="Escalas com mensagens novas" class="hidden rounded-full bg-brand-600 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}${n.route === "membros" ? `<span data-pending-badge title="Cadastros aguardando aprovação" class="hidden rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}${n.route === "audio" ? `<span data-audio-badge title="Escalas do áudio para confirmar" class="hidden rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}</a>`
     : `<button data-action="${n.action}" class="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">${icon(n.icon)}<span>${n.label}</span></button>`
   ).join("");
 
@@ -949,7 +962,7 @@ function renderShell() {
     { action: "more", label: "Mais", icon: "more" }
   ].map((n) => n.route
     ? `<a href="#/${n.route}" data-nav="${n.route}" class="nav-link relative flex flex-col items-center gap-0.5 rounded-xl py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400"><span class="nav-pill">${icon(n.icon, "h-6 w-6")}</span><span class="nav-label">${n.label}</span>${n.route === "dashboard" ? `<span data-conflict-badge class="absolute right-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-rose-600 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white"></span>` : ""}${n.route === "escalas" ? `<span data-chat-badge class="absolute right-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-brand-600 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white ring-2 ring-white dark:ring-slate-900"></span>` : ""}</a>`
-    : `<button data-action="${n.action}" ${n.action === "more" ? 'data-nav-more' : ""} class="relative flex flex-col items-center gap-0.5 rounded-xl py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400"><span class="nav-pill">${icon(n.icon, "h-6 w-6")}</span><span class="nav-label">${n.label}</span>${n.action === "more" ? `<span data-pending-badge class="absolute right-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-amber-500 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white ring-2 ring-white dark:ring-slate-900"></span>` : ""}</button>`
+    : `<button data-action="${n.action}" ${n.action === "more" ? 'data-nav-more' : ""} class="relative flex flex-col items-center gap-0.5 rounded-xl py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400"><span class="nav-pill">${icon(n.icon, "h-6 w-6")}</span><span class="nav-label">${n.label}</span>${n.action === "more" ? `<span data-audio-badge class="absolute left-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-amber-500 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white ring-2 ring-white dark:ring-slate-900"></span><span data-pending-badge class="absolute right-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-amber-500 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white ring-2 ring-white dark:ring-slate-900"></span>` : ""}</button>`
   ).join("");
 
   $("#app").innerHTML = `
@@ -993,7 +1006,7 @@ function renderShell() {
 }
 
 function highlightNav(route) {
-  const more = ["agenda", "membros", "indisponibilidade", "relatorios", "perfil"];
+  const more = ["audio", "agenda", "membros", "indisponibilidade", "relatorios", "perfil"];
   $$(".nav-link").forEach((a) => {
     const active = a.dataset.nav === route || (route === "escala" && a.dataset.nav === "escalas");
     if (a.closest(".bottom-nav")) {
@@ -1014,6 +1027,7 @@ function highlightNav(route) {
 
 function openMoreMenu() {
   const items = [
+    hasAudio() && { route: "audio", label: "Áudio", icon: "audio", desc: "Escala do ministério de áudio" },
     { route: "agenda", label: "Agenda da igreja", icon: "agenda", desc: "Cultos, eventos e ensaios" },
     { route: "indisponibilidade", label: "Datas indisponíveis", icon: "block", desc: "Bloqueie sua agenda" },
     { route: "membros", label: "Membros", icon: "users", desc: "Equipe do ministério" },
@@ -1030,6 +1044,7 @@ function openMoreMenu() {
             <span class="grid h-10 w-10 place-items-center rounded-xl bg-brand-50 text-brand-600 dark:bg-brand-500/10 dark:text-brand-300">${icon(i.icon)}</span>
             <span class="flex-1"><span class="block text-sm font-semibold text-slate-800 dark:text-slate-100">${i.label}</span><span class="block text-xs text-slate-500">${i.desc}</span></span>
             ${i.route === "membros" ? `<span data-pending-badge class="hidden rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}
+            ${i.route === "audio" ? `<span data-audio-badge class="hidden rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}
             ${icon("chevron", "h-4 w-4 text-slate-400")}
           </a>`).join("")}
         <button data-go data-action="theme" class="flex w-full items-center gap-3 rounded-2xl p-3 hover:bg-slate-50 dark:hover:bg-slate-800">
@@ -1043,6 +1058,8 @@ function openMoreMenu() {
       </div>`
   });
   $$("[data-go]", m.el).forEach((a) => a.addEventListener("click", () => setTimeout(m.close, 0)));
+  updateConflictBadge();
+  updateAudioBadge();
 }
 
 // ---------------------------------------------------------------------
@@ -1216,6 +1233,7 @@ routes.dashboard = {
         <h1 class="mt-1 text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white sm:text-3xl">${greet}, ${esc(firstName(me.name))} 👋</h1>
         <div class="mt-2 flex flex-wrap gap-1.5">${roleBadge(me.role)}${(me.functions || []).map(fnBadge).join("")}</div>
       </div>
+      ${dashAudioHTML()}
 
       <div class="grid grid-cols-3 gap-3">
         ${stat(upcoming.length, "Próximas escalas", "calendar", "bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300")}
@@ -2959,6 +2977,839 @@ async function refreshPushUI() {
   }
 }
 
+// =====================================================================
+// ÁUDIO: escala do ministério de áudio (antigo site escala-audio)
+// Coleções: audioSchedules, audioConfig/notificacoes, audioPrivate/{uid}
+// =====================================================================
+const AUDIO_FN = "Áudio";
+const AUDIO_TIPOS = ["Quinta", "Domingo Manhã", "Domingo Noite", "Extra"];
+const AUDIO_STATUS = {
+  ok: { label: "Confirmado", emoji: "✅", dot: "bg-emerald-500", bar: "border-l-emerald-500", chip: "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300", cell: "bg-emerald-600 text-white" },
+  pend: { label: "Pendente", emoji: "⏳", dot: "bg-amber-500", bar: "border-l-amber-500", chip: "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300", cell: "bg-amber-500 text-white" },
+  vago: { label: "Vago", emoji: "❌", dot: "bg-rose-500", bar: "border-l-rose-500", chip: "bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300", cell: "bg-rose-600 text-white" }
+};
+const AUDIO_CONFIG_PADRAO = {
+  whatsappAtivo: true,
+  emailAtivo: true,
+  pushAtivo: true,
+  automaticoAtivo: true,
+  lembretesDias: [7, 3],
+  antecedenciaDias: 7,
+  emailsCopia: "",
+  assunto: "Escala Áudio — {data} ({tipo})",
+  link: "",
+  mensagem: "Olá {nome}! 🎧\n\nLembrete da escala do Ministério de Áudio:\n📅 {diaSemana}, {data} — {tipo}\n{titulo}\n\nConfirme sua presença em: {link}\n\nDeus abençoe! 🙌",
+  emailjsServiceId: "",
+  emailjsTemplateId: "",
+  emailjsPublicKey: ""
+};
+// Sistema antigo (somente leitura, para a importação)
+const AUDIO_OLD = { project: "escala-audio-bola-de-neve", key: "AIzaSyCeArSQ8R9W8japktjIfdigLkWldcqTyF0" };
+
+const hasAudio = (p = state.profile) => (p?.functions || []).includes(AUDIO_FN);
+const isAudioLeader = () => isAdmin() || (isMinistro() && hasAudio());
+const audioCfg = () => ({ ...AUDIO_CONFIG_PADRAO, ...(state.audioConfig || {}) });
+const audioLink = () => audioCfg().link || new URL("./", location.href).href + "#/audio";
+const audioTeam = () => activeUsers().filter((u) => hasAudio(u)).sort(byName);
+const isVago = (e) => !e.responsavelId && (!e.responsavel || String(e.responsavel).trim() === "VAGO");
+const audioStatus = (e) => (isVago(e) ? "vago" : e.confirmado ? "ok" : "pend");
+const audioPerson = (e) => (e.responsavelId ? userById(e.responsavelId) : null);
+const audioName = (e) => (isVago(e) ? "VAGO" : audioPerson(e)?.name || String(e.responsavel || "—").trim());
+const isMyAudio = (e) => !!e.responsavelId && e.responsavelId === myId();
+const canConfirmAudio = (e) => !isVago(e) && (isAudioLeader() || isMyAudio(e));
+const audioKey = (e) => `${e.date || ""}-${AUDIO_TIPOS.includes(e.tipo) ? AUDIO_TIPOS.indexOf(e.tipo) : 9}`;
+const audioSorted = () => [...state.audio].sort((a, b) => audioKey(a).localeCompare(audioKey(b)));
+const audioOn = (iso) => audioSorted().filter((e) => e.date === iso);
+const audioUpcoming = () => audioSorted().filter((e) => e.date >= todayISO());
+// Valor gravado nas marcas de envio automático (uid; ou o nome, para escalas antigas sem cadastro)
+const audioMarker = (e) => e.responsavelId || String(e.responsavel || "").trim();
+const normTipo = (t) => {
+  const n = norm(t);
+  if (n.includes("domingo") && n.includes("manha")) return "Domingo Manhã";
+  if (n.includes("domingo") && n.includes("noite")) return "Domingo Noite";
+  if (n.startsWith("quinta")) return "Quinta";
+  return String(t || "Extra").trim() || "Extra";
+};
+
+function audioText(modelo, e) {
+  const d = parseISO(e.date);
+  const vars = {
+    nome: String(audioName(e)).split(" ")[0],
+    data: d.toLocaleDateString("pt-BR"),
+    diaSemana: d.toLocaleDateString("pt-BR", { weekday: "long" }),
+    tipo: e.tipo || "",
+    titulo: e.titulo || "",
+    link: audioLink()
+  };
+  return String(modelo || "").replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m)).replace(/\n{3,}/g, "\n\n").trim();
+}
+
+// ---------------------------------------------------------------------
+// Dados (só para quem tem a função Áudio)
+// ---------------------------------------------------------------------
+function stopAudio() {
+  state.audioUnsubs.forEach((u) => u());
+  state.audioUnsubs = [];
+}
+
+function subscribeAudio() {
+  stopAudio();
+  state.audio = []; state.audioConfig = null; state.audioPrivate = {}; state.audioLoaded = false;
+  state.audioAccess = hasAudio() ? (isAudioLeader() ? "leader" : "member") : "";
+  if (!state.audioAccess) { updateAudioBadge(); return; }
+  const warn = (what) => (err) => {
+    console.warn(what, err);
+    if (what === "audioSchedules") {
+      state.audio = []; state.audioLoaded = true; scheduleRefresh();
+      toast(err?.code === "permission-denied"
+        ? "Sem permissão para ler a escala do áudio. Publique o firestore.rules atualizado."
+        : "Erro ao carregar a escala do áudio: " + firebaseErrorMessage(err), "error", 8000);
+    }
+  };
+  state.audioUnsubs.push(onSnapshot(collection(db, "audioSchedules"), (snap) => {
+    state.audio = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    state.audioLoaded = true;
+    scheduleRefresh();
+    updateAudioBadge();
+  }, warn("audioSchedules")));
+  state.audioUnsubs.push(onSnapshot(doc(db, "audioConfig", "notificacoes"), (snap) => {
+    state.audioConfig = snap.exists() ? snap.data() : null;
+    scheduleRefresh();
+  }, warn("audioConfig")));
+  if (state.audioAccess === "leader") {
+    state.audioUnsubs.push(onSnapshot(collection(db, "audioPrivate"), (snap) => {
+      state.audioPrivate = Object.fromEntries(snap.docs.map((d) => [d.id, d.data()]));
+      scheduleRefresh();
+    }, warn("audioPrivate")));
+  } else {
+    state.audioUnsubs.push(onSnapshot(doc(db, "audioPrivate", myId()), (snap) => {
+      state.audioPrivate = snap.exists() ? { [myId()]: snap.data() } : {};
+      scheduleRefresh();
+    }, warn("audioPrivate")));
+  }
+}
+
+// Selo no menu: minhas escalas do áudio nos próximos 30 dias ainda sem confirmação
+function updateAudioBadge() {
+  const limit = addDays(todayISO(), 30);
+  const n = hasAudio() ? state.audio.filter((e) => isMyAudio(e) && !e.confirmado && e.date >= todayISO() && e.date <= limit).length : 0;
+  $$("[data-audio-badge]").forEach((el) => { el.textContent = n; el.classList.toggle("hidden", !n); });
+}
+
+// ---------------------------------------------------------------------
+// Componentes
+// ---------------------------------------------------------------------
+function audioSentMarks(e) {
+  const dias = audioCfg().lembretesDias || [];
+  const mk = audioMarker(e);
+  const auto = dias.flatMap((n) => [
+    e[`autoEmail${n}d`] === mk ? `✉️${n}d` : "",
+    e[`autoWhats${n}d`] === mk ? `💬${n}d` : "",
+    e[`autoPush${n}d`] === mk ? `📱${n}d` : ""
+  ]).filter(Boolean);
+  const manual = [e.avisadoWhatsEm ? "💬 avisado" : "", e.avisadoEmailEm ? "✉️ avisado" : ""].filter(Boolean);
+  return [
+    auto.length ? `<span class="${UI.chip} bg-fuchsia-100 text-fuchsia-700 dark:bg-fuchsia-500/15 dark:text-fuchsia-300" title="Lembretes automáticos já enviados">🤖 ${auto.join(" ")}</span>` : "",
+    manual.length ? `<span class="${UI.chip} bg-sky-100 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300" title="Avisos manuais já enviados">${manual.join(" · ")}</span>` : ""
+  ].join("");
+}
+
+function audioRowHTML(e, { marks = false } = {}) {
+  const st = audioStatus(e);
+  const S = AUDIO_STATUS[st];
+  const p = audioPerson(e);
+  const leader = isAudioLeader();
+  const unav = p && unavailabilityFor(p.id, e.date);
+  return `
+    <div class="flex items-center gap-3 rounded-2xl border-l-4 ${S.bar} bg-slate-50 p-2.5 dark:bg-slate-800/60">
+      ${dateBlock(e.date, isMyAudio(e) && e.date >= todayISO())}
+      <div class="min-w-0 flex-1">
+        <p class="truncate text-xs font-semibold text-slate-500 dark:text-slate-400">${esc(e.tipo || "")}${e.titulo ? ` · <span class="italic">${esc(e.titulo)}</span>` : ""}</p>
+        <p class="mt-0.5 flex min-w-0 items-center gap-2 text-sm font-bold ${st === "vago" ? "text-rose-600 dark:text-rose-400" : "text-slate-900 dark:text-white"}">
+          ${st !== "vago" ? avatar(p || { name: audioName(e) }, "h-6 w-6 text-[9px]") : ""}
+          <span class="truncate">${esc(audioName(e))}</span>${isMyAudio(e) ? `<span class="shrink-0 text-[10px] font-bold text-brand-600 dark:text-brand-400">você</span>` : ""}
+        </p>
+        <p class="mt-1 flex flex-wrap items-center gap-1">
+          <span class="${UI.chip} ${S.chip}">${S.emoji} ${S.label}</span>
+          ${!p && st !== "vago" ? `<span class="${UI.chip} bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300" title="Nome vindo do sistema antigo, sem cadastro no app">sem cadastro</span>` : ""}
+          ${unav ? `<span class="${UI.chip} bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">⚠ indisponível</span>` : ""}
+          ${marks && leader ? audioSentMarks(e) : ""}
+        </p>
+      </div>
+      <div class="flex shrink-0 flex-col items-end gap-1">
+        ${canConfirmAudio(e) ? `<button data-action="audio-confirm" data-id="${e.id}" class="rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${e.confirmado ? "bg-slate-200 text-slate-600 hover:bg-slate-300 dark:bg-slate-700 dark:text-slate-200" : "bg-emerald-600 text-white hover:bg-emerald-700"}">${e.confirmado ? "Desfazer" : "Confirmar"}</button>` : ""}
+        ${leader ? `<div class="flex">
+          ${st !== "vago" ? `<button data-action="audio-aviso" data-id="${e.id}" class="${UI.iconBtn} h-8 w-8" title="Enviar aviso" aria-label="Enviar aviso">${icon("bell", "h-4 w-4")}</button>` : ""}
+          <button data-action="audio-edit" data-id="${e.id}" class="${UI.iconBtn} h-8 w-8" title="Editar" aria-label="Editar">${icon("edit", "h-4 w-4")}</button>
+        </div>` : ""}
+      </div>
+    </div>`;
+}
+
+function audioMineCardHTML() {
+  const mine = audioUpcoming().filter(isMyAudio);
+  if (!mine.length) return "";
+  const e = mine[0];
+  const st = audioStatus(e);
+  const pend = mine.filter((x) => !x.confirmado).length;
+  const d = daysUntil(e.date);
+  return `
+    <section class="mb-5 overflow-hidden rounded-3xl bg-gradient-to-br from-slate-800 to-slate-950 p-5 text-white shadow-lg dark:from-slate-800 dark:to-black">
+      <p class="text-xs font-semibold uppercase tracking-wider text-white/60">🎧 Sua próxima escala no áudio</p>
+      <div class="mt-2 flex items-center gap-4">
+        <div class="min-w-0 flex-1">
+          <p class="text-xl font-extrabold">${esc(capitalize(fmtLong(e.date)))}</p>
+          <p class="text-sm text-white/80">${esc(e.tipo || "")}${e.titulo ? " · " + esc(e.titulo) : ""}</p>
+          <p class="mt-2"><span class="${UI.chip} ${AUDIO_STATUS[st].chip}">${AUDIO_STATUS[st].emoji} ${AUDIO_STATUS[st].label}</span>${pend > 1 ? ` <span class="text-xs text-white/70">· ${pend} escalas sem confirmar</span>` : ""}</p>
+        </div>
+        <span class="shrink-0 rounded-2xl bg-white/10 px-3 py-2 text-center">${d === 0 ? `<span class="block text-base font-extrabold">HOJE</span>` : `<span class="block text-2xl font-extrabold leading-none">${d}</span><span class="text-[10px] font-semibold uppercase">${d === 1 ? "dia" : "dias"}</span>`}</span>
+      </div>
+      ${!e.confirmado ? `<button data-action="audio-confirm" data-id="${e.id}" class="${UI.btn} mt-4 w-full bg-emerald-500 text-white hover:bg-emerald-600">${icon("check", "h-4 w-4")} Confirmar presença</button>` : ""}
+    </section>`;
+}
+
+// ---------------------------------------------------------------------
+// Tela
+// ---------------------------------------------------------------------
+routes.audio = {
+  render(el) {
+    if (!hasAudio()) {
+      el.innerHTML = pageHeader("🎧 Áudio", "Escala do ministério de áudio") +
+        emptyState("🎧", "Aba do ministério de áudio", "Ela aparece para quem tem a função Áudio no perfil. Peça a um Admin para incluir a função no seu cadastro.");
+      return;
+    }
+    const leader = isAudioLeader();
+    el.innerHTML = `
+      ${pageHeader("🎧 Áudio", "Escala do ministério de áudio", leader ? `
+        <button data-action="audio-config" class="${UI.secondary}">${icon("bell", "h-4 w-4")} Notificações</button>
+        <button data-action="audio-new" class="${UI.primary}">${icon("plus", "h-4 w-4")} Nova escala</button>` : "")}
+      <div data-audio-import></div>
+      <div data-audio-mine></div>
+      <div class="grid gap-5 lg:grid-cols-5">
+        <section class="${UI.card} p-3 sm:p-5 lg:col-span-3" data-audio-cal></section>
+        <section class="${UI.card} flex flex-col p-5 lg:col-span-2" data-audio-next></section>
+      </div>
+      ${leader ? `<section class="${UI.card} mt-5 p-5" data-audio-avisos></section>` : ""}
+      <div class="mt-5 grid gap-5 lg:grid-cols-2">
+        <section class="${UI.card} p-5" data-audio-stats></section>
+        <section class="${UI.card} p-5" data-audio-team></section>
+      </div>`;
+    this.refresh(el);
+  },
+  refresh(el) {
+    const cal = $("[data-audio-cal]", el);
+    if (!hasAudio() || !cal || !!$("[data-audio-avisos]", el) !== isAudioLeader()) return this.render(el);
+    if (!state.audioLoaded || !allLoaded()) { cal.innerHTML = loadingBlock(); return; }
+    const f = state.filters.audio;
+    const today = todayISO();
+    const leader = isAudioLeader();
+
+    // Importação do sistema antigo (Admin, até ser feita)
+    $("[data-audio-import]", el).innerHTML = isAdmin() && !state.audioConfig?.importadoEm ? `
+      <div class="mb-5 flex flex-wrap items-center gap-3 rounded-2xl border-2 border-dashed border-brand-300 bg-brand-50 p-4 text-brand-900 dark:border-brand-500/40 dark:bg-brand-500/10 dark:text-brand-100">
+        <span class="text-2xl">📦</span>
+        <span class="min-w-0 flex-1 text-sm"><b>Trazer a escala do sistema antigo do áudio</b><span class="block text-xs opacity-80">Importa as escalas, os contatos e as chaves do WhatsApp automático de vitorpantano.github.io/escala-audio.</span></span>
+        <button data-action="audio-import" class="${UI.primary}">Importar</button>
+      </div>` : "";
+
+    $("[data-audio-mine]", el).innerHTML = audioMineCardHTML();
+
+    // Calendário
+    cal.innerHTML = calendarHTML(f.ym, (iso) => {
+      const items = audioOn(iso);
+      const isToday = iso === today;
+      return `
+        <button type="button" data-audio-day="${iso}" class="flex min-h-[3.25rem] flex-col items-stretch rounded-xl border border-transparent p-1 text-left transition hover:bg-slate-50 dark:hover:bg-slate-800/60 sm:min-h-[5.5rem] sm:p-1.5 ${iso < today ? "opacity-60" : ""}">
+          <span class="mx-auto grid h-6 w-6 place-items-center rounded-full text-xs font-bold sm:mx-0 ${isToday ? "bg-brand-600 text-white" : "text-slate-700 dark:text-slate-200"}">${parseISO(iso).getDate()}</span>
+          <span class="mt-1 flex flex-wrap justify-center gap-0.5 sm:hidden">${items.map((e) => `<span class="h-1.5 w-1.5 rounded-full ${AUDIO_STATUS[audioStatus(e)].dot}"></span>`).join("")}</span>
+          <span class="mt-1 hidden space-y-0.5 sm:block">
+            ${items.slice(0, 3).map((e) => { const S = AUDIO_STATUS[audioStatus(e)]; return `<span class="block truncate rounded px-1 text-[10px] font-semibold ${S.cell}" title="${esc(e.tipo)} · ${esc(audioName(e))}">${S.emoji} ${esc(firstName(audioName(e)))}</span>`; }).join("")}
+            ${items.length > 3 ? `<span class="block px-1 text-[10px] text-slate-400">+${items.length - 3}</span>` : ""}
+          </span>
+        </button>`;
+    }) + `
+      <div class="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500">
+        ${Object.values(AUDIO_STATUS).map((s) => `<span class="inline-flex items-center gap-1"><span class="h-2 w-2 rounded-full ${s.dot}"></span>${s.label}</span>`).join("")}
+        <span class="ml-auto">Toque em um dia para ver${leader ? " ou criar" : ""} a escala</span>
+      </div>`;
+    bindCalendarNav(cal, () => f.ym, (v) => { f.ym = v; }, () => this.refresh(el));
+    $$("[data-audio-day]", cal).forEach((b) => b.addEventListener("click", () => openAudioDay(b.dataset.audioDay)));
+
+    // Próximas escalas
+    const next = audioUpcoming();
+    $("[data-audio-next]", el).innerHTML = `
+      <h2 class="mb-3 flex items-center justify-between text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Próximas escalas <span class="text-xs font-semibold normal-case tracking-normal">${next.length}</span></h2>
+      ${next.length ? `<div class="thin-scroll -mr-2 max-h-[32rem] space-y-2 overflow-y-auto pr-2">${next.map((e) => audioRowHTML(e, { marks: true })).join("")}</div>`
+        : emptyState("🎧", "Nenhuma escala futura", leader ? "Toque em Nova escala ou em um dia do calendário." : "")}`;
+
+    // Participações no mês do calendário
+    const monthItems = state.audio.filter((e) => e.date?.startsWith(f.ym) && !isVago(e));
+    const counts = new Map(audioTeam().map((u) => [u.id, { name: u.name, user: u, n: 0 }]));
+    for (const e of monthItems) {
+      const k = e.responsavelId || "nome:" + norm(e.responsavel);
+      if (!counts.has(k)) counts.set(k, { name: audioName(e), user: audioPerson(e), n: 0 });
+      counts.get(k).n++;
+    }
+    const rows = [...counts.values()].sort((a, b) => b.n - a.n || String(a.name).localeCompare(String(b.name), "pt-BR"));
+    const vagos = state.audio.filter((e) => e.date?.startsWith(f.ym) && isVago(e)).length;
+    $("[data-audio-stats]", el).innerHTML = `
+      <h2 class="mb-3 text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">📊 Participações · ${esc(capitalize(fmtMonthYear(f.ym + "-01")))}</h2>
+      ${rows.length ? `<div class="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        ${rows.map((r) => `
+          <div class="flex items-center gap-2 rounded-xl bg-slate-50 p-2 dark:bg-slate-800/60">
+            ${avatar(r.user || { name: r.name }, "h-8 w-8 text-[10px]")}
+            <span class="min-w-0 flex-1 truncate text-xs font-semibold">${esc(firstName(r.name))}</span>
+            <span class="text-lg font-extrabold ${r.n ? "text-slate-900 dark:text-white" : "text-slate-300 dark:text-slate-600"}">${r.n}</span>
+          </div>`).join("")}
+      </div>` : `<p class="text-sm text-slate-500">Ninguém na equipe do áudio ainda.</p>`}
+      ${vagos ? `<p class="mt-3 text-xs font-semibold text-rose-600 dark:text-rose-400">❌ ${vagos} escala${vagos > 1 ? "s" : ""} vaga${vagos > 1 ? "s" : ""} neste mês</p>` : ""}`;
+
+    // Equipe
+    const team = audioTeam();
+    $("[data-audio-team]", el).innerHTML = `
+      <h2 class="mb-3 text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">👥 Equipe do áudio <span class="font-semibold normal-case tracking-normal">(${team.length})</span></h2>
+      <ul class="space-y-2">
+        ${team.map((u) => {
+          const canKey = leader || u.id === myId();
+          const key = state.audioPrivate[u.id]?.callmebotKey;
+          return `
+          <li class="flex items-center gap-3 rounded-xl bg-slate-50 p-2.5 dark:bg-slate-800/60">
+            ${avatar(u)}
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-sm font-semibold">${esc(u.name)}${u.id === myId() ? ` <span class="text-[10px] font-bold text-brand-600">você</span>` : ""}</p>
+              <p class="flex flex-wrap gap-x-3 text-[11px] text-slate-500">
+                ${u.phone ? `<span>📱 ${esc(formatPhone(u.phone))}</span>` : `<span class="italic">sem telefone</span>`}
+                ${u.email ? `<span class="truncate">✉️ ${esc(u.email)}</span>` : ""}
+                ${canKey ? (key ? `<span class="font-semibold text-fuchsia-600 dark:text-fuchsia-300">🤖 WhatsApp automático</span>` : `<span class="text-slate-400">sem WhatsApp automático</span>`) : ""}
+              </p>
+            </div>
+            ${u.phone && u.id !== myId() ? `<a href="${waLink(u.phone)}" target="_blank" rel="noopener" class="${UI.iconBtn} h-8 w-8 text-emerald-600" title="WhatsApp" aria-label="WhatsApp">${icon("phone", "h-4 w-4")}</a>` : ""}
+            ${canKey ? `<button data-action="audio-callmebot" data-uid="${u.id}" class="${UI.iconBtn} h-8 w-8" title="WhatsApp automático (CallMeBot)" aria-label="WhatsApp automático">${icon("edit", "h-4 w-4")}</button>` : ""}
+          </li>`;
+        }).join("")}
+      </ul>
+      <p class="mt-3 text-xs text-slate-500">Para incluir ou tirar alguém da equipe, marque ou desmarque a função <b>Áudio</b> no cadastro${isAdmin() ? ` em <a href="#/membros" class="font-semibold text-brand-600 hover:underline dark:text-brand-400">Membros</a>` : " (peça a um Admin)"}.</p>`;
+
+    // Avisos (líderes)
+    const avisos = $("[data-audio-avisos]", el);
+    if (avisos) {
+      const cfg = audioCfg();
+      const limit = addDays(today, Number(cfg.antecedenciaDias) || 7);
+      const prox = next.filter((e) => e.date <= limit && !isVago(e));
+      const chip = (on, txt) => `<span class="${UI.chip} ${on ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300" : "bg-slate-100 text-slate-400 line-through dark:bg-slate-800"}">${txt}</span>`;
+      const emailAuto = cfg.emailjsServiceId && cfg.emailjsTemplateId && cfg.emailjsPublicKey;
+      avisos.innerHTML = `
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">🔔 Avisos · próximos ${esc(cfg.antecedenciaDias)} dia(s)</h2>
+          <button data-action="audio-resumo" class="${UI.btn} bg-emerald-600 px-3 py-2 text-xs text-white hover:bg-emerald-700">📋 Resumo no grupo do WhatsApp</button>
+        </div>
+        <div class="mb-3 flex flex-wrap gap-1.5">
+          ${chip(cfg.whatsappAtivo, "💬 WhatsApp")}
+          ${chip(cfg.emailAtivo, `✉️ E-mail ${emailAuto ? "(EmailJS)" : "(manual)"}`)}
+          ${chip(cfg.pushAtivo, "📱 Celular (app)")}
+          ${chip(cfg.automaticoAtivo, `🤖 Automático: ${(cfg.lembretesDias || []).join(" e ")} dias antes, às 9h`)}
+        </div>
+        ${!cfg.whatsappAtivo && !cfg.emailAtivo ? `<p class="text-sm text-slate-500">Avisos manuais desativados. Ative em Notificações.</p>`
+          : prox.length ? `<ul class="grid gap-2 sm:grid-cols-2">${prox.map((e) => {
+            const p = audioPerson(e) || {};
+            return `
+              <li class="flex items-center gap-3 rounded-xl bg-slate-50 p-2.5 dark:bg-slate-800/60">
+                <div class="min-w-0 flex-1">
+                  <p class="truncate text-sm font-semibold">${esc(audioName(e))} ${e.confirmado ? "✅" : ""}</p>
+                  <p class="text-[11px] text-slate-500">${esc(fmtDate(e.date, { weekday: "short", day: "2-digit", month: "2-digit" }))} · ${esc(e.tipo || "")}</p>
+                  <p class="mt-1 flex flex-wrap gap-1">${audioSentMarks(e)}</p>
+                </div>
+                ${cfg.whatsappAtivo ? `<button data-action="audio-whats" data-id="${e.id}" ${p.phone ? "" : "disabled title=\"Sem telefone cadastrado\""} class="${UI.btn} bg-emerald-100 px-2.5 py-1.5 text-xs text-emerald-700 hover:bg-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300">💬${e.avisadoWhatsEm ? " ✓" : ""}</button>` : ""}
+                ${cfg.emailAtivo ? `<button data-action="audio-email" data-id="${e.id}" ${p.email ? "" : "disabled title=\"Sem e-mail cadastrado\""} class="${UI.btn} bg-sky-100 px-2.5 py-1.5 text-xs text-sky-700 hover:bg-sky-200 dark:bg-sky-500/15 dark:text-sky-300">✉️${e.avisadoEmailEm ? " ✓" : ""}</button>` : ""}
+              </li>`;
+          }).join("")}</ul>` : `<p class="text-sm text-slate-500">Nenhuma escala nos próximos ${esc(cfg.antecedenciaDias)} dia(s).</p>`}`;
+    }
+  }
+};
+
+// ---------------------------------------------------------------------
+// Modais e ações
+// ---------------------------------------------------------------------
+function openAudioDay(iso) {
+  const items = audioOn(iso);
+  if (!items.length && isAudioLeader()) return openAudioForm(null, { date: iso });
+  const m = openModal({
+    title: capitalize(fmtLong(iso)),
+    body: items.length ? `<div class="space-y-2">${items.map((e) => audioRowHTML(e, { marks: true })).join("")}</div>`
+      : `<p class="text-sm text-slate-500">Nenhuma escala do áudio neste dia.</p>`,
+    footer: isAudioLeader() ? `<button data-add class="${UI.primary}">${icon("plus", "h-4 w-4")} Adicionar escala neste dia</button>` : ""
+  });
+  $("[data-add]", m.el)?.addEventListener("click", () => { m.close(); openAudioForm(null, { date: iso }); });
+  // as ações dos botões (confirmar, editar…) fecham este modal
+  m.el.addEventListener("click", (ev) => { if (ev.target.closest("[data-action^='audio-']")) m.close(); });
+}
+
+function openAudioForm(existing = null, prefill = {}) {
+  if (!isAudioLeader()) return;
+  const e = existing || { date: prefill.date || todayISO(), tipo: "Quinta", titulo: "", responsavelId: null, responsavel: "VAGO" };
+  const team = audioTeam();
+  const legacy = existing && !existing.responsavelId && !isVago(existing) ? String(existing.responsavel).trim() : "";
+  const tipos = AUDIO_TIPOS.includes(e.tipo) ? AUDIO_TIPOS : [...AUDIO_TIPOS, e.tipo];
+  const optsFor = (date) => `
+    <option value="">❌ VAGO</option>
+    ${team.map((u) => `<option value="${u.id}" ${u.id === e.responsavelId ? "selected" : ""}>${esc(u.name)}${unavailabilityFor(u.id, date) ? " (indisponível)" : ""}</option>`).join("")}
+    ${legacy ? `<option value="legacy" selected>${esc(legacy)} (sistema antigo, sem cadastro)</option>` : ""}`;
+  const m = openModal({
+    title: existing ? "Editar escala do áudio" : "Nova escala do áudio",
+    body: `
+      <form class="space-y-4" novalidate>
+        <div class="grid grid-cols-2 gap-3">
+          <div><label class="${UI.label}">Data *</label><input name="date" type="date" required value="${esc(e.date)}" class="${UI.input}"></div>
+          <div><label class="${UI.label}">Culto</label><select name="tipo" class="${UI.input}">${tipos.map((t) => `<option ${t === e.tipo ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></div>
+        </div>
+        <div><label class="${UI.label}">Nome da escala (opcional)</label><input name="titulo" value="${esc(e.titulo || "")}" placeholder="Ex.: Santa Ceia" class="${UI.input}"></div>
+        <div>
+          <label class="${UI.label}">Responsável</label>
+          <select name="resp" class="${UI.input}">${optsFor(e.date)}</select>
+          <p data-warn class="mt-1.5 hidden text-xs font-semibold text-rose-600"></p>
+          ${!team.length ? `<p class="mt-1.5 text-xs text-slate-500">Ninguém tem a função Áudio no cadastro ainda.</p>` : ""}
+        </div>
+        ${existing ? `<p class="text-xs text-slate-500">Ao trocar o responsável, a confirmação e os avisos voltam a ficar pendentes.</p>` : ""}
+      </form>`,
+    footer: `
+      ${existing ? `<button data-del class="${UI.danger} mr-auto">${icon("trash", "h-4 w-4")} Excluir</button>` : ""}
+      <button data-cancel class="${UI.secondary}">Cancelar</button>
+      <button data-save class="${UI.primary}">${icon("check", "h-4 w-4")} Salvar</button>`
+  });
+  const form = $("form", m.el);
+  const warn = () => {
+    const uid = form.resp.value;
+    const w = $("[data-warn]", m.el);
+    const un = uid && uid !== "legacy" && unavailabilityFor(uid, form.date.value);
+    w.textContent = un ? `⚠ ${userById(uid)?.name || "Esta pessoa"} marcou indisponibilidade nesta data.` : "";
+    w.classList.toggle("hidden", !un);
+  };
+  form.date.addEventListener("change", () => { const v = form.resp.value; form.resp.innerHTML = optsFor(form.date.value); form.resp.value = v; warn(); });
+  form.resp.addEventListener("change", warn);
+  warn();
+  $("[data-cancel]", m.el).addEventListener("click", m.close);
+  $("[data-del]", m.el)?.addEventListener("click", async () => {
+    if (!(await confirmDialog(`Excluir a escala de <b>${esc(fmtDate(existing.date))}</b> (${esc(existing.tipo)})?`, { title: "Excluir escala", confirmText: "Excluir", danger: true }))) return;
+    try { await deleteDoc(doc(db, "audioSchedules", existing.id)); m.close(); toast("Escala excluída."); }
+    catch (err) { toast(firebaseErrorMessage(err), "error"); }
+  });
+  $("[data-save]", m.el).addEventListener("click", async (ev) => {
+    const date = form.date.value;
+    if (!date) return toast("Informe a data.", "warning");
+    const sel = form.resp.value;
+    const u = sel && sel !== "legacy" ? userById(sel) : null;
+    const data = {
+      date, tipo: form.tipo.value, titulo: form.titulo.value.trim(),
+      responsavelId: u ? u.id : null,
+      responsavel: u ? u.name : sel === "legacy" ? legacy : "VAGO",
+      updatedAt: serverTimestamp(), updatedBy: myId(), updatedByName: state.profile.name
+    };
+    try {
+      await withBusy(ev.currentTarget, async () => {
+        if (existing) {
+          const changed = (existing.responsavelId || null) !== data.responsavelId || (!data.responsavelId && String(existing.responsavel || "").trim() !== data.responsavel);
+          if (changed) Object.assign(data, { confirmado: false, avisadoWhatsEm: null, avisadoEmailEm: null });
+          await updateDoc(doc(db, "audioSchedules", existing.id), data);
+        } else {
+          await addDoc(collection(db, "audioSchedules"), { ...data, confirmado: false, createdBy: myId(), createdByName: state.profile.name, createdAt: serverTimestamp() });
+        }
+      });
+      m.close();
+      toast(existing ? "Escala atualizada." : "Escala criada.");
+    } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
+  });
+}
+
+async function audioToggleConfirm(e) {
+  if (!canConfirmAudio(e)) return toast(isVago(e) ? "Esta escala está vaga. Primeiro escolha um responsável." : "Só o responsável ou a liderança podem confirmar.", "warning");
+  const novo = !e.confirmado;
+  const quem = isMyAudio(e) ? "sua presença" : `a presença de <b>${esc(audioName(e))}</b>`;
+  const msg = novo ? `Confirmar ${quem} em <b>${esc(fmtDate(e.date))}</b> (${esc(e.tipo)})?` : `Desfazer a confirmação de ${isMyAudio(e) ? "sua presença" : `<b>${esc(audioName(e))}</b>`}?`;
+  if (!(await confirmDialog(msg, { title: novo ? "Confirmar presença" : "Desfazer confirmação", confirmText: novo ? "Confirmar" : "Desfazer" }))) return;
+  try {
+    await updateDoc(doc(db, "audioSchedules", e.id), { confirmado: novo, confirmadoEm: novo ? serverTimestamp() : null });
+    toast(novo ? "Presença confirmada! ✅" : "Confirmação desfeita.");
+  } catch (err) { toast(firebaseErrorMessage(err), "error"); }
+}
+
+async function audioMarkSent(id, campo) {
+  try { await updateDoc(doc(db, "audioSchedules", id), { [campo]: new Date().toISOString() }); } catch (err) { console.warn(err); }
+}
+
+function audioNotifyWhats(e) {
+  const p = audioPerson(e);
+  if (!p?.phone) return toast(`${audioName(e)} não tem telefone cadastrado.`, "warning");
+  window.open(waLink(p.phone, audioText(audioCfg().mensagem, e)), "_blank", "noopener");
+  audioMarkSent(e.id, "avisadoWhatsEm");
+}
+
+async function audioNotifyEmail(e) {
+  const p = audioPerson(e);
+  if (!p?.email) return toast(`${audioName(e)} não tem e-mail cadastrado.`, "warning");
+  const cfg = audioCfg();
+  const assunto = audioText(cfg.assunto, e);
+  const corpo = audioText(cfg.mensagem, e);
+  const cc = String(cfg.emailsCopia || "").split(",").map((s) => s.trim()).filter(Boolean).join(",");
+  if (cfg.emailjsServiceId && cfg.emailjsTemplateId && cfg.emailjsPublicKey) {
+    try {
+      const resp = await fetch("https://api.emailjs.com/api/v1.0/email/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          service_id: cfg.emailjsServiceId, template_id: cfg.emailjsTemplateId, user_id: cfg.emailjsPublicKey,
+          template_params: { to_email: p.email, to_name: p.name, cc, subject: assunto, message: corpo }
+        })
+      });
+      if (!resp.ok) throw new Error(await resp.text());
+      await audioMarkSent(e.id, "avisadoEmailEm");
+      toast(`E-mail enviado para ${p.email} ✅`);
+    } catch (err) { toast("Falha ao enviar pelo EmailJS: " + (err?.message || err), "error", 6000); }
+    return;
+  }
+  const params = [];
+  if (cc) params.push("cc=" + encodeURIComponent(cc));
+  params.push("subject=" + encodeURIComponent(assunto));
+  params.push("body=" + encodeURIComponent(corpo));
+  window.location.href = `mailto:${encodeURIComponent(p.email)}?${params.join("&")}`;
+  audioMarkSent(e.id, "avisadoEmailEm");
+}
+
+function openAudioAviso(e) {
+  const cfg = audioCfg();
+  const p = audioPerson(e) || {};
+  if (!cfg.whatsappAtivo && !cfg.emailAtivo) return toast("Avisos manuais desativados. Ative em Notificações.", "warning");
+  const m = openModal({
+    title: `Avisar ${esc(firstName(audioName(e)))}`,
+    body: `
+      <p class="text-sm text-slate-500">${esc(capitalize(fmtLong(e.date)))} · ${esc(e.tipo || "")}</p>
+      <pre class="mt-3 whitespace-pre-wrap rounded-xl bg-slate-50 p-3 font-sans text-sm text-slate-700 dark:bg-slate-800 dark:text-slate-200">${esc(audioText(cfg.mensagem, e))}</pre>
+      ${!audioPerson(e) ? `<p class="mt-3 text-xs font-semibold text-amber-600">Este nome não tem cadastro no app, então não há telefone nem e-mail.</p>` : ""}`,
+    footer: `
+      ${cfg.whatsappAtivo ? `<button data-w ${p.phone ? "" : "disabled"} class="${UI.btn} bg-emerald-600 text-white hover:bg-emerald-700">💬 WhatsApp${e.avisadoWhatsEm ? " ✓" : ""}</button>` : ""}
+      ${cfg.emailAtivo ? `<button data-e ${p.email ? "" : "disabled"} class="${UI.btn} bg-sky-600 text-white hover:bg-sky-700">✉️ E-mail${e.avisadoEmailEm ? " ✓" : ""}</button>` : ""}`
+  });
+  $("[data-w]", m.el)?.addEventListener("click", () => { audioNotifyWhats(e); m.close(); });
+  $("[data-e]", m.el)?.addEventListener("click", () => { audioNotifyEmail(e); m.close(); });
+}
+
+function audioResumoGrupo() {
+  const today = todayISO();
+  const limit = addDays(today, 30);
+  const linhas = audioUpcoming().filter((e) => e.date <= limit).map((e) => {
+    const dia = fmtDate(e.date, { weekday: "short", day: "2-digit", month: "2-digit" });
+    return `${AUDIO_STATUS[audioStatus(e)].emoji} ${dia} • ${e.tipo} — *${audioName(e)}*${e.titulo ? ` (${e.titulo})` : ""}`;
+  });
+  if (!linhas.length) return toast("Nenhuma escala nos próximos 30 dias.", "info");
+  const texto = `🎧 *Escala do Áudio — próximos 30 dias*\n\n${linhas.join("\n")}\n\n✅ confirmado  ⏳ pendente  ❌ vago\nConfirme em: ${audioLink()}`;
+  window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`, "_blank", "noopener");
+}
+
+function openAudioCallmebot(uid) {
+  const u = userById(uid);
+  if (!u || !(isAudioLeader() || uid === myId())) return;
+  const key = state.audioPrivate[uid]?.callmebotKey || "";
+  const m = openModal({
+    title: "WhatsApp automático",
+    body: `
+      <p class="text-sm text-slate-600 dark:text-slate-300">Com a chave do <b>CallMeBot</b>, ${uid === myId() ? "você recebe" : `<b>${esc(u.name)}</b> recebe`} os lembretes do áudio direto no WhatsApp, sem ninguém precisar tocar em enviar.</p>
+      ${!u.phone ? `<p class="mt-3 rounded-xl bg-amber-50 p-3 text-xs font-semibold text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">⚠ ${uid === myId() ? "Seu cadastro" : "O cadastro"} está sem telefone. Cadastre o telefone em ${uid === myId() ? "Meu perfil" : "Membros"} para o WhatsApp automático funcionar.</p>` : ""}
+      <label class="${UI.label} mt-4">Chave CallMeBot (apikey)</label>
+      <input data-key value="${esc(key)}" placeholder="Ex.: 123456" class="${UI.input}" autocomplete="off">
+      <details class="mt-3 rounded-xl bg-slate-50 p-3 text-xs dark:bg-slate-800/60">
+        <summary class="cursor-pointer font-semibold">Como conseguir a chave?</summary>
+        <ol class="mt-2 list-decimal space-y-1 pl-4 text-slate-600 dark:text-slate-300">
+          <li>Abrir <a href="https://www.callmebot.com/blog/free-api-whatsapp-messages/" target="_blank" rel="noopener" class="font-semibold text-brand-600 underline">callmebot.com</a> e salvar nos contatos o número do CallMeBot indicado lá.</li>
+          <li>Mandar pelo WhatsApp para esse número: <code class="rounded bg-white px-1 dark:bg-slate-900">I allow callmebot to send me messages</code></li>
+          <li>O bot responde com a chave (apikey). É só colar aqui.</li>
+        </ol>
+      </details>`,
+    footer: `${key ? `<button data-clear class="${UI.danger} mr-auto">Remover</button>` : ""}<button data-cancel class="${UI.secondary}">Cancelar</button><button data-save class="${UI.primary}">Salvar</button>`
+  });
+  const ref = doc(db, "audioPrivate", uid);
+  $("[data-cancel]", m.el).addEventListener("click", m.close);
+  $("[data-clear]", m.el)?.addEventListener("click", async () => {
+    try { await deleteDoc(ref); m.close(); toast("WhatsApp automático removido."); } catch (err) { toast(firebaseErrorMessage(err), "error"); }
+  });
+  $("[data-save]", m.el).addEventListener("click", async (ev) => {
+    const v = $("[data-key]", m.el).value.trim();
+    if (!v) return toast("Cole a chave ou toque em Remover.", "warning");
+    if (!/^[A-Za-z0-9_-]{3,64}$/.test(v)) return toast("Chave inválida.", "warning");
+    try {
+      await withBusy(ev.currentTarget, () => setDoc(ref, { callmebotKey: v, updatedAt: serverTimestamp() }));
+      m.close(); toast("WhatsApp automático ativado! 🤖");
+    } catch (err) { toast(firebaseErrorMessage(err), "error"); }
+  });
+}
+
+function openAudioConfig() {
+  if (!isAudioLeader()) return;
+  const c = audioCfg();
+  const chk = (name, label, on, help = "") => `
+    <label class="flex items-start gap-3 rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
+      <input type="checkbox" name="${name}" ${on ? "checked" : ""} class="mt-0.5 h-4 w-4 accent-brand-600">
+      <span><span class="block text-sm font-semibold">${label}</span>${help ? `<span class="block text-xs text-slate-500">${help}</span>` : ""}</span>
+    </label>`;
+  const m = openModal({
+    title: "Notificações do áudio",
+    size: "lg",
+    body: `
+      <form class="space-y-4" novalidate>
+        <div class="grid gap-2 sm:grid-cols-2">
+          ${chk("whatsappAtivo", "💬 WhatsApp", c.whatsappAtivo, "Aviso manual (abre o WhatsApp com a mensagem) e automático pelo CallMeBot.")}
+          ${chk("emailAtivo", "✉️ E-mail", c.emailAtivo, "Aviso manual e automático (Gmail).")}
+          ${chk("pushAtivo", "📱 Notificação no celular", c.pushAtivo, "Lembrete pelo app para quem ativou as notificações.")}
+          ${chk("automaticoAtivo", "🤖 Envio automático", c.automaticoAtivo, "Todo dia às 9h, para quem está escalado.")}
+        </div>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <div><label class="${UI.label}">Lembretes automáticos (dias antes)</label><input name="lembretesDias" value="${esc((c.lembretesDias || []).join(", "))}" placeholder="7, 3" class="${UI.input}"></div>
+          <div><label class="${UI.label}">Lista de avisos manuais: próximos</label>
+            <select name="antecedenciaDias" class="${UI.input}">${[[1, "1 dia"], [2, "2 dias"], [3, "3 dias"], [7, "1 semana"], [14, "2 semanas"]].map(([v, l]) => `<option value="${v}" ${Number(c.antecedenciaDias) === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        </div>
+        <div><label class="${UI.label}">E-mails em cópia (líderes), separados por vírgula</label><input name="emailsCopia" value="${esc(c.emailsCopia || "")}" placeholder="lider@email.com, outro@email.com" class="${UI.input}"></div>
+        <div><label class="${UI.label}">Assunto do e-mail</label><input name="assunto" value="${esc(c.assunto)}" class="${UI.input}"></div>
+        <div>
+          <label class="${UI.label}">Mensagem</label>
+          <textarea name="mensagem" rows="6" class="${UI.input}">${esc(c.mensagem)}</textarea>
+          <p class="mt-1 text-xs text-slate-500">Variáveis: {nome} {data} {diaSemana} {tipo} {titulo} {link}</p>
+        </div>
+        <div><label class="${UI.label}">Link na mensagem</label><input name="link" value="${esc(c.link || "")}" placeholder="${esc(new URL("./", location.href).href + "#/audio")}" class="${UI.input}"><p class="mt-1 text-xs text-slate-500">Em branco = endereço da aba Áudio deste app.</p></div>
+        <details class="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
+          <summary class="cursor-pointer text-sm font-semibold">E-mail manual pelo EmailJS (opcional)</summary>
+          <p class="my-2 text-xs text-slate-500">Sem isso, o botão de e-mail abre o seu app de e-mail com a mensagem pronta. O template do EmailJS deve usar {{to_email}}, {{cc}}, {{subject}} e {{message}}.</p>
+          <div class="grid gap-2 sm:grid-cols-3">
+            <input name="emailjsServiceId" value="${esc(c.emailjsServiceId || "")}" placeholder="Service ID" class="${UI.input}">
+            <input name="emailjsTemplateId" value="${esc(c.emailjsTemplateId || "")}" placeholder="Template ID" class="${UI.input}">
+            <input name="emailjsPublicKey" value="${esc(c.emailjsPublicKey || "")}" placeholder="Public Key" class="${UI.input}">
+          </div>
+        </details>
+        <div class="rounded-xl border border-dashed border-slate-300 p-3 dark:border-slate-700">
+          <p class="text-sm font-semibold">🧪 Testar o envio automático</p>
+          <p class="mt-0.5 text-xs text-slate-500">Mostra o que seria enviado hoje, sem enviar nada. "Enviar agora" faz o envio de hoje na hora (quem já recebeu não recebe de novo).</p>
+          <div class="mt-2 flex flex-wrap gap-2">
+            <button type="button" data-sim class="${UI.secondary} px-3 py-2 text-xs">Simular hoje</button>
+            <button type="button" data-run class="${UI.secondary} px-3 py-2 text-xs">Enviar agora</button>
+            ${isAdmin() ? `<button type="button" data-import class="${UI.ghost} px-3 py-2 text-xs">📦 Importar do sistema antigo</button>` : ""}
+          </div>
+          <pre data-log class="mt-2 hidden max-h-56 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-900 p-3 font-mono text-[11px] text-slate-100"></pre>
+        </div>
+      </form>`,
+    footer: `<button data-cancel class="${UI.secondary}">Cancelar</button><button data-save class="${UI.primary}">Salvar</button>`
+  });
+  const form = $("form", m.el);
+  $("[data-cancel]", m.el).addEventListener("click", m.close);
+  $("[data-import]", m.el)?.addEventListener("click", () => { m.close(); openAudioImport(); });
+  const run = async (simular, btn) => {
+    const log = $("[data-log]", m.el);
+    log.classList.remove("hidden");
+    log.textContent = "Processando…";
+    try {
+      const res = await withBusy(btn, () => httpsCallable(getFunctions(app, "southamerica-east1"), "lembretesAudioAgora")({ simular }));
+      log.textContent = (res.data?.log || []).join("\n") || "Nada a fazer hoje.";
+    } catch (err) {
+      console.error(err);
+      log.textContent = "Não foi possível executar: " + (err?.message || err) + "\n\nConfira se as funções foram publicadas (veja AUDIO.md).";
+    }
+  };
+  $("[data-sim]", m.el).addEventListener("click", (ev) => run(true, ev.currentTarget));
+  $("[data-run]", m.el).addEventListener("click", async (ev) => {
+    const btn = ev.currentTarget;
+    if (await confirmDialog("Enviar agora os lembretes de hoje (e-mail, WhatsApp e celular) para quem está escalado?", { title: "Enviar agora", confirmText: "Enviar" })) run(false, btn);
+  });
+  $("[data-save]", m.el).addEventListener("click", async (ev) => {
+    const g = (n) => form[n].value.trim();
+    const novo = {
+      whatsappAtivo: form.whatsappAtivo.checked,
+      emailAtivo: form.emailAtivo.checked,
+      pushAtivo: form.pushAtivo.checked,
+      automaticoAtivo: form.automaticoAtivo.checked,
+      lembretesDias: [...new Set(g("lembretesDias").split(/[,;\s]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 60))].sort((a, b) => b - a),
+      antecedenciaDias: Number(form.antecedenciaDias.value),
+      emailsCopia: g("emailsCopia"),
+      assunto: g("assunto") || AUDIO_CONFIG_PADRAO.assunto,
+      mensagem: form.mensagem.value.trim() || AUDIO_CONFIG_PADRAO.mensagem,
+      link: g("link"),
+      emailjsServiceId: g("emailjsServiceId"),
+      emailjsTemplateId: g("emailjsTemplateId"),
+      emailjsPublicKey: g("emailjsPublicKey"),
+      updatedAt: serverTimestamp(),
+      updatedBy: myId()
+    };
+    if (novo.automaticoAtivo && !novo.lembretesDias.length) return toast("Informe ao menos um lembrete (ex.: 7, 3).", "warning");
+    const bad = novo.emailsCopia.split(",").map((s) => s.trim()).filter(Boolean).filter((x) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x));
+    if (bad.length) return toast("E-mail(s) inválido(s): " + bad.join(", "), "warning");
+    if (novo.link && !isHttpUrl(novo.link)) return toast("O link precisa começar com http:// ou https://", "warning");
+    try {
+      await withBusy(ev.currentTarget, () => setDoc(doc(db, "audioConfig", "notificacoes"), novo, { merge: true }));
+      m.close(); toast("Notificações do áudio salvas.");
+    } catch (err) { toast(firebaseErrorMessage(err), "error"); }
+  });
+}
+
+// ---------------------------------------------------------------------
+// Importação do sistema antigo (escala-audio)
+// ---------------------------------------------------------------------
+function decodeFsValue(v) {
+  if (!v) return undefined;
+  if ("stringValue" in v) return v.stringValue;
+  if ("booleanValue" in v) return v.booleanValue;
+  if ("integerValue" in v) return Number(v.integerValue);
+  if ("doubleValue" in v) return v.doubleValue;
+  if ("nullValue" in v) return null;
+  if ("timestampValue" in v) return v.timestampValue;
+  if ("arrayValue" in v) return (v.arrayValue.values || []).map(decodeFsValue);
+  if ("mapValue" in v) return Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k, x]) => [k, decodeFsValue(x)]));
+  return undefined;
+}
+
+async function fetchOldAudio(path) {
+  const base = `https://firestore.googleapis.com/v1/projects/${AUDIO_OLD.project}/databases/(default)/documents/${path}`;
+  const out = [];
+  let token = "";
+  do {
+    const res = await fetch(`${base}?pageSize=300&key=${AUDIO_OLD.key}${token ? `&pageToken=${encodeURIComponent(token)}` : ""}`);
+    if (!res.ok) throw new Error(`Sistema antigo respondeu ${res.status}`);
+    const j = await res.json();
+    (j.documents || []).forEach((d) => out.push({ id: d.name.split("/").pop(), ...Object.fromEntries(Object.entries(d.fields || {}).map(([k, x]) => [k, decodeFsValue(x)])) }));
+    token = j.nextPageToken || "";
+  } while (token);
+  return out;
+}
+
+async function openAudioImport() {
+  if (!isAdmin()) return;
+  if (DEMO) return toast("A importação não está disponível no modo demonstração.", "info");
+  const m = openModal({ title: "Importar do sistema antigo", size: "lg", body: loadingBlock() });
+  let membros, escalas, config;
+  try {
+    [membros, escalas, config] = await Promise.all([fetchOldAudio("membros"), fetchOldAudio("escalas"), fetchOldAudio("config")]);
+  } catch (err) {
+    m.close();
+    return toast("Não foi possível ler o sistema antigo: " + (err?.message || err), "error", 7000);
+  }
+  m.close();
+
+  // Nomes do sistema antigo (integrantes + responsáveis das escalas)
+  const users = activeUsers();
+  const names = new Map();
+  const add = (n) => { const k = String(n || "").trim(); if (k && k !== "VAGO" && !names.has(k)) names.set(k, { name: k, count: 0, member: null }); return names.get(k); };
+  membros.forEach((mb) => { const r = add(mb.nome); if (r) r.member = mb; });
+  escalas.forEach((e) => { const r = add(e.responsavel); if (r) r.count++; });
+  const suggest = (r) => {
+    const email = norm(r.member?.email);
+    if (email) { const u = users.find((x) => norm(x.email) === email); if (u) return u.id; }
+    const full = users.filter((x) => norm(x.name) === norm(r.name));
+    if (full.length === 1) return full[0].id;
+    const first = users.filter((x) => norm(firstName(x.name)) === norm(r.name));
+    return first.length === 1 ? first[0].id : "";
+  };
+  const list = [...names.values()].sort((a, b) => (b.member ? 1 : 0) - (a.member ? 1 : 0) || b.count - a.count);
+  const futuras = escalas.filter((e) => e.data >= todayISO()).length;
+  const userOpts = (sel) => `<option value="">— manter só o nome (sem cadastro) —</option>${users.map((u) => `<option value="${u.id}" ${u.id === sel ? "selected" : ""}>${esc(u.name)}${hasAudio(u) ? " 🎧" : ""}</option>`).join("")}`;
+
+  const m2 = openModal({
+    title: "Importar do sistema antigo",
+    size: "lg",
+    body: `
+      <p class="text-sm text-slate-600 dark:text-slate-300">Encontrei <b>${escalas.length} escalas</b> (${futuras} futuras) e <b>${membros.length} integrantes</b>. Ligue cada nome do sistema antigo a um membro do app. Quem não for ligado fica só com o nome no histórico.</p>
+      ${state.audio.length ? `<p class="mt-2 rounded-xl bg-amber-50 p-3 text-xs font-semibold text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">⚠ Já existem ${state.audio.length} escalas do áudio no app. Importar de novo atualiza as escalas vindas do sistema antigo (as criadas no app continuam).</p>` : ""}
+      <div class="mt-4 space-y-2">
+        ${list.map((r, i) => `
+          <div class="grid items-center gap-2 rounded-xl bg-slate-50 p-2.5 dark:bg-slate-800/60 sm:grid-cols-2">
+            <div class="min-w-0">
+              <p class="truncate text-sm font-semibold">${esc(r.name)} <span class="text-xs font-normal text-slate-500">· ${r.count} escala${r.count === 1 ? "" : "s"}</span></p>
+              <p class="truncate text-[11px] text-slate-500">${r.member ? [r.member.telefone && "📱 " + esc(formatPhone(r.member.telefone)), r.member.email && "✉️ " + esc(r.member.email), r.member.callmebotKey && "🤖 CallMeBot"].filter(Boolean).join(" · ") || "integrante sem contato" : "só no histórico (não é mais integrante)"}</p>
+            </div>
+            <select data-map="${i}" class="${UI.input}">${userOpts(suggest(r))}</select>
+          </div>`).join("")}
+      </div>
+      <div class="mt-4 space-y-2 text-sm">
+        <label class="flex items-center gap-2"><input type="checkbox" data-opt="fn" checked class="h-4 w-4 accent-brand-600"> Incluir a função <b>Áudio</b> no cadastro de quem for ligado</label>
+        <label class="flex items-center gap-2"><input type="checkbox" data-opt="phone" checked class="h-4 w-4 accent-brand-600"> Completar o telefone de quem estiver sem, com o do sistema antigo</label>
+        <label class="flex items-center gap-2"><input type="checkbox" data-opt="key" checked class="h-4 w-4 accent-brand-600"> Trazer as chaves do WhatsApp automático (CallMeBot)</label>
+      </div>`,
+    footer: `<button data-cancel class="${UI.secondary}">Cancelar</button><button data-go class="${UI.primary}">Importar ${escalas.length} escalas</button>`
+  });
+  $("[data-cancel]", m2.el).addEventListener("click", m2.close);
+  $("[data-go]", m2.el).addEventListener("click", async (ev) => {
+    const map = {};
+    $$("[data-map]", m2.el).forEach((s) => { if (s.value) map[list[Number(s.dataset.map)].name] = s.value; });
+    const opt = (k) => $(`[data-opt=${k}]`, m2.el).checked;
+    try {
+      await withBusy(ev.currentTarget, async () => {
+        const ops = [];
+        for (const e of escalas) {
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(String(e.data || ""))) continue;
+          const nome = String(e.responsavel || "").trim();
+          const uid = nome && nome !== "VAGO" ? map[nome] || null : null;
+          const u = uid ? userById(uid) : null;
+          const conv = (v) => (typeof v === "string" && v.trim() === nome && uid ? uid : v ?? null);
+          const data = {
+            date: e.data,
+            tipo: normTipo(e.tipo),
+            titulo: String(e.titulo || "").trim(),
+            responsavelId: uid,
+            responsavel: !nome || nome === "VAGO" ? "VAGO" : u?.name || nome,
+            confirmado: e.confirmado === true,
+            avisadoWhatsEm: e.avisadoWhatsEm || null,
+            avisadoEmailEm: e.avisadoEmailEm || null,
+            legacyId: e.id,
+            importedAt: serverTimestamp(),
+            createdBy: myId(),
+            createdByName: state.profile.name
+          };
+          for (const [k, v] of Object.entries(e)) if (/^auto(Email|Whats)\d+d$/.test(k)) data[k] = conv(v);
+          ops.push((b) => b.set(doc(db, "audioSchedules", "old-" + e.id), data));
+        }
+        const done = new Set();
+        for (const r of list) {
+          const uid = map[r.name];
+          if (!uid || done.has(uid)) continue;
+          done.add(uid);
+          const u = userById(uid);
+          const upd = {};
+          if (opt("fn") && !hasAudio(u)) upd.functions = [...new Set([...(u.functions || []), AUDIO_FN])];
+          if (opt("phone") && !u.phone && r.member?.telefone) upd.phone = String(r.member.telefone).trim();
+          if (Object.keys(upd).length) ops.push((b) => b.update(doc(db, "users", uid), { ...upd, updatedAt: serverTimestamp() }));
+          const key = String(r.member?.callmebotKey || "").trim();
+          if (opt("key") && key) ops.push((b) => b.set(doc(db, "audioPrivate", uid), { callmebotKey: key, updatedAt: serverTimestamp() }));
+        }
+        const cfgOld = config.find((c) => c.id === "notificacoes") || {};
+        const keep = ["whatsappAtivo", "emailAtivo", "automaticoAtivo", "lembretesDias", "antecedenciaDias", "emailsCopia", "assunto", "mensagem", "emailjsServiceId", "emailjsTemplateId", "emailjsPublicKey"];
+        const cfgData = Object.fromEntries(keep.filter((k) => cfgOld[k] !== undefined).map((k) => [k, cfgOld[k]]));
+        ops.push((b) => b.set(doc(db, "audioConfig", "notificacoes"), { ...cfgData, importadoEm: serverTimestamp(), importadoPor: myId(), importadoTotal: escalas.length }, { merge: true }));
+        for (let i = 0; i < ops.length; i += 400) {
+          const b = writeBatch(db);
+          ops.slice(i, i + 400).forEach((fn) => fn(b));
+          await b.commit();
+        }
+      });
+      m2.close();
+      toast(`Importação concluída: ${escalas.length} escalas. ✅`, "success", 6000);
+    } catch (err) { console.error(err); toast("Erro na importação: " + firebaseErrorMessage(err), "error", 8000); }
+  });
+}
+
+// Cartão compacto no Início: próxima escala do áudio em até 14 dias
+function dashAudioHTML() {
+  if (!hasAudio() || !state.audioLoaded) return "";
+  const e = audioUpcoming().find(isMyAudio);
+  if (!e || daysUntil(e.date) > 14) return "";
+  const S = AUDIO_STATUS[audioStatus(e)];
+  const d = daysUntil(e.date);
+  return `
+    <a href="#/audio" class="mb-6 flex items-center gap-3 rounded-2xl border-l-4 ${S.bar} bg-white p-3 shadow-sm ring-1 ring-slate-200/70 transition hover:bg-slate-50 dark:bg-slate-900 dark:ring-slate-800 dark:hover:bg-slate-800/60">
+      <span class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-slate-900 text-lg text-white dark:bg-slate-700">🎧</span>
+      <span class="min-w-0 flex-1">
+        <span class="block text-xs font-semibold text-slate-500">Escala do áudio · ${d === 0 ? "hoje" : d === 1 ? "amanhã" : `em ${d} dias`}</span>
+        <span class="block truncate text-sm font-bold text-slate-900 dark:text-white">${esc(capitalize(fmtDate(e.date, { weekday: "long", day: "2-digit", month: "2-digit" })))} · ${esc(e.tipo || "")}</span>
+      </span>
+      ${e.confirmado ? `<span class="${UI.chip} ${S.chip}">${S.emoji} ${S.label}</span>`
+        : `<button data-action="audio-confirm" data-id="${e.id}" class="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700">Confirmar</button>`}
+    </a>`;
+}
+
+const isHttpUrl = (v) => { try { return /^https?:$/.test(new URL(v).protocol); } catch { return false; } };
+
 const actions = {
   theme: toggleTheme,
   more: openMoreMenu,
@@ -2974,6 +3825,17 @@ const actions = {
     try { await sendPasswordResetEmail(auth, state.profile.email); toast("Enviamos um link de redefinição para seu e-mail."); }
     catch (err) { toast(firebaseErrorMessage(err), "error"); }
   },
+
+  "audio-new": () => openAudioForm(),
+  "audio-edit": (d) => { const e = state.audio.find((x) => x.id === d.id); if (e) openAudioForm(e); },
+  "audio-confirm": (d) => { const e = state.audio.find((x) => x.id === d.id); if (e) audioToggleConfirm(e); },
+  "audio-aviso": (d) => { const e = state.audio.find((x) => x.id === d.id); if (e && isAudioLeader()) openAudioAviso(e); },
+  "audio-whats": (d) => { const e = state.audio.find((x) => x.id === d.id); if (e && isAudioLeader()) audioNotifyWhats(e); },
+  "audio-email": (d) => { const e = state.audio.find((x) => x.id === d.id); if (e && isAudioLeader()) audioNotifyEmail(e); },
+  "audio-resumo": () => isAudioLeader() && audioResumoGrupo(),
+  "audio-config": () => openAudioConfig(),
+  "audio-callmebot": (d) => openAudioCallmebot(d.uid),
+  "audio-import": () => openAudioImport(),
 
   "new-schedule": () => can.createSchedule() ? openScheduleForm() : toast("Sem permissão.", "error"),
   "edit-schedule": (d) => { const s = scheduleById(d.id); if (s && can.editScheduleFull(s)) openScheduleForm(s); },

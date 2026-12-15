@@ -291,6 +291,53 @@ service cloud.firestore {
       allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
     }
 
+    // ---------------------------------------------------------------
+    // MINISTÉRIO DE ÁUDIO (aba Áudio)
+    // Só quem tem a função 'Áudio' no cadastro (e o Admin) lê.
+    // Liderança do áudio = Admin, ou Ministro com a função Áudio:
+    // cria, edita e exclui escalas e configura os avisos.
+    // O responsável pela escala só pode confirmar/desfazer a própria presença.
+    // ---------------------------------------------------------------
+    function hasAudio() { return isMember() && 'Áudio' in me().get('functions', []); }
+    function isAudioLeader() { return isAdmin() || (isMinistro() && hasAudio()); }
+    function validAudioSchedule() {
+      let d = request.resource.data;
+      return d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && d.tipo is string && d.tipo.size() <= 40
+        && d.get('titulo', '') is string && d.get('titulo', '').size() <= 120
+        && d.responsavel is string && d.responsavel.size() <= 120
+        && (d.get('responsavelId', null) == null || d.responsavelId is string);
+    }
+
+    match /audioSchedules/{id} {
+      allow read: if hasAudio() || isAdmin();
+      allow create: if isAudioLeader() && validAudioSchedule();
+      allow update: if (isAudioLeader() && validAudioSchedule())
+        || (
+          hasAudio()
+          && resource.data.get('responsavelId', '') == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['confirmado', 'confirmadoEm'])
+          && request.resource.data.confirmado is bool
+        );
+      allow delete: if isAudioLeader();
+    }
+
+    match /audioConfig/{id} {
+      allow read: if hasAudio() || isAdmin();
+      allow write: if isAudioLeader();
+    }
+
+    // Chave do CallMeBot (WhatsApp automático) de cada pessoa.
+    // Só a própria pessoa e a liderança do áudio veem/alteram.
+    match /audioPrivate/{uid} {
+      allow read: if (isMember() && request.auth.uid == uid) || isAudioLeader();
+      allow create, update: if ((isMember() && request.auth.uid == uid) || isAudioLeader())
+        && request.resource.data.keys().hasOnly(['callmebotKey', 'updatedAt'])
+        && request.resource.data.callmebotKey is string
+        && request.resource.data.callmebotKey.size() <= 64;
+      allow delete: if (isMember() && request.auth.uid == uid) || isAudioLeader();
+    }
+
     // Qualquer outra coleção: bloqueada
     match /{document=**} {
       allow read, write: if false;
