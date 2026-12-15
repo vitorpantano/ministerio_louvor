@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#efe6de" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#282828" media="(prefers-color-scheme: dark)" />
+  <meta name="description" content="Escalas, repertório e metrônomo do Ministério de Louvor - Bola de Neve Sorocaba" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Louvor · Bola de Neve Sorocaba</title>
+  <link rel="icon" type="image/png" sizes="64x64" href="assets/favicon-64.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png" />
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
+  <link rel="manifest" href="manifest.webmanifest" />
+
+  <!-- Evita "flash" de tema claro quando o usuário prefere modo escuro -->
+  <script>
+    (function () {
+      var t = localStorage.getItem("theme");
+      if (t === "dark" || (!t && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+        document.documentElement.classList.add("dark");
+      }
+    })();
+  </script>
+
+  <!-- DEV:INICIO -->
+  <meta name="robots" content="noindex" />
+  <script>
+    // Versão de teste: sempre em modo demonstração (Admin, se nada foi escolhido)
+    window.__LOUVOR_DEV = true;
+    var K = "louvorDemo:" + location.pathname.replace(/[^/]*$/, "");
+    if (!sessionStorage.getItem(K) && !/[?&]demo=/.test(location.search)) sessionStorage.setItem(K, "admin");
+  </script>
+  <!-- DEV:FIM -->
+
+  <!-- Modo demonstração: troca o Firebase real por uma versão simulada (pasta demo/).
+       Entra por ?demo=admin|ministro|user e fica ativo só nesta aba. -->
+  <script>
+    (function () {
+      // Chave separada por pasta: a versão oficial e a de teste (dev/) não se misturam
+      var K = "louvorDemo:" + location.pathname.replace(/[^\/]*$/, "");
+      var q = new URLSearchParams(location.search), d = q.get("demo");
+      if (d !== null) {
+        sessionStorage.setItem(K, /^(admin|ministro|user)$/.test(d) ? d : "admin");
+        sessionStorage.removeItem(K + ":db");
+        history.replaceState(null, "", location.pathname + (location.hash || "#/dashboard"));
+      }
+      var persona = sessionStorage.getItem(K);
+      if (!persona) return;
+      window.__LOUVOR_DEMO = persona;
+      window.__LOUVOR_DEMO_KEY = K;
+      var base = "https://www.gstatic.com/firebasejs/10.12.2/firebase-", map = {};
+      ["app", "auth", "firestore", "messaging"].forEach(function (n) {
+        map[base + n + ".js"] = new URL("demo/firebase-" + n + ".js", location.href).href;
+      });
+      document.write('<script type="importmap">' + JSON.stringify({ imports: map }) + "<\/script>");
+    })();
+  </script>
+
+  <!-- Tailwind CSS (Play CDN) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          colors: {
+            // Neutros do tema: claro #efe6de / escuro #282828
+            slate: {
+              50: "#f8f4f0", 100: "#f1ebe5", 200: "#e3dbd3", 300: "#cdc4bb", 400: "#a39b93",
+              500: "#7c756f", 600: "#5f5a55", 700: "#4a4643", 800: "#3a3836", 900: "#313131", 950: "#282828"
+            },
+            page: { light: "#efe6de", dark: "#282828" },
+            brand: {
+              50: "#f3f1ff", 100: "#e9e5ff", 200: "#d5cdff", 300: "#b6a6ff", 400: "#9373ff",
+              500: "#7646ff", 600: "#6528f5", 700: "#5518d8", 800: "#4614ad", 900: "#3b138c"
+            }
+          },
+          fontFamily: { sans: ["Inter", "system-ui", "sans-serif"] }
+        }
+      }
+    };
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="min-h-screen bg-page-light text-slate-800 antialiased dark:bg-page-dark dark:text-slate-200">
+  <!-- Toda a interface é renderizada pelo app.js -->
+  <div id="app">
+    <div class="flex min-h-screen flex-col items-center justify-center gap-4">
+      <div class="spinner"></div>
+      <p class="text-sm text-slate-500">Carregando…</p>
+    </div>
+  </div>
+
+  <!-- Host do metrônomo (fica fora do #app para continuar tocando entre telas) -->
+  <div id="metronome-host"></div>
+
+  <!-- Toasts -->
+  <div id="toasts" class="pointer-events-none fixed inset-x-0 top-3 z-[80] flex flex-col items-center gap-2 px-3"></div>
+
+  <noscript>Este sistema precisa de JavaScript habilitado.</noscript>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

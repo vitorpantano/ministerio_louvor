@@ -24,6 +24,8 @@ ministerio_louvor/
 ├── firebase.json / .firebaserc  # Configuração do deploy (firebase-tools)
 ├── NOTIFICACOES.md     # Passo a passo: Plano Blaze, limite de gastos, chave VAPID e deploy
 ├── demo/               # Modo demonstração: Firebase simulado em memória + dados fictícios (data.js)
+├── dev/                # VERSÃO DE TESTE (…/ministerio_louvor/dev/): sempre com dados fictícios
+├── ferramentas/dev.py  # Atualiza a versão de teste e publica o que foi aprovado (ver DESENVOLVIMENTO.md)
 ├── assets/
 │   ├── icon-512.png / icon-192.png / favicon-64.png / apple-touch-icon.png  # ícone do sistema
 ├── manifest.webmanifest  # nome/ícone ao "Adicionar à tela inicial"

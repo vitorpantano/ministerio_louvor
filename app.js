@@ -23,6 +23,8 @@ const APP_NAME = "Louvor BDN Sorocaba";
 const LOGO_SRC = "assets/icon-192.png";
 // Modo demonstração (dados fictícios, ver pasta demo/): "admin" | "ministro" | "user" | ""
 const DEMO = window.__LOUVOR_DEMO || "";
+// Versão de teste (pasta dev/): sempre em modo demonstração
+const IS_DEV = !!window.__LOUVOR_DEV;
 const DEMO_PERSONAS = [
   { key: "admin", name: "Marina Costa", role: "Admin", emoji: "👑", text: "Vê e gerencia tudo: membros, aprovação de cadastros, escalas, agenda e relatórios." },
   { key: "ministro", name: "Lucas Almeida", role: "Ministro", emoji: "🎤", text: "Monta escalas, escolhe as músicas, cuida do repertório e da agenda." },
@@ -833,8 +835,8 @@ function demoBannerHTML() {
   return `
     <div class="border-b border-amber-200 bg-amber-50 px-4 py-2 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
       <div class="mx-auto flex max-w-5xl flex-wrap items-center gap-x-3 gap-y-2 text-xs sm:px-2">
-        <span class="font-bold">👀 Modo demonstração</span>
-        <span class="hidden opacity-80 sm:inline">Dados fictícios: nada é salvo de verdade.</span>
+        <span class="font-bold">${IS_DEV ? "🧪 Versão de teste" : "👀 Modo demonstração"}</span>
+        <span class="hidden opacity-80 sm:inline">${IS_DEV ? "Novidades em teste, com dados fictícios." : "Dados fictícios: nada é salvo de verdade."}</span>
         <span class="flex items-center gap-1">Ver como:
           ${DEMO_PERSONAS.map((p) => `<button data-action="demo-switch" data-persona="${p.key}" class="rounded-full px-2 py-0.5 font-semibold ${p.key === DEMO ? "bg-amber-500 text-white" : "bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20"}">${p.role}</button>`).join("")}
         </span>
@@ -3162,7 +3164,7 @@ document.addEventListener("click", (e) => {
 // Inicialização
 // ---------------------------------------------------------------------
 function init() {
-  document.title = `${APP_NAME}`;
+  document.title = IS_DEV ? `[TESTE] ${APP_NAME}` : APP_NAME;
   metroPanel.mount($("#metronome-host"));
   syncThemeColor();
   if (!isConfigured) { renderSetupNeeded(); return; }

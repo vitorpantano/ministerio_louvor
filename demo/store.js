@@ -5,7 +5,9 @@
 // =====================================================================
 import { buildSeed } from "./data.js";
 
-const DB_KEY = "louvorDemoDB";
+// Mesmas chaves do index.html (separadas por pasta: oficial x dev/)
+const KEY = window.__LOUVOR_DEMO_KEY || "louvorDemo:" + location.pathname.replace(/[^/]*$/, "");
+const DB_KEY = KEY + ":db";
 
 export const DEMO_PERSONAS = {
   admin: { uid: "demo-admin", name: "Marina Costa", email: "marina@demo.louvor", role: "admin" },
@@ -48,14 +50,14 @@ export function persist() {
 persist();
 
 export function exitDemo() {
-  sessionStorage.removeItem("louvorDemo");
+  sessionStorage.removeItem(KEY);
   sessionStorage.removeItem(DB_KEY);
   location.href = new URL("./", location.href).pathname;
 }
 
 export function switchPersona(key) {
   if (!DEMO_PERSONAS[key]) return;
-  sessionStorage.setItem("louvorDemo", key);
+  sessionStorage.setItem(KEY, key);
   try { sessionStorage.setItem(DB_KEY, JSON.stringify([...store.entries()], replacer)); } catch {}
   location.hash = "#/dashboard";
   location.reload();

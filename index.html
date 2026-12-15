@@ -28,15 +28,18 @@
        Entra por ?demo=admin|ministro|user e fica ativo só nesta aba. -->
   <script>
     (function () {
+      // Chave separada por pasta: a versão oficial e a de teste (dev/) não se misturam
+      var K = "louvorDemo:" + location.pathname.replace(/[^\/]*$/, "");
       var q = new URLSearchParams(location.search), d = q.get("demo");
       if (d !== null) {
-        sessionStorage.setItem("louvorDemo", /^(admin|ministro|user)$/.test(d) ? d : "admin");
-        sessionStorage.removeItem("louvorDemoDB");
+        sessionStorage.setItem(K, /^(admin|ministro|user)$/.test(d) ? d : "admin");
+        sessionStorage.removeItem(K + ":db");
         history.replaceState(null, "", location.pathname + (location.hash || "#/dashboard"));
       }
-      var persona = sessionStorage.getItem("louvorDemo");
+      var persona = sessionStorage.getItem(K);
       if (!persona) return;
       window.__LOUVOR_DEMO = persona;
+      window.__LOUVOR_DEMO_KEY = K;
       var base = "https://www.gstatic.com/firebasejs/10.12.2/firebase-", map = {};
       ["app", "auth", "firestore", "messaging"].forEach(function (n) {
         map[base + n + ".js"] = new URL("demo/firebase-" + n + ".js", location.href).href;

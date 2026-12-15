@@ -4,7 +4,7 @@
 // =====================================================================
 import { DEMO_PERSONAS, exitDemo } from "./store.js";
 
-const persona = () => DEMO_PERSONAS[sessionStorage.getItem("louvorDemo")] || DEMO_PERSONAS.admin;
+const persona = () => DEMO_PERSONAS[window.__LOUVOR_DEMO] || DEMO_PERSONAS.admin;
 const makeUser = (p) => ({ uid: p.uid, email: p.email, displayName: p.name, emailVerified: true });
 let current = makeUser(persona());
 const auth = { currentUser: current, demo: true };
