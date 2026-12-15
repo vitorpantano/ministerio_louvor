@@ -22,15 +22,15 @@ export function buildSeed(Timestamp, P) {
   // Membros
   // ---------------------------------------------------------------
   const people = [
-    { uid: P.admin.uid, name: P.admin.name, email: P.admin.email, role: "admin", functions: ["Ministro", "Vocalista"], birthday: `1988-${pad(month)}-${pad(Math.min(new Date().getDate() + 3, 28))}`, phone: "(15) 90000-0001" },
+    { uid: P.admin.uid, name: P.admin.name, email: P.admin.email, role: "admin", functions: ["Ministro", "Vocalista", "Áudio"], birthday: `1988-${pad(month)}-${pad(Math.min(new Date().getDate() + 3, 28))}`, phone: "(15) 90000-0001" },
     { uid: P.ministro.uid, name: P.ministro.name, email: P.ministro.email, role: "ministro", functions: ["Ministro", "Violão"], birthday: "1992-03-14", phone: "(15) 90000-0002" },
-    { uid: P.user.uid, name: P.user.name, email: P.user.email, role: "user", functions: ["Bateria", "Cajon"], birthday: "1999-07-22", phone: "(15) 90000-0003" },
+    { uid: P.user.uid, name: P.user.name, email: P.user.email, role: "user", functions: ["Bateria", "Cajon", "Áudio"], birthday: "1999-07-22", phone: "(15) 90000-0003" },
     { uid: "demo-bianca", name: "Bianca Lima", email: "bianca@demo.louvor", role: "user", functions: ["Vocalista", "Backing vocal"], birthday: `1995-${pad(month)}-08`, phone: "(15) 90000-0004" },
     { uid: "demo-pedro", name: "Pedro Henrique", email: "pedro@demo.louvor", role: "user", functions: ["Guitarra"], birthday: "1997-11-02", phone: "(15) 90000-0005" },
     { uid: "demo-julia", name: "Júlia Rocha", email: "julia@demo.louvor", role: "user", functions: ["Teclado"], birthday: "2000-05-19", phone: "(15) 90000-0006" },
     { uid: "demo-thiago", name: "Thiago Martins", email: "thiago@demo.louvor", role: "user", functions: ["Baixo"], birthday: "1993-01-30", phone: "(15) 90000-0007" },
     { uid: "demo-camila", name: "Camila Ferreira", email: "camila@demo.louvor", role: "ministro", functions: ["Ministro", "Backing vocal"], birthday: "1990-09-12", phone: "(15) 90000-0008" },
-    { uid: "demo-gabriel", name: "Gabriel Nunes", email: "gabriel@demo.louvor", role: "user", functions: ["Bateria"], birthday: "2001-04-05", phone: "(15) 90000-0009" },
+    { uid: "demo-gabriel", name: "Gabriel Nunes", email: "gabriel@demo.louvor", role: "user", functions: ["Bateria", "Áudio"], birthday: "2001-04-05", phone: "(15) 90000-0009" },
     { uid: "demo-andre", name: "André Silva", email: "andre@demo.louvor", role: "user", functions: ["Áudio"], birthday: "1985-12-01", phone: "(15) 90000-0010" },
     { uid: "demo-larissa", name: "Larissa Prado", email: "larissa@demo.louvor", role: "user", functions: ["Violão", "Vocalista"], birthday: "1998-06-27", phone: "(15) 90000-0011" }
   ];
@@ -164,6 +164,48 @@ export function buildSeed(Timestamp, P) {
   for (let w = 0; w <= 3; w++) ev(`ev-ensaio-${w}`, "Ensaio do louvor", "Ensaio", weekday(4, w), "20:00", { endTime: "22:00", seriesId: "demo-ensaios" });
   ev("ev-conf", "Conferência de Adoração", "Conferência", addDays(sunday(3), -1), "09:00", { endTime: "18:00", description: "Inscrições na secretaria." });
   ev("ev-reuniao", "Reunião da equipe de louvor", "Reunião", weekday(2, 1), "20:00", { location: "Sala 2" });
+
+  // ---------------------------------------------------------------
+  // Ministério de áudio (aba Áudio: só quem tem a função Áudio vê)
+  // ---------------------------------------------------------------
+  const audioTeam = ["demo-andre", P.admin.uid, P.user.uid, "demo-gabriel"];
+  const nameOf = (uid) => U[uid]?.name || uid;
+  let k = 0;
+  const aud = (date, tipo, who, confirmado, extra = {}) => {
+    const d = iso(date);
+    const id = `a-${d}-${tipo.replace(/\W+/g, "")}`;
+    out.push([`audioSchedules/${id}`, {
+      date: d, tipo, titulo: extra.titulo || "",
+      responsavelId: who && U[who] ? who : null,
+      responsavel: who ? (U[who] ? nameOf(who) : who) : "VAGO",
+      confirmado: !!confirmado, avisadoWhatsEm: null, avisadoEmailEm: null,
+      createdBy: P.admin.uid, createdByName: P.admin.name, createdAt: ts(40 * DAY), ...(extra.data || {})
+    }]);
+  };
+  for (let w = -3; w <= 4; w++) {
+    const past = w < 0;
+    const pick = (n) => audioTeam[(k++ + n) % audioTeam.length];
+    // Quinta (semana w) e domingo manhã/noite
+    const qui = weekday(4, w);
+    aud(qui, "Quinta", pick(0), past || w === 0);
+    aud(sunday(w), "Domingo Manhã", pick(0), past || (w === 0 || w === 2));
+    aud(sunday(w), "Domingo Noite", pick(0), past);
+  }
+  // Histórico do sistema antigo: nome sem cadastro no app
+  aud(addDays(sunday(-2), -1), "Extra", "Vinicius", true, { titulo: "Batismo" });
+  // Escala vaga e um evento extra
+  aud(addDays(sunday(3), -1), "Extra", null, false, { titulo: "Conferência de Adoração" });
+  // Garante as escalas de quem entra na demonstração (Início, selo e "Confirmar")
+  aud(sunday(1), "Domingo Noite", P.user.uid, false, { data: { autoPush7d: P.user.uid, autoEmail7d: P.user.uid } });
+  aud(sunday(0), "Domingo Noite", P.admin.uid, false, { data: { avisadoWhatsEm: new Date(now - DAY).toISOString() } });
+  aud(sunday(4), "Domingo Manhã", P.user.uid, false); // conflito: Rafa marcou indisponibilidade
+  out.push(["audioConfig/notificacoes", {
+    whatsappAtivo: true, emailAtivo: true, pushAtivo: true, automaticoAtivo: true,
+    lembretesDias: [7, 3], antecedenciaDias: 7, emailsCopia: "",
+    assunto: "Escala Áudio — {data} ({tipo})",
+    importadoEm: ts(30 * DAY), importadoPor: P.admin.uid
+  }]);
+  out.push(["audioPrivate/demo-andre", { callmebotKey: "123456", updatedAt: ts(30 * DAY) }]);
 
   return out;
 }
