@@ -10,7 +10,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
   collection, doc, getDoc, getDocs, onSnapshot, addDoc, setDoc, updateDoc, deleteDoc,
-  runTransaction, serverTimestamp, writeBatch, query, orderBy, limitToLast, increment
+  runTransaction, serverTimestamp, writeBatch, query, orderBy, limitToLast, increment, deleteField
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-functions.js";
 import { Metronome, MetronomePanel } from "./metronome.js";
@@ -426,6 +426,63 @@ function extraLinksHTML(it, { compact = false, size = "sm" } = {}) {
 }
 const scheduleById = (id) => state.schedules.find((s) => s.id === id);
 const isMine = (s) => (s.participantIds || []).includes(myId());
+
+// ---------------------------------------------------------------------
+// CONFIRMAÇÃO DE PRESENÇA
+// schedules/{id}.confirmations = { uid: Timestamp }. Quem está escalado
+// confirma a própria presença; quem criou a escala e está nela entra
+// confirmado automaticamente. Só vale para escalas de hoje em diante.
+// ---------------------------------------------------------------------
+const scheduleUids = (s) => [...new Set((s.participants || []).map((p) => p.uid))];
+// Quem criou a escala está sempre confirmado (vale também para escalas antigas).
+const isConfirmed = (s, uid) => uid === s.createdBy || !!(s.confirmations && s.confirmations[uid]);
+const needsConfirmation = (s) => s.date >= todayISO();
+const pendingUids = (s) => needsConfirmation(s) ? scheduleUids(s).filter((u) => !isConfirmed(s, u)) : [];
+const iNeedToConfirm = (s) => isMine(s) && needsConfirmation(s) && !isConfirmed(s, myId());
+const myPendingConfirmations = () => state.schedules.filter(iNeedToConfirm).sort(bySchedAsc);
+
+// Ao salvar a escala: mantém as confirmações de quem continua nela,
+// zera se a data ou o horário mudaram e confirma o criador escalado.
+function confirmationsForSave(existing, participants, date, time) {
+  const uids = new Set(participants.map((p) => p.uid));
+  const creator = existing ? existing.createdBy : myId();
+  const moved = existing && (existing.date !== date || (existing.time || "") !== (time || ""));
+  const out = {};
+  if (existing && !moved) {
+    for (const [uid, at] of Object.entries(existing.confirmations || {})) if (uids.has(uid)) out[uid] = at;
+  }
+  if (creator && uids.has(creator) && !out[creator]) out[creator] = serverTimestamp();
+  return out;
+}
+
+function confirmChip(s, uid) {
+  if (!needsConfirmation(s)) return "";
+  return isConfirmed(s, uid)
+    ? `<span class="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300" title="Presença confirmada">${icon("check", "h-3 w-3")}<span class="hidden sm:inline">Confirmado</span></span>`
+    : `<span class="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:bg-amber-500/15 dark:text-amber-300" title="Ainda não confirmou">⏳<span class="hidden sm:inline">Aguardando</span></span>`;
+}
+
+// Faixa "confirme sua presença" (detalhe da escala)
+function myConfirmBannerHTML(s) {
+  if (!isMine(s) || !needsConfirmation(s)) return "";
+  if (isConfirmed(s, myId())) {
+    return `
+      <div class="mt-4 flex flex-wrap items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200" data-no-print>
+        <span class="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-emerald-500 text-white">${icon("check", "h-4 w-4")}</span>
+        <p class="min-w-0 flex-1"><b>Presença confirmada.</b> ${s.createdBy === myId() ? "Você criou a escala, então a confirmação foi automática." : "Obrigado! Quem criou a escala já foi avisado."}</p>
+        ${s.createdBy === myId() ? "" : `<button data-action="confirm-schedule" data-id="${s.id}" data-undo="1" class="text-xs font-semibold text-emerald-700 underline-offset-2 hover:underline dark:text-emerald-300">Desfazer</button>`}
+      </div>`;
+  }
+  return `
+    <div class="mt-4 flex flex-col gap-3 rounded-2xl border-2 border-amber-300 bg-amber-50 p-4 text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100 sm:flex-row sm:items-center" role="status" data-no-print>
+      <span class="text-2xl">⏳</span>
+      <div class="min-w-0 flex-1">
+        <p class="font-bold">Confirme sua presença</p>
+        <p class="text-xs opacity-80">Você está escalado(a) como ${esc(myFunctionsIn(s).join(", "))}. Não pode ir? Marque a data em Indisponibilidade e avise quem criou a escala.</p>
+      </div>
+      <button data-action="confirm-schedule" data-id="${s.id}" class="${UI.btn} shrink-0 bg-emerald-600 text-white hover:bg-emerald-700">${icon("check", "h-4 w-4")} Confirmar presença</button>
+    </div>`;
+}
 const myFunctionsIn = (s) => (s.participants || []).filter((p) => p.uid === myId()).map((p) => p.function);
 
 function unavailabilityFor(uid, date) {
@@ -1153,6 +1210,7 @@ function monthOverviewHTML(items, ym) {
         <span class="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
           <span class="inline-flex items-center gap-1"><span class="h-2.5 w-2.5 rounded bg-brand-600"></span>Você</span>
           <span class="inline-flex items-center gap-1"><span class="h-2.5 w-2.5 rounded bg-rose-500"></span>Indisponível</span>
+          <span class="inline-flex items-center gap-1">⏳ Não confirmou</span>
           <span>Toque na data para abrir a escala</span>
         </span>
         <button data-action="print-page" class="${UI.ghost} px-2 py-1 text-xs">🖨️ Imprimir</button>
@@ -1189,7 +1247,8 @@ function monthOverviewHTML(items, ym) {
           return `<td class="border-b border-l border-slate-200 bg-emerald-50 px-1.5 py-1 text-center text-xs font-semibold text-emerald-900 dark:border-slate-700 dark:bg-emerald-500/10 dark:text-emerald-100 ${past ? "opacity-60" : ""}">${ps.map((p) => {
             const me = p.uid === myId();
             const unav = unavailabilityFor(p.uid, s.date);
-            return `<span class="inline-block rounded px-1 ${me ? "bg-brand-600 text-white" : unav ? "bg-rose-500 text-white" : ""}" title="${esc(userById(p.uid)?.name || p.name || "")}${unav ? " · indisponível" : ""}">${unav ? "⚠ " : ""}${esc(shortName(p))}</span>`;
+            const wait = needsConfirmation(s) && !isConfirmed(s, p.uid);
+            return `<span class="inline-block rounded px-1 ${me ? "bg-brand-600 text-white" : unav ? "bg-rose-500 text-white" : ""}" title="${esc(userById(p.uid)?.name || p.name || "")}${unav ? " · indisponível" : wait ? " · não confirmou" : ""}">${unav ? "⚠ " : wait ? "⏳ " : ""}${esc(shortName(p))}</span>`;
           }).join(" / ")}</td>`;
         }).join("")}
       </tr>`).join("");
@@ -1212,6 +1271,7 @@ function scheduleCard(s) {
   const fns = myFunctionsIn(s);
   const today = todayISO();
   const conflicts = (s.participants || []).filter((p) => unavailabilityFor(p.uid, s.date));
+  const pending = pendingUids(s);
   const d = daysUntil(s.date);
   const when = s.date === today ? "Hoje" : d === 1 ? "Amanhã" : d > 1 && d <= 7 ? `Em ${d} dias` : "";
   return `
@@ -1229,6 +1289,9 @@ function scheduleCard(s) {
         <div class="mt-2.5 flex flex-wrap items-center gap-2">
           ${avatarStack(s)}
           ${mine ? `<span class="${UI.chip} bg-brand-100 text-brand-700 dark:bg-brand-500/20 dark:text-brand-200">Você · ${esc(fns.join(", "))}</span>` : ""}
+          ${iNeedToConfirm(s) ? `<span class="${UI.chip} bg-amber-400 text-amber-950">⏳ Confirme sua presença</span>`
+            : pending.length ? `<span class="${UI.chip} bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300" title="${esc(pending.map((u) => userById(u)?.name || "").filter(Boolean).join(", "))}">⏳ ${pending.length} sem confirmar</span>`
+            : needsConfirmation(s) && scheduleUids(s).length ? `<span class="${UI.chip} bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">✓ Todos confirmados</span>` : ""}
           ${conflicts.length ? `<span class="${UI.chip} bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">⚠ ${conflicts.length} indisponível(is)</span>` : ""}
         </div>
       </div>
@@ -1288,8 +1351,21 @@ routes.dashboard = {
     const nextEvents = state.events.filter((e) => e.date >= today).slice(0, 4);
 
     const pendingCount = isAdmin() ? state.users.filter((u) => userStatus(u) === "pending").length : 0;
+    const toConfirm = myPendingConfirmations();
     el.innerHTML = `
       <div data-push-nudge></div>
+      ${toConfirm.length ? `
+        <section class="mb-4 overflow-hidden rounded-2xl border-2 border-amber-300 bg-amber-50 dark:border-amber-500/40 dark:bg-amber-500/10" role="status">
+          <p class="flex items-center gap-2 px-4 pt-3 font-bold text-amber-900 dark:text-amber-100">⏳ Confirme sua presença ${toConfirm.length > 1 ? `<span class="rounded-full bg-amber-500 px-2 text-xs text-white">${toConfirm.length}</span>` : ""}</p>
+          <ul class="divide-y divide-amber-200 dark:divide-amber-500/20">${toConfirm.map((s) => `
+            <li class="flex items-center gap-3 px-4 py-2.5">
+              <a href="#/escala/${s.id}" class="min-w-0 flex-1">
+                <span class="block truncate text-sm font-semibold text-slate-900 dark:text-white">${esc(s.title)}</span>
+                <span class="block truncate text-xs text-amber-800 dark:text-amber-200">${capitalize(fmtDate(s.date, { weekday: "short", day: "2-digit", month: "2-digit" }))}${s.time ? " · " + esc(s.time) : ""} · ${esc(myFunctionsIn(s).join(", "))}</span>
+              </a>
+              <button data-action="confirm-schedule" data-id="${s.id}" class="${UI.btn} shrink-0 bg-emerald-600 px-3 py-2 text-xs text-white hover:bg-emerald-700">${icon("check", "h-4 w-4")} Confirmar</button>
+            </li>`).join("")}</ul>
+        </section>` : ""}
       ${pendingCount ? `
         <a href="#/membros" class="mb-4 flex items-center gap-3 rounded-2xl border-2 border-amber-300 bg-amber-50 px-4 py-3 text-amber-900 transition hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200" role="status">
           <span class="text-2xl">🛡️</span>
@@ -1715,6 +1791,8 @@ routes.escala = {
         ${s.notes ? `<div class="border-t border-slate-100 px-5 py-4 text-sm dark:border-slate-800 sm:px-6"><p class="${UI.label}">Observações</p><p class="roteiro text-slate-700 dark:text-slate-300">${esc(s.notes)}</p></div>` : ""}
       </div>
 
+      ${myConfirmBannerHTML(s)}
+
       ${conflicts.length ? `
         <div class="mt-4 flex gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
           ${icon("alert", "h-5 w-5 shrink-0")}
@@ -1738,7 +1816,8 @@ routes.escala = {
         </section>
 
         <section class="${UI.card} min-w-0 p-5 lg:col-span-2">
-          <h2 class="mb-4 flex items-center gap-2 text-lg font-bold text-slate-900 dark:text-white">${icon("users", "h-5 w-5 text-brand-600")} Equipe <span class="text-sm font-medium text-slate-400">(${new Set((s.participants || []).map((p) => p.uid)).size})</span></h2>
+          <h2 class="mb-4 flex items-center gap-2 text-lg font-bold text-slate-900 dark:text-white">${icon("users", "h-5 w-5 text-brand-600")} Equipe <span class="text-sm font-medium text-slate-400">(${scheduleUids(s).length})</span>
+            ${needsConfirmation(s) && scheduleUids(s).length ? `<span class="ml-auto rounded-full px-2.5 py-1 text-xs font-bold ${pendingUids(s).length ? "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300" : "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"}">${scheduleUids(s).length - pendingUids(s).length}/${scheduleUids(s).length} confirmados</span>` : ""}</h2>
           ${groups.length ? `<div class="space-y-4">${groups.map(([fn, ps]) => `
             <div>
               <div class="mb-2">${fnBadge(fn)}</div>
@@ -1746,12 +1825,14 @@ routes.escala = {
                 const u = userById(p.uid);
                 const un = unavailabilityFor(p.uid, s.date);
                 const wa = waLink(u?.phone, `Olá ${firstName(p.name)}! Sobre a escala "${s.title}" em ${fmtDate(s.date)}:`);
+                const wait = needsConfirmation(s) && !isConfirmed(s, p.uid);
                 return `<li class="flex items-center gap-3 rounded-xl ${un ? "bg-rose-50 dark:bg-rose-500/10" : ""} p-1.5">
-                  ${avatar({ id: p.uid, name: p.name }, "h-8 w-8 text-[10px]")}
+                  <span class="${wait ? "opacity-50 grayscale" : ""}">${avatar({ id: p.uid, name: p.name }, "h-8 w-8 text-[10px]")}</span>
                   <div class="min-w-0 flex-1">
                     <p class="truncate text-sm font-semibold ${p.uid === myId() ? "text-brand-700 dark:text-brand-300" : ""}">${esc(p.name)}${p.uid === myId() ? " (você)" : ""}</p>
                     ${un ? `<p class="truncate text-[11px] font-semibold text-rose-600">⚠ Indisponível${un.reason ? ": " + esc(un.reason) : ""}</p>` : ""}
                   </div>
+                  ${confirmChip(s, p.uid)}
                   ${wa && p.uid !== myId() ? `<a href="${wa}" target="_blank" rel="noopener" class="${UI.iconBtn} text-emerald-600" title="WhatsApp">${icon("phone", "h-4 w-4")}</a>` : ""}
                 </li>`;
               }).join("")}</ul>
@@ -1952,12 +2033,17 @@ function openScheduleForm(existing = null, prefill = {}) {
     const date = form.date.value;
     if (!title || !date) return toast("Preencha o título e a data da escala.", "warning");
     const participants = picker.get();
+    const time = form.time.value || "";
+    if (existing && existing.date >= todayISO() && (existing.date !== date || (existing.time || "") !== time)
+        && Object.keys(existing.confirmations || {}).some((u) => u !== existing.createdBy)
+        && !(await confirmDialog("A data ou o horário mudou. As confirmações de presença serão zeradas e a equipe precisará confirmar de novo.", { title: "Mudar data da escala", confirmText: "Salvar mesmo assim" }))) return;
     const data = {
       title, date,
-      time: form.time.value || "",
+      time,
       notes: form.notes.value.trim(),
       participants,
       participantIds: [...new Set(participants.map((p) => p.uid))],
+      confirmations: confirmationsForSave(existing, participants, date, time),
       songs: setlist.get(),
       roteiro: form.roteiro.value.trim(),
       updatedAt: serverTimestamp(),
@@ -4054,6 +4140,17 @@ const actions = {
       });
       await batch.commit();
       toast(`${firstName(u.name)} foi excluído(a) do ministério.`);
+    } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
+  },
+
+  "confirm-schedule": async (d, btn) => {
+    const s = scheduleById(d.id);
+    if (!s || !isMine(s) || !needsConfirmation(s)) return;
+    const undo = !!d.undo;
+    if (undo && !(await confirmDialog(`Desfazer a confirmação de presença em <b>${esc(s.title)}</b> (${fmtDate(s.date)})? Quem criou a escala será avisado.`, { title: "Desfazer confirmação", confirmText: "Desfazer", danger: true }))) return;
+    try {
+      await withBusy(btn, () => updateDoc(doc(db, "schedules", s.id), { [`confirmations.${myId()}`]: undo ? deleteField() : serverTimestamp() }));
+      toast(undo ? "Confirmação desfeita." : "Presença confirmada! ✅");
     } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
   },
 

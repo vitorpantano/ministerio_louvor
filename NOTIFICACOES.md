@@ -82,7 +82,7 @@ Use o **Cloud Shell**, um terminal do Google que roda no navegador.
    ```bash
    npx firebase-tools deploy --only functions,firestore:rules
    ```
-4. O deploy leva alguns minutos. No fim deve aparecer **"Deploy complete!"**, com as funções `notificarChat` e `lembretesEscalas`.
+4. O deploy leva alguns minutos. No fim deve aparecer **"Deploy complete!"**, com as funções `notificarChat`, `lembretesEscalas` e `notificarConfirmacao` (aviso ao criador da escala quando alguém confirma presença).
 
 > Nas próximas vezes em que as funções mudarem, abra o Cloud Shell e rode `cd ministerio_louvor && git pull`, depois só o último comando (deploy).
 

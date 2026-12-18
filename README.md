@@ -41,7 +41,7 @@ ministerio_louvor/
 | `songs` | auto-id | `title`, `artist`, `key` (tom padrão), `bpm` (number), `cifraUrl`, `youtubeUrl`, `extraUrl` + `extraLabel` (link adicional e seu nome), `tags` (array: `Celebração`, `Adoração`, `Abertura`, `Ceia`, `Oferta`…), `createdBy`, `createdByName`, `createdAt`, `updatedAt` |
 | `schedules/{id}/messages` | auto-id | **Chat da escala**: `text` (até 1000 caracteres), `uid`, `name`, `createdAt`, `clientAt`. A escala guarda o resumo `messageCount`, `lastMessageAt`, `lastMessageBy`, `lastMessageName` (contador e aviso de mensagens novas). |
 | `invites` | e-mail (minúsculo) | Recadastro de um e-mail que já tinha login: `name`, `email`, `phone`, `birthday`, `functions`, `role`, `createdBy`. É apagado quando o membro entra pela primeira vez. |
-| `schedules` | auto-id | `title`, `date` (`YYYY-MM-DD`), `time` (`HH:mm`), `notes`, `participants` (array de `{uid, name, function}`), `participantIds` (array de uid, p/ filtro "Minhas escalas"), `songs` (array ordenado de `{songId, title, artist, key, bpm, cifraUrl, order}`; tom/BPM específicos da escala), `roteiro` (texto exibido como **Comentários**), `createdBy`, `createdByName`, `createdAt`, `updatedAt`, `updatedBy`, `updatedByName` |
+| `schedules` | auto-id | `title`, `date` (`YYYY-MM-DD`), `time` (`HH:mm`), `notes`, `participants` (array de `{uid, name, function}`), `participantIds` (array de uid, p/ filtro "Minhas escalas"), `songs` (array ordenado de `{songId, title, artist, key, bpm, cifraUrl, order}`; tom/BPM específicos da escala), `roteiro` (texto exibido como **Comentários**), `confirmations` (mapa `{uid: Timestamp}` de quem **confirmou presença**; quem criou a escala conta como confirmado), `createdBy`, `createdByName`, `createdAt`, `updatedAt`, `updatedBy`, `updatedByName` |
 | `unavailability` | auto-id | `userId`, `userName`, `start` (`YYYY-MM-DD`), `end` (`YYYY-MM-DD`; o calendário grava um dia por documento), `createdBy`, `createdAt` |
 | `events` | auto-id | `title`, `type` (`Culto`, `Evento`, `Ensaio`, `Conferência`, `Reunião`, `Outro`), `date`, `time`, `endTime`, `location`, `description`, `seriesId` (eventos semanais), `createdBy`, `createdByName`, `createdAt` |
 | `pushTokens` | token do aparelho | `uid`, `url` (endereço do app), `device`, `updatedAt`: aparelhos que recebem notificações. Cada pessoa só grava, lê e apaga os próprios. |
@@ -61,6 +61,7 @@ ministerio_louvor/
 | Criar escala | ✅ | ✅ | ❌ |
 | Editar escala completa (data, equipe…) | ✅ qualquer | ✅ só as que criou | ❌ |
 | Excluir escala | ✅ qualquer | ✅ só as que criou | ❌ |
+| Confirmar a própria presença na escala | ✅ se escalado | ✅ se escalado (automático se criou) | ✅ se escalado |
 | Editar músicas/comentários da escala | ✅ | ✅ se estiver escalado ou se criou a escala | ✅ só se estiver escalado |
 | Cadastrar música no repertório | ✅ | ✅ | ❌ |
 | Editar música do repertório | ✅ | ✅ só as que cadastrou | ❌ |

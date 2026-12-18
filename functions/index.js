@@ -4,7 +4,10 @@
 //  1) notificarChat     -> a cada nova mensagem no chat de uma escala,
 //                          avisa os outros participantes da escala.
 //  2) lembretesEscalas  -> todo dia às 9h (horário de Brasília) lembra
-//                          quem está escalado daqui a 7, 3 ou 1 dia.
+//                          quem está escalado daqui a 7, 3 ou 1 dia
+//                          (e pede para confirmar, se ainda não confirmou).
+//  5) notificarConfirmacao -> quando alguém confirma (ou desfaz) a presença
+//                          numa escala, avisa quem criou a escala.
 //
 //  3) lembretesAudio     -> todo dia às 9h17 lembra quem está escalado no
 //                          MINISTÉRIO DE ÁUDIO, por e-mail (Gmail),
@@ -16,7 +19,7 @@
 //  Eles são gravados pelo próprio app quando a pessoa ativa as
 //  notificações em "Meu perfil".
 // =====================================================================
-const { onDocumentCreated } = require("firebase-functions/v2/firestore");
+const { onDocumentCreated, onDocumentUpdated } = require("firebase-functions/v2/firestore");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { defineSecret } = require("firebase-functions/params");
@@ -181,9 +184,10 @@ exports.lembretesEscalas = onSchedule({ schedule: "0 9 * * *", timeZone: TIME_ZO
 
     const result = await sendToUsers(s.participantIds || [], (uid) => {
       const fns = fnsOf(uid);
+      const pending = uid !== s.createdBy && !(s.confirmations && s.confirmations[uid]);
       return {
         title: days === 1 ? `⏰ Sua escala é amanhã!` : `📅 Lembrete: escala ${when}`,
-        body: `${cut(s.title || "Escala", 60)} · ${fmtDay(s.date)}${hour}${fns.length ? ` · Você: ${fns.join(", ")}` : ""}`,
+        body: `${cut(s.title || "Escala", 60)} · ${fmtDay(s.date)}${hour}${fns.length ? ` · Você: ${fns.join(", ")}` : ""}${pending ? " · ⏳ Toque para confirmar sua presença" : ""}`,
         path: `#/escala/${d.id}`,
         tag: `lembrete-${d.id}`,
         ttl: 12 * 3600
@@ -193,6 +197,48 @@ exports.lembretesEscalas = onSchedule({ schedule: "0 9 * * *", timeZone: TIME_ZO
     logger.info("Lembrete", { sid: d.id, date: s.date, days, ...result });
   }
   logger.info(`Lembretes de ${today}: ${snap.size} escala(s), ${total} notificação(ões).`);
+});
+
+// ---------------------------------------------------------------------
+// 5) Confirmação de presença: avisa quem criou a escala
+//    Só reage quando a mudança foi APENAS nas confirmações (a pessoa
+//    tocou em "Confirmar presença"). Edições da escala, que podem zerar
+//    as confirmações, não geram aviso.
+// ---------------------------------------------------------------------
+exports.notificarConfirmacao = onDocumentUpdated("schedules/{sid}", async (event) => {
+  const before = event.data && event.data.before.data();
+  const after = event.data && event.data.after.data();
+  if (!before || !after || !after.createdBy) return;
+  if (after.date && after.date < todayISO()) return;
+  // Mudou algo além das confirmações? Então é uma edição da escala: ignora.
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  for (const k of keys) {
+    if (k === "confirmations") continue;
+    if (JSON.stringify(before[k]) !== JSON.stringify(after[k])) return;
+  }
+  const b = before.confirmations || {}, a = after.confirmations || {};
+  const inSchedule = new Set(after.participantIds || []);
+  const changed = [...new Set([...Object.keys(a), ...Object.keys(b)])]
+    .filter((uid) => !!a[uid] !== !!b[uid] && uid !== after.createdBy && inSchedule.has(uid));
+  if (!changed.length) return;
+
+  const nameOf = (uid) => ((after.participants || []).find((p) => p.uid === uid) || {}).name || "Alguém";
+  const fnsOf = (uid) => [...new Set((after.participants || []).filter((p) => p.uid === uid).map((p) => p.function).filter(Boolean))];
+  const total = new Set(after.participantIds || []).size;
+  const confirmed = [...inSchedule].filter((u) => u === after.createdBy || a[u]).length;
+  const sid = event.params.sid;
+  for (const uid of changed) {
+    const yes = !!a[uid];
+    const fns = fnsOf(uid);
+    const result = await sendToUsers([after.createdBy], () => ({
+      title: yes ? `✅ ${cut(nameOf(uid), 40)} confirmou presença` : `↩️ ${cut(nameOf(uid), 40)} desfez a confirmação`,
+      body: `${cut(after.title || "Escala", 60)} · ${fmtDay(after.date)}${after.time ? ` às ${after.time}` : ""}${fns.length ? ` · ${fns.join(", ")}` : ""} · ${confirmed}/${total} confirmados`,
+      path: `#/escala/${sid}`,
+      tag: `confirmacao-${sid}-${uid}`,
+      ttl: 12 * 3600
+    }));
+    logger.info("Confirmação", { sid, uid, yes, ...result });
+  }
 });
 
 // =====================================================================
