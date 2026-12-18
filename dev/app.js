@@ -1849,14 +1849,66 @@ function createParticipantPicker(host, initial, getDate) {
   const sel = new Map(); // key "uid|fn" -> {uid,name,function}
   for (const p of initial || []) sel.set(`${p.uid}|${p.function}`, { ...p });
   let showAll = false;
+  let openFn = null; // função com a lista aberta
   const byName = (a, b) => (a.name || "").localeCompare(b.name || "", "pt-BR");
 
-  // Opção da lista: nome completo + avisos (indisponível, já escalado em outra função)
+  // Uma pessoa na lista: foto, nome completo e avisos (indisponível / já escalada em outra função)
   function optionHTML(u, fn, date) {
     const un = unavailabilityFor(u.id, date);
     const other = [...sel.values()].filter((p) => p.uid === u.id && p.function !== fn).map((p) => p.function);
-    const extra = [un ? `⚠ indisponível${un.reason ? ` (${un.reason})` : ""}` : "", other.length ? `já está como ${other.join(", ")}` : ""].filter(Boolean).join(" · ");
-    return `<option value="${esc(u.id)}">${esc(u.name)}${extra ? ` — ${esc(extra)}` : ""}</option>`;
+    return `
+      <li role="option">
+        <button type="button" data-pick-uid="${esc(u.id)}" data-search="${esc((u.name || "").toLowerCase())}"
+          class="group flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left outline-none transition hover:bg-brand-50 focus-visible:bg-brand-50 dark:hover:bg-brand-500/10 dark:focus-visible:bg-brand-500/10">
+          ${avatar(u, "h-8 w-8 text-[10px] !ring-0")}
+          <span class="min-w-0 flex-1">
+            <span class="block truncate text-sm font-semibold text-slate-800 group-hover:text-brand-700 dark:text-slate-100 dark:group-hover:text-brand-200">${esc(u.name)}</span>
+            ${un || other.length ? `<span class="mt-0.5 flex flex-wrap gap-1">
+              ${un ? `<span class="rounded-full bg-rose-100 px-1.5 text-[10.5px] font-bold leading-[18px] text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">⚠ Indisponível${un.reason ? `: ${esc(un.reason)}` : ""}</span>` : ""}
+              ${other.length ? `<span class="rounded-full bg-slate-100 px-1.5 text-[10.5px] font-semibold leading-[18px] text-slate-600 dark:bg-slate-700 dark:text-slate-300">Já está como ${esc(other.join(", "))}</span>` : ""}
+            </span>` : ""}
+          </span>
+          <span class="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-brand-600 text-white opacity-0 shadow-sm transition group-hover:opacity-100 group-focus-visible:opacity-100">${icon("plus", "h-4 w-4")}</span>
+        </button>
+      </li>`;
+  }
+
+  const groupHead = (label) => `<li class="px-2.5 pb-1 pt-2.5 text-[10.5px] font-extrabold uppercase tracking-wider text-slate-400">${esc(label)}</li>`;
+
+  function dropdownHTML(fn, chosen, withFn, others, date) {
+    const open = openFn === fn;
+    const total = withFn.length + others.length;
+    const label = chosen.length ? `Adicionar outra pessoa em ${fn}` : `Escolher ${fn}`;
+    return `
+      <div class="relative" data-dd="${esc(fn)}">
+        <button type="button" data-dd-btn aria-haspopup="listbox" aria-expanded="${open}"
+          class="flex w-full items-center gap-3 border bg-white px-3 py-2.5 text-left text-sm font-semibold transition dark:bg-slate-800
+            ${open
+              ? "rounded-t-2xl border-brand-400 text-brand-700 shadow-lg shadow-brand-900/10 dark:border-brand-500 dark:text-brand-200"
+              : "rounded-2xl border-slate-200 text-slate-600 shadow-sm hover:border-brand-300 hover:text-brand-700 hover:shadow-md dark:border-slate-700 dark:text-slate-300"}">
+          <span class="grid h-7 w-7 shrink-0 place-items-center rounded-full ${open ? "bg-brand-600 text-white" : "bg-brand-100 text-brand-700 dark:bg-brand-500/20 dark:text-brand-200"}">${icon("plus", "h-4 w-4")}</span>
+          <span class="flex-1 truncate">${esc(label)}</span>
+          <span class="shrink-0 text-xs font-medium text-slate-400">${total} ${total === 1 ? "pessoa" : "pessoas"}</span>
+          <svg viewBox="0 0 20 20" fill="currentColor" class="h-5 w-5 shrink-0 text-slate-400 transition ${open ? "rotate-180 text-brand-500" : ""}"><path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.17l3.71-3.94a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd"/></svg>
+        </button>
+        ${open ? `
+        <div data-dd-panel class="absolute inset-x-0 top-full z-30 -mt-px overflow-hidden rounded-b-2xl border border-t-0 border-brand-400 bg-white shadow-xl shadow-brand-900/15 dark:border-brand-500 dark:bg-slate-800">
+          ${total > 6 ? `<div class="border-t border-slate-100 px-2.5 pt-2.5 dark:border-slate-700"><input data-dd-search type="search" placeholder="Buscar pelo nome…" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-brand-400 focus:bg-white dark:border-slate-700 dark:bg-slate-900"></div>` : `<div class="mx-3 border-t border-slate-100 dark:border-slate-700"></div>`}
+          <ul role="listbox" class="thin-scroll max-h-72 overflow-y-auto p-1.5">
+            ${withFn.length && others.length ? groupHead(`Com a função ${fn}`) : ""}
+            ${withFn.map((u) => optionHTML(u, fn, date)).join("")}
+            ${others.length ? groupHead("Outros membros") + others.map((u) => optionHTML(u, fn, date)).join("") : ""}
+            <li data-dd-empty class="hidden px-3 py-4 text-center text-xs text-slate-400">Ninguém encontrado.</li>
+          </ul>
+        </div>` : ""}
+      </div>`;
+  }
+
+  function add(uid, fn) {
+    const u = userById(uid);
+    sel.set(`${uid}|${fn}`, { uid, name: u?.name || "", function: fn });
+    const un = unavailabilityFor(uid, getDate());
+    if (un) toast(`${firstName(u?.name)} está indisponível em ${fmtDate(getDate())}${un.reason ? ` (${un.reason})` : ""}.`, "warning", 4500);
   }
 
   function render() {
@@ -1871,16 +1923,17 @@ function createParticipantPicker(host, initial, getDate) {
         <label class="flex items-center gap-2 text-xs font-medium text-slate-500"><input type="checkbox" data-showall ${showAll ? "checked" : ""} class="rounded accent-brand-600"> Listar todos os membros em cada função</label>
       </div>
       ${selectedUnav.length ? `<div class="mb-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">⚠ <b>Indisponíveis nesta data:</b> ${selectedUnav.map((x) => `${esc(x.name)}${x.un.reason ? ` (${esc(x.un.reason)})` : ""}`).join(", ")}</div>` : ""}
-      <div class="divide-y divide-slate-200 overflow-hidden rounded-2xl border border-slate-200 dark:divide-slate-700 dark:border-slate-700">
-        ${FUNCTIONS.map((fn) => {
+      <div class="rounded-2xl border border-slate-200 shadow-sm dark:border-slate-700">
+        ${FUNCTIONS.map((fn, i) => {
           const st = FUNCTION_STYLE[fn] || { icon: "🎵", cls: "bg-slate-100 text-slate-700" };
           const chosen = [...sel.values()].filter((p) => p.function === fn);
           const chosenIds = new Set(chosen.map((p) => p.uid));
           const withFn = users.filter((u) => (u.functions || []).includes(fn) && !chosenIds.has(u.id));
           const others = showAll ? users.filter((u) => !(u.functions || []).includes(fn) && !chosenIds.has(u.id)) : [];
           const none = !withFn.length && !others.length;
+          const round = `${i === 0 ? "rounded-t-2xl" : ""} ${i === FUNCTIONS.length - 1 ? "rounded-b-2xl" : "border-b border-slate-200 dark:border-slate-700"}`;
           return `
-            <div class="flex flex-col gap-3 p-3 sm:flex-row sm:items-start ${chosen.length ? "bg-brand-50/60 dark:bg-brand-500/5" : "bg-white dark:bg-slate-900"}">
+            <div class="flex flex-col gap-3 p-3 sm:flex-row sm:items-start ${round} ${chosen.length ? "bg-brand-50/60 dark:bg-brand-500/5" : "bg-white dark:bg-slate-900"} ${openFn === fn ? "relative z-20" : ""}">
               <div class="flex items-center gap-2.5 sm:w-44 sm:shrink-0 sm:pt-1">
                 <span class="grid h-9 w-9 shrink-0 place-items-center rounded-xl text-lg ${st.cls}">${st.icon}</span>
                 <span class="text-sm font-extrabold text-slate-900 dark:text-white">${esc(fn)}</span>
@@ -1891,34 +1944,65 @@ function createParticipantPicker(host, initial, getDate) {
                   const u = userById(p.uid);
                   const nm = u?.name || p.name;
                   const un = unavailabilityFor(p.uid, date);
-                  return `<span class="inline-flex max-w-full items-center gap-2 rounded-full border py-1 pl-1 pr-1.5 text-sm font-semibold ${un ? "border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-300" : "border-brand-200 bg-white text-slate-800 dark:border-brand-500/30 dark:bg-slate-800 dark:text-slate-100"}" title="${un ? "Indisponível" + (un.reason ? ": " + esc(un.reason) : "") : ""}">
+                  return `<span class="inline-flex max-w-full items-center gap-2 rounded-full border py-1 pl-1 pr-1.5 text-sm font-semibold shadow-sm ${un ? "border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-300" : "border-brand-200 bg-white text-slate-800 dark:border-brand-500/30 dark:bg-slate-800 dark:text-slate-100"}" title="${un ? "Indisponível" + (un.reason ? ": " + esc(un.reason) : "") : ""}">
                     ${avatar({ id: p.uid, name: nm }, "h-7 w-7 text-[10px] !ring-0")}
                     <span class="truncate">${esc(nm)}${un ? " ⚠" : ""}</span>
-                    <button type="button" data-remove="${esc(`${p.uid}|${fn}`)}" class="grid h-6 w-6 shrink-0 place-items-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-rose-600 dark:hover:bg-slate-700" title="Remover" aria-label="Remover ${esc(nm)}">✕</button>
+                    <button type="button" data-remove="${esc(`${p.uid}|${fn}`)}" class="grid h-6 w-6 shrink-0 place-items-center rounded-full text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-slate-700" title="Remover" aria-label="Remover ${esc(nm)}">✕</button>
                   </span>`;
                 }).join("")}</div>` : ""}
-                ${none ? `<p class="py-2 text-xs text-slate-400">${chosen.length ? "Todos os membros desta função já foram escalados." : "Nenhum membro com esta função cadastrada. Marque “Listar todos os membros” para escolher outra pessoa."}</p>` : `
-                <select data-add="${esc(fn)}" class="${UI.input} py-2.5" aria-label="Adicionar ${esc(fn)}">
-                  <option value="">${chosen.length ? `+ Adicionar outra pessoa em ${esc(fn)}…` : `Escolher ${esc(fn)}…`}</option>
-                  ${others.length && withFn.length ? `<optgroup label="Com a função ${esc(fn)}">${withFn.map((u) => optionHTML(u, fn, date)).join("")}</optgroup>` : withFn.map((u) => optionHTML(u, fn, date)).join("")}
-                  ${others.length ? `<optgroup label="Outros membros">${others.map((u) => optionHTML(u, fn, date)).join("")}</optgroup>` : ""}
-                </select>`}
+                ${none
+                  ? `<p class="py-2 text-xs text-slate-400">${chosen.length ? "Todos os membros desta função já foram escalados." : "Nenhum membro com esta função cadastrada. Marque “Listar todos os membros” para escolher outra pessoa."}</p>`
+                  : dropdownHTML(fn, chosen, withFn, others, date)}
               </div>
             </div>`;
         }).join("")}
       </div>`;
-    $("[data-showall]", host).addEventListener("change", (e) => { showAll = e.target.checked; render(); });
+
+    $("[data-showall]", host).addEventListener("change", (e) => { showAll = e.target.checked; openFn = null; render(); });
     $$("[data-remove]", host).forEach((b) => b.addEventListener("click", () => { sel.delete(b.dataset.remove); render(); }));
-    $$("[data-add]", host).forEach((dd) => dd.addEventListener("change", () => {
-      const uid = dd.value, fn = dd.dataset.add;
-      if (!uid) return;
-      const u = userById(uid);
-      sel.set(`${uid}|${fn}`, { uid, name: u?.name || "", function: fn });
-      const un = unavailabilityFor(uid, getDate());
-      if (un) toast(`${firstName(u?.name)} está indisponível em ${fmtDate(getDate())}${un.reason ? ` (${un.reason})` : ""}.`, "warning", 4500);
-      render();
-    }));
+    $$("[data-dd]", host).forEach((dd) => {
+      const fn = dd.dataset.dd;
+      $("[data-dd-btn]", dd).addEventListener("click", () => { openFn = openFn === fn ? null : fn; render(); });
+      $("[data-dd-btn]", dd).addEventListener("keydown", (e) => {
+        if (e.key === "ArrowDown" && openFn !== fn) { e.preventDefault(); openFn = fn; render(); }
+      });
+      const panel = $("[data-dd-panel]", dd);
+      if (!panel) return;
+      const items = () => $$("[data-pick-uid]", panel).filter((b) => !b.closest("li").classList.contains("hidden"));
+      $$("[data-pick-uid]", panel).forEach((b) => b.addEventListener("click", () => {
+        add(b.dataset.pickUid, fn); openFn = null; render();
+        $(`[data-dd="${CSS.escape(fn)}"] [data-dd-btn]`, host)?.focus();
+      }));
+      panel.addEventListener("keydown", (e) => {
+        const list = items(); const i = list.indexOf(document.activeElement);
+        if (e.key === "ArrowDown") { e.preventDefault(); (list[i + 1] || list[0])?.focus(); }
+        else if (e.key === "ArrowUp") { e.preventDefault(); if (i <= 0) ($("[data-dd-search]", panel) || list.at(-1))?.focus(); else list[i - 1].focus(); }
+        else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); openFn = null; render(); $(`[data-dd="${CSS.escape(fn)}"] [data-dd-btn]`, host)?.focus(); }
+      });
+      const search = $("[data-dd-search]", panel);
+      if (search) {
+        search.addEventListener("input", () => {
+          const q = search.value.trim().toLowerCase();
+          $$("[data-pick-uid]", panel).forEach((b) => b.closest("li").classList.toggle("hidden", !!q && !b.dataset.search.includes(q)));
+          $$("li:not([role=option]):not([data-dd-empty])", panel).forEach((h) => h.classList.toggle("hidden", !!q));
+          $("[data-dd-empty]", panel).classList.toggle("hidden", items().length > 0);
+        });
+        search.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); items()[0]?.click(); } });
+        // No celular não foca a busca, para o teclado não cobrir a lista
+        if (matchMedia("(pointer: fine)").matches) search.focus(); else panel.querySelector("[data-pick-uid]")?.focus({ preventScroll: true });
+      } else items()[0]?.focus({ preventScroll: true });
+      // garante que a lista aberta fique visível dentro da janela
+      panel.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
   }
+
+  // Fecha a lista ao clicar fora (e se desliga quando o formulário fecha)
+  const outside = (e) => {
+    if (!host.isConnected) { document.removeEventListener("mousedown", outside, true); return; }
+    if (openFn && !e.target.closest?.("[data-dd]")) { openFn = null; render(); }
+  };
+  document.addEventListener("mousedown", outside, true);
+
   render();
   return {
     refresh: render,
