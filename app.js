@@ -10,7 +10,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
   collection, doc, getDoc, getDocs, onSnapshot, addDoc, setDoc, updateDoc, deleteDoc,
-  runTransaction, serverTimestamp, writeBatch, query, orderBy, limitToLast, increment
+  runTransaction, serverTimestamp, writeBatch, query, orderBy, limitToLast, increment, deleteField
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-functions.js";
 import { Metronome, MetronomePanel } from "./metronome.js";
@@ -426,6 +426,63 @@ function extraLinksHTML(it, { compact = false, size = "sm" } = {}) {
 }
 const scheduleById = (id) => state.schedules.find((s) => s.id === id);
 const isMine = (s) => (s.participantIds || []).includes(myId());
+
+// ---------------------------------------------------------------------
+// CONFIRMAÇÃO DE PRESENÇA
+// schedules/{id}.confirmations = { uid: Timestamp }. Quem está escalado
+// confirma a própria presença; quem criou a escala e está nela entra
+// confirmado automaticamente. Só vale para escalas de hoje em diante.
+// ---------------------------------------------------------------------
+const scheduleUids = (s) => [...new Set((s.participants || []).map((p) => p.uid))];
+// Quem criou a escala está sempre confirmado (vale também para escalas antigas).
+const isConfirmed = (s, uid) => uid === s.createdBy || !!(s.confirmations && s.confirmations[uid]);
+const needsConfirmation = (s) => s.date >= todayISO();
+const pendingUids = (s) => needsConfirmation(s) ? scheduleUids(s).filter((u) => !isConfirmed(s, u)) : [];
+const iNeedToConfirm = (s) => isMine(s) && needsConfirmation(s) && !isConfirmed(s, myId());
+const myPendingConfirmations = () => state.schedules.filter(iNeedToConfirm).sort(bySchedAsc);
+
+// Ao salvar a escala: mantém as confirmações de quem continua nela,
+// zera se a data ou o horário mudaram e confirma o criador escalado.
+function confirmationsForSave(existing, participants, date, time) {
+  const uids = new Set(participants.map((p) => p.uid));
+  const creator = existing ? existing.createdBy : myId();
+  const moved = existing && (existing.date !== date || (existing.time || "") !== (time || ""));
+  const out = {};
+  if (existing && !moved) {
+    for (const [uid, at] of Object.entries(existing.confirmations || {})) if (uids.has(uid)) out[uid] = at;
+  }
+  if (creator && uids.has(creator) && !out[creator]) out[creator] = serverTimestamp();
+  return out;
+}
+
+function confirmChip(s, uid) {
+  if (!needsConfirmation(s)) return "";
+  return isConfirmed(s, uid)
+    ? `<span class="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300" title="Presença confirmada">${icon("check", "h-3 w-3")}<span class="hidden sm:inline">Confirmado</span></span>`
+    : `<span class="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:bg-amber-500/15 dark:text-amber-300" title="Ainda não confirmou">⏳<span class="hidden sm:inline">Aguardando</span></span>`;
+}
+
+// Faixa "confirme sua presença" (detalhe da escala)
+function myConfirmBannerHTML(s) {
+  if (!isMine(s) || !needsConfirmation(s)) return "";
+  if (isConfirmed(s, myId())) {
+    return `
+      <div class="mt-4 flex flex-wrap items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200" data-no-print>
+        <span class="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-emerald-500 text-white">${icon("check", "h-4 w-4")}</span>
+        <p class="min-w-0 flex-1"><b>Presença confirmada.</b> ${s.createdBy === myId() ? "Você criou a escala, então a confirmação foi automática." : "Obrigado! Quem criou a escala já foi avisado."}</p>
+        ${s.createdBy === myId() ? "" : `<button data-action="confirm-schedule" data-id="${s.id}" data-undo="1" class="text-xs font-semibold text-emerald-700 underline-offset-2 hover:underline dark:text-emerald-300">Desfazer</button>`}
+      </div>`;
+  }
+  return `
+    <div class="mt-4 flex flex-col gap-3 rounded-2xl border-2 border-amber-300 bg-amber-50 p-4 text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100 sm:flex-row sm:items-center" role="status" data-no-print>
+      <span class="text-2xl">⏳</span>
+      <div class="min-w-0 flex-1">
+        <p class="font-bold">Confirme sua presença</p>
+        <p class="text-xs opacity-80">Você está escalado(a) como ${esc(myFunctionsIn(s).join(", "))}. Não pode ir? Marque a data em Indisponibilidade e avise quem criou a escala.</p>
+      </div>
+      <button data-action="confirm-schedule" data-id="${s.id}" class="${UI.btn} shrink-0 bg-emerald-600 text-white hover:bg-emerald-700">${icon("check", "h-4 w-4")} Confirmar presença</button>
+    </div>`;
+}
 const myFunctionsIn = (s) => (s.participants || []).filter((p) => p.uid === myId()).map((p) => p.function);
 
 function unavailabilityFor(uid, date) {
@@ -1153,6 +1210,7 @@ function monthOverviewHTML(items, ym) {
         <span class="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
           <span class="inline-flex items-center gap-1"><span class="h-2.5 w-2.5 rounded bg-brand-600"></span>Você</span>
           <span class="inline-flex items-center gap-1"><span class="h-2.5 w-2.5 rounded bg-rose-500"></span>Indisponível</span>
+          <span class="inline-flex items-center gap-1">⏳ Não confirmou</span>
           <span>Toque na data para abrir a escala</span>
         </span>
         <button data-action="print-page" class="${UI.ghost} px-2 py-1 text-xs">🖨️ Imprimir</button>
@@ -1189,7 +1247,8 @@ function monthOverviewHTML(items, ym) {
           return `<td class="border-b border-l border-slate-200 bg-emerald-50 px-1.5 py-1 text-center text-xs font-semibold text-emerald-900 dark:border-slate-700 dark:bg-emerald-500/10 dark:text-emerald-100 ${past ? "opacity-60" : ""}">${ps.map((p) => {
             const me = p.uid === myId();
             const unav = unavailabilityFor(p.uid, s.date);
-            return `<span class="inline-block rounded px-1 ${me ? "bg-brand-600 text-white" : unav ? "bg-rose-500 text-white" : ""}" title="${esc(userById(p.uid)?.name || p.name || "")}${unav ? " · indisponível" : ""}">${unav ? "⚠ " : ""}${esc(shortName(p))}</span>`;
+            const wait = needsConfirmation(s) && !isConfirmed(s, p.uid);
+            return `<span class="inline-block rounded px-1 ${me ? "bg-brand-600 text-white" : unav ? "bg-rose-500 text-white" : ""}" title="${esc(userById(p.uid)?.name || p.name || "")}${unav ? " · indisponível" : wait ? " · não confirmou" : ""}">${unav ? "⚠ " : wait ? "⏳ " : ""}${esc(shortName(p))}</span>`;
           }).join(" / ")}</td>`;
         }).join("")}
       </tr>`).join("");
@@ -1212,6 +1271,7 @@ function scheduleCard(s) {
   const fns = myFunctionsIn(s);
   const today = todayISO();
   const conflicts = (s.participants || []).filter((p) => unavailabilityFor(p.uid, s.date));
+  const pending = pendingUids(s);
   const d = daysUntil(s.date);
   const when = s.date === today ? "Hoje" : d === 1 ? "Amanhã" : d > 1 && d <= 7 ? `Em ${d} dias` : "";
   return `
@@ -1229,6 +1289,9 @@ function scheduleCard(s) {
         <div class="mt-2.5 flex flex-wrap items-center gap-2">
           ${avatarStack(s)}
           ${mine ? `<span class="${UI.chip} bg-brand-100 text-brand-700 dark:bg-brand-500/20 dark:text-brand-200">Você · ${esc(fns.join(", "))}</span>` : ""}
+          ${iNeedToConfirm(s) ? `<span class="${UI.chip} bg-amber-400 text-amber-950">⏳ Confirme sua presença</span>`
+            : pending.length ? `<span class="${UI.chip} bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300" title="${esc(pending.map((u) => userById(u)?.name || "").filter(Boolean).join(", "))}">⏳ ${pending.length} sem confirmar</span>`
+            : needsConfirmation(s) && scheduleUids(s).length ? `<span class="${UI.chip} bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">✓ Todos confirmados</span>` : ""}
           ${conflicts.length ? `<span class="${UI.chip} bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">⚠ ${conflicts.length} indisponível(is)</span>` : ""}
         </div>
       </div>
@@ -1288,8 +1351,21 @@ routes.dashboard = {
     const nextEvents = state.events.filter((e) => e.date >= today).slice(0, 4);
 
     const pendingCount = isAdmin() ? state.users.filter((u) => userStatus(u) === "pending").length : 0;
+    const toConfirm = myPendingConfirmations();
     el.innerHTML = `
       <div data-push-nudge></div>
+      ${toConfirm.length ? `
+        <section class="mb-4 overflow-hidden rounded-2xl border-2 border-amber-300 bg-amber-50 dark:border-amber-500/40 dark:bg-amber-500/10" role="status">
+          <p class="flex items-center gap-2 px-4 pt-3 font-bold text-amber-900 dark:text-amber-100">⏳ Confirme sua presença ${toConfirm.length > 1 ? `<span class="rounded-full bg-amber-500 px-2 text-xs text-white">${toConfirm.length}</span>` : ""}</p>
+          <ul class="divide-y divide-amber-200 dark:divide-amber-500/20">${toConfirm.map((s) => `
+            <li class="flex items-center gap-3 px-4 py-2.5">
+              <a href="#/escala/${s.id}" class="min-w-0 flex-1">
+                <span class="block truncate text-sm font-semibold text-slate-900 dark:text-white">${esc(s.title)}</span>
+                <span class="block truncate text-xs text-amber-800 dark:text-amber-200">${capitalize(fmtDate(s.date, { weekday: "short", day: "2-digit", month: "2-digit" }))}${s.time ? " · " + esc(s.time) : ""} · ${esc(myFunctionsIn(s).join(", "))}</span>
+              </a>
+              <button data-action="confirm-schedule" data-id="${s.id}" class="${UI.btn} shrink-0 bg-emerald-600 px-3 py-2 text-xs text-white hover:bg-emerald-700">${icon("check", "h-4 w-4")} Confirmar</button>
+            </li>`).join("")}</ul>
+        </section>` : ""}
       ${pendingCount ? `
         <a href="#/membros" class="mb-4 flex items-center gap-3 rounded-2xl border-2 border-amber-300 bg-amber-50 px-4 py-3 text-amber-900 transition hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200" role="status">
           <span class="text-2xl">🛡️</span>
@@ -1715,6 +1791,8 @@ routes.escala = {
         ${s.notes ? `<div class="border-t border-slate-100 px-5 py-4 text-sm dark:border-slate-800 sm:px-6"><p class="${UI.label}">Observações</p><p class="roteiro text-slate-700 dark:text-slate-300">${esc(s.notes)}</p></div>` : ""}
       </div>
 
+      ${myConfirmBannerHTML(s)}
+
       ${conflicts.length ? `
         <div class="mt-4 flex gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
           ${icon("alert", "h-5 w-5 shrink-0")}
@@ -1738,7 +1816,8 @@ routes.escala = {
         </section>
 
         <section class="${UI.card} min-w-0 p-5 lg:col-span-2">
-          <h2 class="mb-4 flex items-center gap-2 text-lg font-bold text-slate-900 dark:text-white">${icon("users", "h-5 w-5 text-brand-600")} Equipe <span class="text-sm font-medium text-slate-400">(${new Set((s.participants || []).map((p) => p.uid)).size})</span></h2>
+          <h2 class="mb-4 flex items-center gap-2 text-lg font-bold text-slate-900 dark:text-white">${icon("users", "h-5 w-5 text-brand-600")} Equipe <span class="text-sm font-medium text-slate-400">(${scheduleUids(s).length})</span>
+            ${needsConfirmation(s) && scheduleUids(s).length ? `<span class="ml-auto rounded-full px-2.5 py-1 text-xs font-bold ${pendingUids(s).length ? "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300" : "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"}">${scheduleUids(s).length - pendingUids(s).length}/${scheduleUids(s).length} confirmados</span>` : ""}</h2>
           ${groups.length ? `<div class="space-y-4">${groups.map(([fn, ps]) => `
             <div>
               <div class="mb-2">${fnBadge(fn)}</div>
@@ -1746,12 +1825,14 @@ routes.escala = {
                 const u = userById(p.uid);
                 const un = unavailabilityFor(p.uid, s.date);
                 const wa = waLink(u?.phone, `Olá ${firstName(p.name)}! Sobre a escala "${s.title}" em ${fmtDate(s.date)}:`);
+                const wait = needsConfirmation(s) && !isConfirmed(s, p.uid);
                 return `<li class="flex items-center gap-3 rounded-xl ${un ? "bg-rose-50 dark:bg-rose-500/10" : ""} p-1.5">
-                  ${avatar({ id: p.uid, name: p.name }, "h-8 w-8 text-[10px]")}
+                  <span class="${wait ? "opacity-50 grayscale" : ""}">${avatar({ id: p.uid, name: p.name }, "h-8 w-8 text-[10px]")}</span>
                   <div class="min-w-0 flex-1">
                     <p class="truncate text-sm font-semibold ${p.uid === myId() ? "text-brand-700 dark:text-brand-300" : ""}">${esc(p.name)}${p.uid === myId() ? " (você)" : ""}</p>
                     ${un ? `<p class="truncate text-[11px] font-semibold text-rose-600">⚠ Indisponível${un.reason ? ": " + esc(un.reason) : ""}</p>` : ""}
                   </div>
+                  ${confirmChip(s, p.uid)}
                   ${wa && p.uid !== myId() ? `<a href="${wa}" target="_blank" rel="noopener" class="${UI.iconBtn} text-emerald-600" title="WhatsApp">${icon("phone", "h-4 w-4")}</a>` : ""}
                 </li>`;
               }).join("")}</ul>
@@ -1768,53 +1849,160 @@ function createParticipantPicker(host, initial, getDate) {
   const sel = new Map(); // key "uid|fn" -> {uid,name,function}
   for (const p of initial || []) sel.set(`${p.uid}|${p.function}`, { ...p });
   let showAll = false;
+  let openFn = null; // função com a lista aberta
+  const byName = (a, b) => (a.name || "").localeCompare(b.name || "", "pt-BR");
+
+  // Uma pessoa na lista: foto, nome completo e avisos (indisponível / já escalada em outra função)
+  function optionHTML(u, fn, date) {
+    const un = unavailabilityFor(u.id, date);
+    const other = [...sel.values()].filter((p) => p.uid === u.id && p.function !== fn).map((p) => p.function);
+    return `
+      <li role="option">
+        <button type="button" data-pick-uid="${esc(u.id)}" data-search="${esc((u.name || "").toLowerCase())}"
+          class="group flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left outline-none transition hover:bg-brand-50 focus-visible:bg-brand-50 dark:hover:bg-brand-500/10 dark:focus-visible:bg-brand-500/10">
+          ${avatar(u, "h-8 w-8 text-[10px] !ring-0")}
+          <span class="min-w-0 flex-1">
+            <span class="block truncate text-sm font-semibold text-slate-800 group-hover:text-brand-700 dark:text-slate-100 dark:group-hover:text-brand-200">${esc(u.name)}</span>
+            ${un || other.length ? `<span class="mt-0.5 flex flex-wrap gap-1">
+              ${un ? `<span class="rounded-full bg-rose-100 px-1.5 text-[10.5px] font-bold leading-[18px] text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">⚠ Indisponível${un.reason ? `: ${esc(un.reason)}` : ""}</span>` : ""}
+              ${other.length ? `<span class="rounded-full bg-slate-100 px-1.5 text-[10.5px] font-semibold leading-[18px] text-slate-600 dark:bg-slate-700 dark:text-slate-300">Já está como ${esc(other.join(", "))}</span>` : ""}
+            </span>` : ""}
+          </span>
+          <span class="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-brand-600 text-white opacity-0 shadow-sm transition group-hover:opacity-100 group-focus-visible:opacity-100">${icon("plus", "h-4 w-4")}</span>
+        </button>
+      </li>`;
+  }
+
+  const groupHead = (label) => `<li class="px-2.5 pb-1 pt-2.5 text-[10.5px] font-extrabold uppercase tracking-wider text-slate-400">${esc(label)}</li>`;
+
+  function dropdownHTML(fn, chosen, withFn, others, date) {
+    const open = openFn === fn;
+    const total = withFn.length + others.length;
+    const label = chosen.length ? `Adicionar outra pessoa em ${fn}` : `Escolher ${fn}`;
+    return `
+      <div class="relative" data-dd="${esc(fn)}">
+        <button type="button" data-dd-btn aria-haspopup="listbox" aria-expanded="${open}"
+          class="flex w-full items-center gap-3 border bg-white px-3 py-2.5 text-left text-sm font-semibold transition dark:bg-slate-800
+            ${open
+              ? "rounded-t-2xl border-brand-400 text-brand-700 shadow-lg shadow-brand-900/10 dark:border-brand-500 dark:text-brand-200"
+              : "rounded-2xl border-slate-200 text-slate-600 shadow-sm hover:border-brand-300 hover:text-brand-700 hover:shadow-md dark:border-slate-700 dark:text-slate-300"}">
+          <span class="grid h-7 w-7 shrink-0 place-items-center rounded-full ${open ? "bg-brand-600 text-white" : "bg-brand-100 text-brand-700 dark:bg-brand-500/20 dark:text-brand-200"}">${icon("plus", "h-4 w-4")}</span>
+          <span class="flex-1 truncate">${esc(label)}</span>
+          <span class="shrink-0 text-xs font-medium text-slate-400">${total} ${total === 1 ? "pessoa" : "pessoas"}</span>
+          <svg viewBox="0 0 20 20" fill="currentColor" class="h-5 w-5 shrink-0 text-slate-400 transition ${open ? "rotate-180 text-brand-500" : ""}"><path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.17l3.71-3.94a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd"/></svg>
+        </button>
+        ${open ? `
+        <div data-dd-panel class="absolute inset-x-0 top-full z-30 -mt-px overflow-hidden rounded-b-2xl border border-t-0 border-brand-400 bg-white shadow-xl shadow-brand-900/15 dark:border-brand-500 dark:bg-slate-800">
+          ${total > 6 ? `<div class="border-t border-slate-100 px-2.5 pt-2.5 dark:border-slate-700"><input data-dd-search type="search" placeholder="Buscar pelo nome…" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-brand-400 focus:bg-white dark:border-slate-700 dark:bg-slate-900"></div>` : `<div class="mx-3 border-t border-slate-100 dark:border-slate-700"></div>`}
+          <ul role="listbox" class="thin-scroll max-h-72 overflow-y-auto p-1.5">
+            ${withFn.length && others.length ? groupHead(`Com a função ${fn}`) : ""}
+            ${withFn.map((u) => optionHTML(u, fn, date)).join("")}
+            ${others.length ? groupHead("Outros membros") + others.map((u) => optionHTML(u, fn, date)).join("") : ""}
+            <li data-dd-empty class="hidden px-3 py-4 text-center text-xs text-slate-400">Ninguém encontrado.</li>
+          </ul>
+        </div>` : ""}
+      </div>`;
+  }
+
+  function add(uid, fn) {
+    const u = userById(uid);
+    sel.set(`${uid}|${fn}`, { uid, name: u?.name || "", function: fn });
+    const un = unavailabilityFor(uid, getDate());
+    if (un) toast(`${firstName(u?.name)} está indisponível em ${fmtDate(getDate())}${un.reason ? ` (${un.reason})` : ""}.`, "warning", 4500);
+  }
 
   function render() {
     const date = getDate();
-    const users = activeUsers();
+    const users = activeUsers().slice().sort(byName);
     const selectedUnav = [...new Set([...sel.values()].map((p) => p.uid))]
       .map((uid) => ({ uid, un: unavailabilityFor(uid, date), name: (userById(uid) || {}).name }))
       .filter((x) => x.un);
     host.innerHTML = `
       <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
         <p class="text-xs text-slate-500"><b data-count>${new Set([...sel.values()].map((p) => p.uid)).size}</b> pessoa(s) selecionada(s) ${date ? "" : "· <span class='text-amber-600'>defina a data para checar indisponibilidades</span>"}</p>
-        <label class="flex items-center gap-2 text-xs font-medium text-slate-500"><input type="checkbox" data-showall ${showAll ? "checked" : ""} class="rounded accent-brand-600"> Mostrar todos os membros em cada função</label>
+        <label class="flex items-center gap-2 text-xs font-medium text-slate-500"><input type="checkbox" data-showall ${showAll ? "checked" : ""} class="rounded accent-brand-600"> Listar todos os membros em cada função</label>
       </div>
       ${selectedUnav.length ? `<div class="mb-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">⚠ <b>Indisponíveis nesta data:</b> ${selectedUnav.map((x) => `${esc(x.name)}${x.un.reason ? ` (${esc(x.un.reason)})` : ""}`).join(", ")}</div>` : ""}
-      <div class="space-y-4">
-        ${FUNCTIONS.map((fn) => {
-          const members = showAll ? users : users.filter((u) => (u.functions || []).includes(fn));
+      <div class="rounded-2xl border border-slate-200 shadow-sm dark:border-slate-700">
+        ${FUNCTIONS.map((fn, i) => {
+          const st = FUNCTION_STYLE[fn] || { icon: "🎵", cls: "bg-slate-100 text-slate-700" };
+          const chosen = [...sel.values()].filter((p) => p.function === fn);
+          const chosenIds = new Set(chosen.map((p) => p.uid));
+          const withFn = users.filter((u) => (u.functions || []).includes(fn) && !chosenIds.has(u.id));
+          const others = showAll ? users.filter((u) => !(u.functions || []).includes(fn) && !chosenIds.has(u.id)) : [];
+          const none = !withFn.length && !others.length;
+          const round = `${i === 0 ? "rounded-t-2xl" : ""} ${i === FUNCTIONS.length - 1 ? "rounded-b-2xl" : "border-b border-slate-200 dark:border-slate-700"}`;
           return `
-            <div>
-              <div class="mb-2 flex items-center gap-2">${fnBadge(fn)}<span class="text-[11px] text-slate-400">${[...sel.values()].filter((p) => p.function === fn).length || ""}</span></div>
-              ${members.length ? `<div class="flex flex-wrap gap-2">${members.map((u) => {
-                const key = `${u.id}|${fn}`;
-                const on = sel.has(key);
-                const un = unavailabilityFor(u.id, date);
-                const cls = on
-                  ? (un ? "border-rose-500 bg-rose-500 text-white" : "border-brand-600 bg-brand-600 text-white")
-                  : (un ? "border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-300" : "border-slate-200 bg-white text-slate-700 hover:border-brand-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200");
-                return `<button type="button" data-pick="${esc(key)}" title="${un ? "Indisponível" + (un.reason ? ": " + esc(un.reason) : "") : ""}" class="inline-flex items-center gap-1.5 rounded-full border py-1 pl-1 pr-3 text-xs font-semibold transition ${cls}">
-                  ${avatar(u, "h-6 w-6 text-[9px] !ring-0")}${esc(firstName(u.name))} ${esc(u.name.split(" ").slice(-1)[0] !== firstName(u.name) ? u.name.split(" ").slice(-1)[0][0] + "." : "")}${un ? " ⚠" : ""}${on ? " ✓" : ""}
-                </button>`;
-              }).join("")}</div>` : `<p class="text-xs text-slate-400">Nenhum membro com esta função cadastrada.</p>`}
+            <div class="flex flex-col gap-3 p-3 sm:flex-row sm:items-start ${round} ${chosen.length ? "bg-brand-50/60 dark:bg-brand-500/5" : "bg-white dark:bg-slate-900"} ${openFn === fn ? "relative z-20" : ""}">
+              <div class="flex items-center gap-2.5 sm:w-44 sm:shrink-0 sm:pt-1">
+                <span class="grid h-9 w-9 shrink-0 place-items-center rounded-xl text-lg ${st.cls}">${st.icon}</span>
+                <span class="text-sm font-extrabold text-slate-900 dark:text-white">${esc(fn)}</span>
+                ${chosen.length ? `<span class="rounded-full bg-brand-600 px-2 text-[11px] font-bold leading-5 text-white">${chosen.length}</span>` : ""}
+              </div>
+              <div class="min-w-0 flex-1 space-y-2">
+                ${chosen.length ? `<div class="flex flex-wrap gap-2">${chosen.map((p) => {
+                  const u = userById(p.uid);
+                  const nm = u?.name || p.name;
+                  const un = unavailabilityFor(p.uid, date);
+                  return `<span class="inline-flex max-w-full items-center gap-2 rounded-full border py-1 pl-1 pr-1.5 text-sm font-semibold shadow-sm ${un ? "border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-300" : "border-brand-200 bg-white text-slate-800 dark:border-brand-500/30 dark:bg-slate-800 dark:text-slate-100"}" title="${un ? "Indisponível" + (un.reason ? ": " + esc(un.reason) : "") : ""}">
+                    ${avatar({ id: p.uid, name: nm }, "h-7 w-7 text-[10px] !ring-0")}
+                    <span class="truncate">${esc(nm)}${un ? " ⚠" : ""}</span>
+                    <button type="button" data-remove="${esc(`${p.uid}|${fn}`)}" class="grid h-6 w-6 shrink-0 place-items-center rounded-full text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-slate-700" title="Remover" aria-label="Remover ${esc(nm)}">✕</button>
+                  </span>`;
+                }).join("")}</div>` : ""}
+                ${none
+                  ? `<p class="py-2 text-xs text-slate-400">${chosen.length ? "Todos os membros desta função já foram escalados." : "Nenhum membro com esta função cadastrada. Marque “Listar todos os membros” para escolher outra pessoa."}</p>`
+                  : dropdownHTML(fn, chosen, withFn, others, date)}
+              </div>
             </div>`;
         }).join("")}
       </div>`;
-    $("[data-showall]", host).addEventListener("change", (e) => { showAll = e.target.checked; render(); });
-    $$("[data-pick]", host).forEach((b) => b.addEventListener("click", () => {
-      const key = b.dataset.pick;
-      const [uid, fn] = key.split("|");
-      if (sel.has(key)) sel.delete(key);
-      else {
-        const u = userById(uid);
-        sel.set(key, { uid, name: u?.name || "", function: fn });
-        const un = unavailabilityFor(uid, getDate());
-        if (un) toast(`${firstName(u?.name)} está indisponível em ${fmtDate(getDate())}${un.reason ? ` (${un.reason})` : ""}.`, "warning", 4500);
-      }
-      render();
-    }));
+
+    $("[data-showall]", host).addEventListener("change", (e) => { showAll = e.target.checked; openFn = null; render(); });
+    $$("[data-remove]", host).forEach((b) => b.addEventListener("click", () => { sel.delete(b.dataset.remove); render(); }));
+    $$("[data-dd]", host).forEach((dd) => {
+      const fn = dd.dataset.dd;
+      $("[data-dd-btn]", dd).addEventListener("click", () => { openFn = openFn === fn ? null : fn; render(); });
+      $("[data-dd-btn]", dd).addEventListener("keydown", (e) => {
+        if (e.key === "ArrowDown" && openFn !== fn) { e.preventDefault(); openFn = fn; render(); }
+      });
+      const panel = $("[data-dd-panel]", dd);
+      if (!panel) return;
+      const items = () => $$("[data-pick-uid]", panel).filter((b) => !b.closest("li").classList.contains("hidden"));
+      $$("[data-pick-uid]", panel).forEach((b) => b.addEventListener("click", () => {
+        add(b.dataset.pickUid, fn); openFn = null; render();
+        $(`[data-dd="${CSS.escape(fn)}"] [data-dd-btn]`, host)?.focus();
+      }));
+      panel.addEventListener("keydown", (e) => {
+        const list = items(); const i = list.indexOf(document.activeElement);
+        if (e.key === "ArrowDown") { e.preventDefault(); (list[i + 1] || list[0])?.focus(); }
+        else if (e.key === "ArrowUp") { e.preventDefault(); if (i <= 0) ($("[data-dd-search]", panel) || list.at(-1))?.focus(); else list[i - 1].focus(); }
+        else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); openFn = null; render(); $(`[data-dd="${CSS.escape(fn)}"] [data-dd-btn]`, host)?.focus(); }
+      });
+      const search = $("[data-dd-search]", panel);
+      if (search) {
+        search.addEventListener("input", () => {
+          const q = search.value.trim().toLowerCase();
+          $$("[data-pick-uid]", panel).forEach((b) => b.closest("li").classList.toggle("hidden", !!q && !b.dataset.search.includes(q)));
+          $$("li:not([role=option]):not([data-dd-empty])", panel).forEach((h) => h.classList.toggle("hidden", !!q));
+          $("[data-dd-empty]", panel).classList.toggle("hidden", items().length > 0);
+        });
+        search.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); items()[0]?.click(); } });
+        // No celular não foca a busca, para o teclado não cobrir a lista
+        if (matchMedia("(pointer: fine)").matches) search.focus(); else panel.querySelector("[data-pick-uid]")?.focus({ preventScroll: true });
+      } else items()[0]?.focus({ preventScroll: true });
+      // garante que a lista aberta fique visível dentro da janela
+      panel.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
   }
+
+  // Fecha a lista ao clicar fora (e se desliga quando o formulário fecha)
+  const outside = (e) => {
+    if (!host.isConnected) { document.removeEventListener("mousedown", outside, true); return; }
+    if (openFn && !e.target.closest?.("[data-dd]")) { openFn = null; render(); }
+  };
+  document.addEventListener("mousedown", outside, true);
+
   render();
   return {
     refresh: render,
@@ -1952,12 +2140,17 @@ function openScheduleForm(existing = null, prefill = {}) {
     const date = form.date.value;
     if (!title || !date) return toast("Preencha o título e a data da escala.", "warning");
     const participants = picker.get();
+    const time = form.time.value || "";
+    if (existing && existing.date >= todayISO() && (existing.date !== date || (existing.time || "") !== time)
+        && Object.keys(existing.confirmations || {}).some((u) => u !== existing.createdBy)
+        && !(await confirmDialog("A data ou o horário mudou. As confirmações de presença serão zeradas e a equipe precisará confirmar de novo.", { title: "Mudar data da escala", confirmText: "Salvar mesmo assim" }))) return;
     const data = {
       title, date,
-      time: form.time.value || "",
+      time,
       notes: form.notes.value.trim(),
       participants,
       participantIds: [...new Set(participants.map((p) => p.uid))],
+      confirmations: confirmationsForSave(existing, participants, date, time),
       songs: setlist.get(),
       roteiro: form.roteiro.value.trim(),
       updatedAt: serverTimestamp(),
@@ -4054,6 +4247,17 @@ const actions = {
       });
       await batch.commit();
       toast(`${firstName(u.name)} foi excluído(a) do ministério.`);
+    } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
+  },
+
+  "confirm-schedule": async (d, btn) => {
+    const s = scheduleById(d.id);
+    if (!s || !isMine(s) || !needsConfirmation(s)) return;
+    const undo = !!d.undo;
+    if (undo && !(await confirmDialog(`Desfazer a confirmação de presença em <b>${esc(s.title)}</b> (${fmtDate(s.date)})? Quem criou a escala será avisado.`, { title: "Desfazer confirmação", confirmText: "Desfazer", danger: true }))) return;
+    try {
+      await withBusy(btn, () => updateDoc(doc(db, "schedules", s.id), { [`confirmations.${myId()}`]: undo ? deleteField() : serverTimestamp() }));
+      toast(undo ? "Confirmação desfeita." : "Presença confirmada! ✅");
     } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
   },
 

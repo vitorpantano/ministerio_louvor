@@ -9,6 +9,8 @@ export { Timestamp };
 const SERVER_TS = { __op: "serverTimestamp" };
 export const serverTimestamp = () => SERVER_TS;
 export const increment = (n) => ({ __op: "increment", n });
+const DELETE = { __op: "delete" };
+export const deleteField = () => DELETE;
 
 const DB = { type: "firestore", demo: true };
 export const getFirestore = () => DB;
@@ -107,8 +109,10 @@ function applyUpdate(path, data) {
     if (k.includes(".")) {
       const parts = k.split("."); let o = next;
       parts.slice(0, -1).forEach((p) => { o[p] = { ...(o[p] || {}) }; o = o[p]; });
-      o[parts.at(-1)] = resolve(v, o[parts.at(-1)]);
-    } else next[k] = resolve(v, prev[k]);
+      if (v === DELETE) delete o[parts.at(-1)];
+      else o[parts.at(-1)] = resolve(v, o[parts.at(-1)]);
+    } else if (v === DELETE) delete next[k];
+    else next[k] = resolve(v, prev[k]);
   }
   store.set(path, clone(next));
 }

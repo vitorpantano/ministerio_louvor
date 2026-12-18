@@ -87,6 +87,19 @@ export function buildSeed(Timestamp, P) {
   const teamB = (min) => part([min, "Ministro"], ["demo-camila", "Backing vocal"], ["demo-larissa", "Violão"], ["demo-pedro", "Guitarra"], ["demo-julia", "Teclado"], ["demo-gabriel", "Bateria"], ["demo-andre", "Áudio"]);
   const roteiro = "18:00 - Passagem de som\n18:40 - Oração com a equipe\n19:00 - Abertura / Celebração\n19:20 - Adoração\n20:30 - Ministração da Palavra\n21:10 - Apelo e encerramento";
 
+  // Confirmação de presença: escalas passadas já confirmadas; nas próximas,
+  // o criador entra confirmado e parte da equipe ainda não respondeu.
+  // O usuário da demonstração (Rafa) fica pendente para ver o aviso.
+  const demoConfirmations = (id, date, participants, creator) => {
+    const past = iso(date) < iso(new Date());
+    const out = {};
+    [...new Set(participants.map((p) => p.uid))].forEach((uid, i) => {
+      const yes = past || uid === creator.uid || (uid !== P.user.uid && (id.length + i) % 3 !== 0);
+      if (yes) out[uid] = ts((past ? 10 : 1) * DAY - i * 36e5);
+    });
+    return out;
+  };
+
   const schedules = [];
   const sch = (id, title, date, time, team, songIds, creator, extra = {}) => {
     const participants = team;
@@ -95,6 +108,7 @@ export function buildSeed(Timestamp, P) {
       title, date: iso(date), time, notes: extra.notes || "",
       participants, participantIds: [...new Set(participants.map((p) => p.uid))],
       songs: setlist(...songIds), roteiro: extra.roteiro || "",
+      confirmations: demoConfirmations(id, date, participants, creator),
       createdBy: creator.uid, createdByName: creator.name, createdAt: ts(20 * DAY),
       updatedAt: ts(2 * DAY), updatedBy: creator.uid, updatedByName: creator.name,
       ...(extra.chat || {})
