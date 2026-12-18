@@ -112,7 +112,7 @@ export function buildSeed(Timestamp, P) {
   ];
   hist.forEach((ids, i) => {
     const min = i % 3 === 0 ? P.admin : i % 3 === 1 ? P.ministro : U["demo-camila"];
-    sch(`h${i}`, "Culto de Domingo", sunday(-(i + 1)), "19:00", i % 2 ? teamB(min.uid) : teamA(min.uid), ids, min, { roteiro });
+    sch(`h${i}`, "Culto de Domingo", sunday(-(i + 1)), "18:00", i % 2 ? teamB(min.uid) : teamA(min.uid), ids, min, { roteiro });
   });
 
   // Próximas escalas
@@ -120,12 +120,12 @@ export function buildSeed(Timestamp, P) {
   const chatMsgs = [
     [P.ministro.uid, "Pessoal, montei o repertório de domingo. Deem uma olhada e me falem se o tom de Lugar Secreto fica bom pra vocês 🙏", 30],
     ["demo-bianca", "Pra mim fica ótimo em D!", 28],
-    [P.user.uid, "Chego 17:50 pra montar a bateria 🥁", 20],
+    [P.user.uid, "Chego 16:50 pra montar a bateria 🥁", 20],
     ["demo-andre", "Combinado, a mesa de som já vai estar ligada.", 18],
-    [P.admin.uid, "Bora! Lembrando que a oração com a equipe é às 18:40 😉", 6]
+    [P.admin.uid, "Bora! Lembrando que a oração com a equipe é às 17:40 😉", 6]
   ];
   const lastMsg = chatMsgs.at(-1);
-  sch("e1", "Culto de Domingo", nextSun, "19:00", teamA(P.ministro.uid).concat(part([P.admin.uid, "Backing vocal"])),
+  sch("e1", "Culto de Domingo", nextSun, "18:00", teamA(P.ministro.uid).concat(part([P.admin.uid, "Backing vocal"])),
     ["s-explica", "s-grande", "s-secreto", "s-bondade", "s-vive"], P.ministro,
     { roteiro, notes: "Santa Ceia neste culto.", chat: { messageCount: chatMsgs.length, lastMessageAt: now - lastMsg[2] * 60e3, lastMessageBy: lastMsg[0], lastMessageName: U[lastMsg[0]].name } });
   chatMsgs.forEach(([uid, text, minAgo], i) => {
@@ -135,9 +135,14 @@ export function buildSeed(Timestamp, P) {
   sch("e2", "Culto de Jovens", weekday(6, 0), "20:00",
     part([U["demo-camila"].uid, "Ministro"], ["demo-larissa", "Vocalista"], ["demo-pedro", "Guitarra"], ["demo-thiago", "Baixo"], ["demo-gabriel", "Bateria"], ["demo-andre", "Áudio"]),
     ["s-meama", "s-louvarei", "s-galileu", "s-raridade"], P.admin);
-  sch("e3", "Culto de Domingo", sunday(1), "19:00", teamB(P.admin.uid), ["s-meama", "s-aleluia", "s-espirito", "s-promessas"], P.admin, { roteiro });
-  sch("e4", "Culto de Domingo", sunday(2), "19:00", teamA(U["demo-camila"].uid).concat(part([P.ministro.uid, "Vocalista"])), ["s-grande", "s-ousado", "s-pai", "s-sangue"], P.admin);
-  sch("e5", "Culto de Domingo", sunday(3), "19:00", teamB(P.ministro.uid), [], P.ministro);
+  sch("e3", "Culto de Domingo", sunday(1), "18:00", teamB(P.admin.uid), ["s-meama", "s-aleluia", "s-espirito", "s-promessas"], P.admin, { roteiro });
+  sch("e4", "Culto de Domingo", sunday(2), "18:00", teamA(U["demo-camila"].uid).concat(part([P.ministro.uid, "Vocalista"])), ["s-grande", "s-ousado", "s-pai", "s-sangue"], P.admin);
+  sch("e5", "Culto de Domingo", sunday(3), "18:00", teamB(P.ministro.uid), [], P.ministro);
+  // Quintas (20h) e domingos de manhã (10h): aparecem na visão do mês
+  for (let w = -2; w <= 3; w++) {
+    sch(`q${w + 2}`, "Culto de Quinta", weekday(4, w), "20:00", w % 2 ? teamA(U["demo-camila"].uid) : teamB(P.ministro.uid), w < 0 ? hist[w + 2] : [], U["demo-camila"]);
+    sch(`m${w + 2}`, "Culto de Domingo - Manhã", sunday(w), "10:00", w % 2 ? teamB(P.admin.uid) : teamA(U["demo-camila"].uid), w < 0 ? hist[w + 4] : [], P.admin);
+  }
 
   // ---------------------------------------------------------------
   // Indisponibilidades (um dia por documento, como o app grava)
@@ -160,7 +165,7 @@ export function buildSeed(Timestamp, P) {
     description: extra.description || "", seriesId: extra.seriesId || null,
     createdBy: P.admin.uid, createdByName: P.admin.name, createdAt: ts(30 * DAY)
   }]);
-  for (let w = -2; w <= 5; w++) ev(`ev-culto-${w + 2}`, "Culto de Domingo", "Culto", sunday(w), "19:00", { endTime: "21:30", seriesId: "demo-cultos" });
+  for (let w = -2; w <= 5; w++) ev(`ev-culto-${w + 2}`, "Culto de Domingo", "Culto", sunday(w), "18:00", { endTime: "20:30", seriesId: "demo-cultos" });
   for (let w = 0; w <= 3; w++) ev(`ev-ensaio-${w}`, "Ensaio do louvor", "Ensaio", weekday(4, w), "20:00", { endTime: "22:00", seriesId: "demo-ensaios" });
   ev("ev-conf", "Conferência de Adoração", "Conferência", addDays(sunday(3), -1), "09:00", { endTime: "18:00", description: "Inscrições na secretaria." });
   ev("ev-reuniao", "Reunião da equipe de louvor", "Reunião", weekday(2, 1), "20:00", { location: "Sala 2" });

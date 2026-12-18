@@ -1119,13 +1119,15 @@ function avatarStack(s, max = 5) {
 }
 
 // ---------------------------------------------------------------------
-// VISÃO DO MÊS: quadro como a planilha antiga (funções x datas),
-// agrupado por dia da semana e período (ex.: Quinta, Domingo · Manhã).
-// Escalas que aparecem uma vez só no mês vão para "Escalas extras".
+// VISÃO DO MÊS: quadro como a planilha antiga (funções x datas).
+// Quadros fixos: Quinta 20:00, Domingo 10:00 (manhã) e Domingo 18:00 (noite).
+// Qualquer outra escala vai para "Escalas extras".
 // ---------------------------------------------------------------------
-const PERIODS = [["Manhã", "00:00"], ["Tarde", "12:00"], ["Noite", "18:00"]];
-const periodOf = (time) => (time ? [...PERIODS].reverse().find(([, from]) => time >= from)[0] : "");
-const WEEKDAY_NAMES = ["Domingo", "Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "Sábado"];
+const MONTH_GROUPS = [
+  { label: "Quinta", weekday: 4, time: "20:00" },
+  { label: "Domingo · Manhã", weekday: 0, time: "10:00" },
+  { label: "Domingo · Noite", weekday: 0, time: "18:00" }
+];
 
 // Primeiro nome; se houver dois membros com o mesmo primeiro nome, acrescenta a inicial do sobrenome
 function shortNameFn() {
@@ -1158,19 +1160,11 @@ function monthOverviewHTML(items, ym) {
     </div>`;
   if (!items.length) return head + emptyState("🗓️", "Nenhuma escala neste mês", "Use as setas para ver outros meses.");
 
-  // Agrupa por dia da semana + período
-  const groups = new Map();
-  for (const s of items) {
-    const wd = parseISO(s.date).getDay();
-    const per = periodOf(s.time);
-    const key = `${(wd + 6) % 7}-${PERIODS.findIndex(([n]) => n === per)}`;
-    if (!groups.has(key)) groups.set(key, { label: WEEKDAY_NAMES[wd] + (per ? ` · ${per}` : ""), items: [] });
-    groups.get(key).items.push(s);
-  }
-  const regular = [], extras = [];
-  for (const [k, g] of [...groups.entries()].sort(([a], [b]) => a.localeCompare(b))) (g.items.length > 1 ? regular : extras).push(...(g.items.length > 1 ? [g] : g.items));
-  const sections = [...regular];
-  if (extras.length) sections.push({ label: "Escalas extras", items: extras.sort(bySchedAsc), extra: true });
+  // Quatro quadros fixos, como na planilha. O resto vai para "Escalas extras".
+  const sections = MONTH_GROUPS.map((g) => ({ label: g.label, items: items.filter((s) => parseISO(s.date).getDay() === g.weekday && s.time === g.time) }));
+  const fixed = new Set(sections.flatMap((g) => g.items));
+  sections.push({ label: "Escalas extras", items: items.filter((s) => !fixed.has(s)), extra: true });
+  const shown = sections.filter((g) => g.items.length);
 
   const table = (g) => {
     const used = new Set(g.items.flatMap((s) => (s.participants || []).map((p) => p.function)));
@@ -1210,7 +1204,7 @@ function monthOverviewHTML(items, ym) {
         </div>
       </section>`;
   };
-  return head + sections.map(table).join("");
+  return head + shown.map(table).join("");
 }
 
 function scheduleCard(s) {
