@@ -116,7 +116,7 @@ const state = {
   // Ministério de áudio (só para quem tem a função Áudio)
   audio: [], audioConfig: null, audioPrivate: {}, audioUnsubs: [], audioLoaded: false, audioAccess: "",
   filters: {
-    escalas: { scope: "all", when: "week", q: "" },
+    escalas: { scope: "all", when: "week", q: "", ym: todayISOInit().slice(0, 7) },
     repertorio: { q: "", key: "", tag: "" },
     membros: { q: "", fn: "" },
     relatorios: { preset: "90", start: "", end: "", minister: "", rankSort: "desc" },
@@ -224,6 +224,8 @@ const ICONS = {
   music: "m9 9 10.5-3m0 6.553v3.75a2.25 2.25 0 0 1-1.632 2.163l-1.32.377a1.803 1.803 0 1 1-.99-3.467l2.31-.66a2.25 2.25 0 0 0 1.632-2.163Zm0 0V2.25L9 5.25v10.303m0 0v3.75a2.25 2.25 0 0 1-1.632 2.163l-1.32.377a1.803 1.803 0 0 1-.99-3.467l2.31-.66A2.25 2.25 0 0 0 9 15.553Z",
   metronome: "M12 6v6l3.5 3.5M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
   audio: "M19.114 5.636a9 9 0 0 1 0 12.728M16.463 8.288a5.25 5.25 0 0 1 0 7.424M6.75 8.25l4.72-4.72a.75.75 0 0 1 1.28.53v15.88a.75.75 0 0 1-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.009 9.009 0 0 1 2.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75Z",
+  eye: "M2.036 12.322a1.012 1.012 0 0 1 0-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
+  eyeOff: "M3.98 8.223A10.477 10.477 0 0 0 1.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.451 10.451 0 0 1 12 4.5c4.756 0 8.773 3.162 10.065 7.498a10.522 10.522 0 0 1-4.293 5.774M6.228 6.228 3 3m3.228 3.228 3.65 3.65m7.894 7.894L21 21m-3.228-3.228-3.65-3.65m0 0a3 3 0 1 0-4.243-4.243m4.242 4.242L9.88 9.88",
   bell: "M14.857 17.082a23.848 23.848 0 0 0 5.454-1.31A8.967 8.967 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.967 8.967 0 0 1-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 0 1-5.714 0m5.714 0a3 3 0 1 1-5.714 0",
   more: "M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5",
   users: "M15 19.128a9.38 9.38 0 0 0 2.625.372 9.337 9.337 0 0 0 4.121-.952 4.125 4.125 0 0 0-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 0 1 8.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0 1 11.964-3.07M12 6.375a3.375 3.375 0 1 1-6.75 0 3.375 3.375 0 0 1 6.75 0Zm8.25 2.25a2.625 2.625 0 1 1-5.25 0 2.625 2.625 0 0 1 5.25 0Z",
@@ -758,7 +760,10 @@ function renderLogin(mode = "login") {
       <div><label class="${UI.label}">E-mail</label><input name="email" type="email" required autocomplete="email" class="${UI.input}" placeholder="voce@email.com"></div>
       <div>
         <label class="${UI.label}">Senha</label>
-        <input name="password" type="password" required minlength="6" autocomplete="${isLogin ? "current-password" : "new-password"}" class="${UI.input}" placeholder="••••••••">
+        <div class="relative">
+          <input name="password" type="password" required minlength="6" autocomplete="${isLogin ? "current-password" : "new-password"}" class="${UI.input} pr-12" placeholder="••••••••">
+          <button type="button" data-action="toggle-password" class="absolute inset-y-0 right-0 grid w-12 place-items-center rounded-r-xl text-slate-400 transition hover:text-slate-700 dark:hover:text-slate-200" aria-label="Mostrar senha" title="Mostrar senha">${icon("eye")}</button>
+        </div>
       </div>
       <button type="submit" class="${UI.primary} w-full py-3">${isLogin ? "Entrar" : "Criar minha conta"}</button>
       ${isLogin ? `<button type="button" data-forgot class="w-full text-center text-sm font-medium text-brand-600 hover:underline dark:text-brand-400">Esqueci minha senha</button>`
@@ -1113,6 +1118,101 @@ function avatarStack(s, max = 5) {
   return uniq.length ? `<div class="flex -space-x-2">${shown}${more}</div>` : `<span class="text-xs text-slate-400">Sem participantes</span>`;
 }
 
+// ---------------------------------------------------------------------
+// VISÃO DO MÊS: quadro como a planilha antiga (funções x datas),
+// agrupado por dia da semana e período (ex.: Quinta, Domingo · Manhã).
+// Escalas que aparecem uma vez só no mês vão para "Escalas extras".
+// ---------------------------------------------------------------------
+const PERIODS = [["Manhã", "00:00"], ["Tarde", "12:00"], ["Noite", "18:00"]];
+const periodOf = (time) => (time ? [...PERIODS].reverse().find(([, from]) => time >= from)[0] : "");
+const WEEKDAY_NAMES = ["Domingo", "Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "Sábado"];
+
+// Primeiro nome; se houver dois membros com o mesmo primeiro nome, acrescenta a inicial do sobrenome
+function shortNameFn() {
+  const count = new Map();
+  for (const u of state.users) { const k = norm(firstName(u.name)); count.set(k, (count.get(k) || 0) + 1); }
+  return (p) => {
+    const name = userById(p.uid)?.name || p.name || "";
+    const first = firstName(name);
+    if ((count.get(norm(first)) || 0) < 2) return first;
+    const parts = name.trim().split(/\s+/);
+    return parts.length > 1 ? `${first} ${parts[parts.length - 1][0]}.` : first;
+  };
+}
+
+function monthOverviewHTML(items, ym) {
+  const nav = calendarHTML(ym, () => "").split('<div class="grid grid-cols-7')[0];
+  const today = todayISO();
+  const shortName = shortNameFn();
+  const head = `
+    <div class="${UI.card} mb-4 px-3 pt-3 sm:px-5">
+      ${nav}
+      <div class="-mt-1 flex flex-wrap items-center justify-between gap-2 pb-3 text-[11px] text-slate-500" data-no-print>
+        <span class="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span class="inline-flex items-center gap-1"><span class="h-2.5 w-2.5 rounded bg-brand-600"></span>Você</span>
+          <span class="inline-flex items-center gap-1"><span class="h-2.5 w-2.5 rounded bg-rose-500"></span>Indisponível</span>
+          <span>Toque na data para abrir a escala</span>
+        </span>
+        <button data-action="print-page" class="${UI.ghost} px-2 py-1 text-xs">🖨️ Imprimir</button>
+      </div>
+    </div>`;
+  if (!items.length) return head + emptyState("🗓️", "Nenhuma escala neste mês", "Use as setas para ver outros meses.");
+
+  // Agrupa por dia da semana + período
+  const groups = new Map();
+  for (const s of items) {
+    const wd = parseISO(s.date).getDay();
+    const per = periodOf(s.time);
+    const key = `${(wd + 6) % 7}-${PERIODS.findIndex(([n]) => n === per)}`;
+    if (!groups.has(key)) groups.set(key, { label: WEEKDAY_NAMES[wd] + (per ? ` · ${per}` : ""), items: [] });
+    groups.get(key).items.push(s);
+  }
+  const regular = [], extras = [];
+  for (const [k, g] of [...groups.entries()].sort(([a], [b]) => a.localeCompare(b))) (g.items.length > 1 ? regular : extras).push(...(g.items.length > 1 ? [g] : g.items));
+  const sections = [...regular];
+  if (extras.length) sections.push({ label: "Escalas extras", items: extras.sort(bySchedAsc), extra: true });
+
+  const table = (g) => {
+    const used = new Set(g.items.flatMap((s) => (s.participants || []).map((p) => p.function)));
+    const fns = [...FUNCTIONS.filter((f) => used.has(f)), ...[...used].filter((f) => !FUNCTIONS.includes(f)).sort()];
+    const th = g.items.map((s) => {
+      const past = s.date < today;
+      return `
+        <th class="min-w-[7.5rem] border-b border-l border-slate-200 p-0 align-top dark:border-slate-700 ${past ? "opacity-60" : ""}">
+          <a href="#/escala/${s.id}" class="block px-2 py-1.5 text-center hover:bg-slate-50 dark:hover:bg-slate-800">
+            <span class="block text-xs font-extrabold text-slate-900 dark:text-white">${esc(fmtDate(s.date, { day: "2-digit", month: "2-digit" }))}${g.extra ? ` <span class="font-semibold text-slate-500">${esc(capitalize(fmtDate(s.date, { weekday: "short" })).replace(".", ""))}</span>` : ""}${s.time ? ` <span class="font-semibold text-slate-400">${esc(s.time)}</span>` : ""}</span>
+            <span class="block truncate text-[10px] font-semibold uppercase tracking-wide text-brand-600 dark:text-brand-400" title="${esc(s.title)}">${esc(s.title)}</span>
+          </a>
+        </th>`;
+    }).join("");
+    const rows = fns.map((fn) => `
+      <tr>
+        <th scope="row" class="sticky left-0 z-[1] whitespace-nowrap border-b border-slate-200 bg-white px-2 py-1.5 text-left text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:border-slate-700 dark:bg-slate-900">${esc((FUNCTION_STYLE[fn]?.icon || "🎵") + " " + fn)}</th>
+        ${g.items.map((s) => {
+          const ps = (s.participants || []).filter((p) => p.function === fn);
+          const past = s.date < today;
+          if (!ps.length) return `<td class="border-b border-l border-slate-200 dark:border-slate-700 ${past ? "opacity-60" : ""}"></td>`;
+          return `<td class="border-b border-l border-slate-200 bg-emerald-50 px-1.5 py-1 text-center text-xs font-semibold text-emerald-900 dark:border-slate-700 dark:bg-emerald-500/10 dark:text-emerald-100 ${past ? "opacity-60" : ""}">${ps.map((p) => {
+            const me = p.uid === myId();
+            const unav = unavailabilityFor(p.uid, s.date);
+            return `<span class="inline-block rounded px-1 ${me ? "bg-brand-600 text-white" : unav ? "bg-rose-500 text-white" : ""}" title="${esc(userById(p.uid)?.name || p.name || "")}${unav ? " · indisponível" : ""}">${unav ? "⚠ " : ""}${esc(shortName(p))}</span>`;
+          }).join(" / ")}</td>`;
+        }).join("")}
+      </tr>`).join("");
+    return `
+      <section class="${UI.card} mb-4 overflow-hidden">
+        <h2 class="border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-slate-600 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300">${esc(g.label)}</h2>
+        <div class="thin-scroll overflow-x-auto">
+          <table class="w-full border-collapse text-sm">
+            <thead><tr><th class="sticky left-0 z-[1] w-28 border-b border-slate-200 bg-white px-2 text-left text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:border-slate-700 dark:bg-slate-900">Função</th>${th}</tr></thead>
+            <tbody>${rows || `<tr><td colspan="${g.items.length + 1}" class="px-3 py-3 text-xs text-slate-500">Ninguém escalado ainda.</td></tr>`}</tbody>
+          </table>
+        </div>
+      </section>`;
+  };
+  return head + sections.map(table).join("");
+}
+
 function scheduleCard(s) {
   const mine = isMine(s);
   const fns = myFunctionsIn(s);
@@ -1323,17 +1423,18 @@ routes.escalas = {
     const f = state.filters.escalas;
     el.innerHTML = `
       ${pageHeader("Escalas", "Cultos, ensaios e eventos do ministério", can.createSchedule() ? `<button data-action="new-schedule" class="${UI.primary}">${icon("plus", "h-4 w-4")} Nova escala</button>` : "")}
-      <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between" data-no-print>
         <div class="no-scrollbar flex gap-2 overflow-x-auto" data-scope>
           <button data-v="all" class="${UI.pill(f.scope === "all")}">Todas as escalas</button>
           <button data-v="mine" class="${UI.pill(f.scope === "mine")}">Minhas escalas</button>
         </div>
-        <div class="grid grid-cols-2 rounded-xl bg-slate-100 p-1 text-sm dark:bg-slate-800" data-when>
+        <div class="grid grid-cols-3 rounded-xl bg-slate-100 p-1 text-sm dark:bg-slate-800" data-when>
           <button data-v="week" class="rounded-lg px-4 py-1.5 font-semibold ${f.when === "week" ? "bg-white shadow dark:bg-slate-700" : "text-slate-500"}">Semana</button>
           <button data-v="upcoming" class="rounded-lg px-4 py-1.5 font-semibold ${f.when === "upcoming" ? "bg-white shadow dark:bg-slate-700" : "text-slate-500"}">Próximas</button>
+          <button data-v="month" class="rounded-lg px-4 py-1.5 font-semibold ${f.when === "month" ? "bg-white shadow dark:bg-slate-700" : "text-slate-500"}">Mês</button>
         </div>
       </div>
-      <div class="relative mb-5">
+      <div class="relative mb-5" data-no-print>
         <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400">${icon("search", "h-4 w-4")}</span>
         <input data-q type="search" value="${esc(f.q)}" placeholder="Buscar por título, música ou membro…" class="${UI.input} pl-10">
       </div>
@@ -1351,10 +1452,15 @@ routes.escalas = {
     const today = todayISO();
     const q = norm(f.q);
     const [wStart, wEnd] = weekRange(today);
-    let items = state.schedules.filter((s) => (f.when === "week" ? s.date >= wStart && s.date <= wEnd : s.date >= today));
+    let items = state.schedules.filter((s) => (f.when === "week" ? s.date >= wStart && s.date <= wEnd : f.when === "month" ? s.date?.startsWith(f.ym) : s.date >= today));
     if (f.scope === "mine") items = items.filter(isMine);
     if (q) items = items.filter((s) => norm([s.title, s.notes, ...(s.songs || []).map((x) => x.title), ...(s.participants || []).map((p) => p.name)].join(" ")).includes(q));
     items.sort(bySchedAsc);
+    if (f.when === "month") {
+      list.innerHTML = monthOverviewHTML(items, f.ym);
+      bindCalendarNav(list, () => f.ym, (v) => { f.ym = v; }, () => this.refresh(el));
+      return;
+    }
     if (!items.length) {
       list.innerHTML = emptyState("🗓️", f.scope === "mine" ? "Você não está em nenhuma escala aqui" : "Nenhuma escala encontrada",
         f.when === "week" ? `Nada entre ${fmtDate(wStart, { day: "2-digit", month: "2-digit" })} e ${fmtDate(wEnd, { day: "2-digit", month: "2-digit" })}. Veja as próximas.` : "Não há escalas futuras com esse filtro.",
@@ -3821,6 +3927,18 @@ const actions = {
     await forgetDevice(myId());
     await signOut(auth);
   },
+  "toggle-password": (_d, btn) => {
+    const input = btn.parentElement.querySelector("input");
+    if (!input) return;
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    btn.innerHTML = icon(show ? "eyeOff" : "eye");
+    btn.setAttribute("aria-label", show ? "Esconder senha" : "Mostrar senha");
+    btn.title = show ? "Esconder senha" : "Mostrar senha";
+    input.focus({ preventScroll: true });
+    try { input.setSelectionRange(input.value.length, input.value.length); } catch {}
+  },
+  "print-page": () => window.print(),
   "reset-password": async () => {
     try { await sendPasswordResetEmail(auth, state.profile.email); toast("Enviamos um link de redefinição para seu e-mail."); }
     catch (err) { toast(firebaseErrorMessage(err), "error"); }
