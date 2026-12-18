@@ -1849,50 +1849,73 @@ function createParticipantPicker(host, initial, getDate) {
   const sel = new Map(); // key "uid|fn" -> {uid,name,function}
   for (const p of initial || []) sel.set(`${p.uid}|${p.function}`, { ...p });
   let showAll = false;
+  const byName = (a, b) => (a.name || "").localeCompare(b.name || "", "pt-BR");
+
+  // Opção da lista: nome completo + avisos (indisponível, já escalado em outra função)
+  function optionHTML(u, fn, date) {
+    const un = unavailabilityFor(u.id, date);
+    const other = [...sel.values()].filter((p) => p.uid === u.id && p.function !== fn).map((p) => p.function);
+    const extra = [un ? `⚠ indisponível${un.reason ? ` (${un.reason})` : ""}` : "", other.length ? `já está como ${other.join(", ")}` : ""].filter(Boolean).join(" · ");
+    return `<option value="${esc(u.id)}">${esc(u.name)}${extra ? ` — ${esc(extra)}` : ""}</option>`;
+  }
 
   function render() {
     const date = getDate();
-    const users = activeUsers();
+    const users = activeUsers().slice().sort(byName);
     const selectedUnav = [...new Set([...sel.values()].map((p) => p.uid))]
       .map((uid) => ({ uid, un: unavailabilityFor(uid, date), name: (userById(uid) || {}).name }))
       .filter((x) => x.un);
     host.innerHTML = `
       <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
         <p class="text-xs text-slate-500"><b data-count>${new Set([...sel.values()].map((p) => p.uid)).size}</b> pessoa(s) selecionada(s) ${date ? "" : "· <span class='text-amber-600'>defina a data para checar indisponibilidades</span>"}</p>
-        <label class="flex items-center gap-2 text-xs font-medium text-slate-500"><input type="checkbox" data-showall ${showAll ? "checked" : ""} class="rounded accent-brand-600"> Mostrar todos os membros em cada função</label>
+        <label class="flex items-center gap-2 text-xs font-medium text-slate-500"><input type="checkbox" data-showall ${showAll ? "checked" : ""} class="rounded accent-brand-600"> Listar todos os membros em cada função</label>
       </div>
       ${selectedUnav.length ? `<div class="mb-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">⚠ <b>Indisponíveis nesta data:</b> ${selectedUnav.map((x) => `${esc(x.name)}${x.un.reason ? ` (${esc(x.un.reason)})` : ""}`).join(", ")}</div>` : ""}
-      <div class="space-y-4">
+      <div class="divide-y divide-slate-200 overflow-hidden rounded-2xl border border-slate-200 dark:divide-slate-700 dark:border-slate-700">
         ${FUNCTIONS.map((fn) => {
-          const members = showAll ? users : users.filter((u) => (u.functions || []).includes(fn));
+          const st = FUNCTION_STYLE[fn] || { icon: "🎵", cls: "bg-slate-100 text-slate-700" };
+          const chosen = [...sel.values()].filter((p) => p.function === fn);
+          const chosenIds = new Set(chosen.map((p) => p.uid));
+          const withFn = users.filter((u) => (u.functions || []).includes(fn) && !chosenIds.has(u.id));
+          const others = showAll ? users.filter((u) => !(u.functions || []).includes(fn) && !chosenIds.has(u.id)) : [];
+          const none = !withFn.length && !others.length;
           return `
-            <div>
-              <div class="mb-2 flex items-center gap-2">${fnBadge(fn)}<span class="text-[11px] text-slate-400">${[...sel.values()].filter((p) => p.function === fn).length || ""}</span></div>
-              ${members.length ? `<div class="flex flex-wrap gap-2">${members.map((u) => {
-                const key = `${u.id}|${fn}`;
-                const on = sel.has(key);
-                const un = unavailabilityFor(u.id, date);
-                const cls = on
-                  ? (un ? "border-rose-500 bg-rose-500 text-white" : "border-brand-600 bg-brand-600 text-white")
-                  : (un ? "border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-300" : "border-slate-200 bg-white text-slate-700 hover:border-brand-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200");
-                return `<button type="button" data-pick="${esc(key)}" title="${un ? "Indisponível" + (un.reason ? ": " + esc(un.reason) : "") : ""}" class="inline-flex items-center gap-1.5 rounded-full border py-1 pl-1 pr-3 text-xs font-semibold transition ${cls}">
-                  ${avatar(u, "h-6 w-6 text-[9px] !ring-0")}${esc(firstName(u.name))} ${esc(u.name.split(" ").slice(-1)[0] !== firstName(u.name) ? u.name.split(" ").slice(-1)[0][0] + "." : "")}${un ? " ⚠" : ""}${on ? " ✓" : ""}
-                </button>`;
-              }).join("")}</div>` : `<p class="text-xs text-slate-400">Nenhum membro com esta função cadastrada.</p>`}
+            <div class="flex flex-col gap-3 p-3 sm:flex-row sm:items-start ${chosen.length ? "bg-brand-50/60 dark:bg-brand-500/5" : "bg-white dark:bg-slate-900"}">
+              <div class="flex items-center gap-2.5 sm:w-44 sm:shrink-0 sm:pt-1">
+                <span class="grid h-9 w-9 shrink-0 place-items-center rounded-xl text-lg ${st.cls}">${st.icon}</span>
+                <span class="text-sm font-extrabold text-slate-900 dark:text-white">${esc(fn)}</span>
+                ${chosen.length ? `<span class="rounded-full bg-brand-600 px-2 text-[11px] font-bold leading-5 text-white">${chosen.length}</span>` : ""}
+              </div>
+              <div class="min-w-0 flex-1 space-y-2">
+                ${chosen.length ? `<div class="flex flex-wrap gap-2">${chosen.map((p) => {
+                  const u = userById(p.uid);
+                  const nm = u?.name || p.name;
+                  const un = unavailabilityFor(p.uid, date);
+                  return `<span class="inline-flex max-w-full items-center gap-2 rounded-full border py-1 pl-1 pr-1.5 text-sm font-semibold ${un ? "border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-300" : "border-brand-200 bg-white text-slate-800 dark:border-brand-500/30 dark:bg-slate-800 dark:text-slate-100"}" title="${un ? "Indisponível" + (un.reason ? ": " + esc(un.reason) : "") : ""}">
+                    ${avatar({ id: p.uid, name: nm }, "h-7 w-7 text-[10px] !ring-0")}
+                    <span class="truncate">${esc(nm)}${un ? " ⚠" : ""}</span>
+                    <button type="button" data-remove="${esc(`${p.uid}|${fn}`)}" class="grid h-6 w-6 shrink-0 place-items-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-rose-600 dark:hover:bg-slate-700" title="Remover" aria-label="Remover ${esc(nm)}">✕</button>
+                  </span>`;
+                }).join("")}</div>` : ""}
+                ${none ? `<p class="py-2 text-xs text-slate-400">${chosen.length ? "Todos os membros desta função já foram escalados." : "Nenhum membro com esta função cadastrada. Marque “Listar todos os membros” para escolher outra pessoa."}</p>` : `
+                <select data-add="${esc(fn)}" class="${UI.input} py-2.5" aria-label="Adicionar ${esc(fn)}">
+                  <option value="">${chosen.length ? `+ Adicionar outra pessoa em ${esc(fn)}…` : `Escolher ${esc(fn)}…`}</option>
+                  ${others.length && withFn.length ? `<optgroup label="Com a função ${esc(fn)}">${withFn.map((u) => optionHTML(u, fn, date)).join("")}</optgroup>` : withFn.map((u) => optionHTML(u, fn, date)).join("")}
+                  ${others.length ? `<optgroup label="Outros membros">${others.map((u) => optionHTML(u, fn, date)).join("")}</optgroup>` : ""}
+                </select>`}
+              </div>
             </div>`;
         }).join("")}
       </div>`;
     $("[data-showall]", host).addEventListener("change", (e) => { showAll = e.target.checked; render(); });
-    $$("[data-pick]", host).forEach((b) => b.addEventListener("click", () => {
-      const key = b.dataset.pick;
-      const [uid, fn] = key.split("|");
-      if (sel.has(key)) sel.delete(key);
-      else {
-        const u = userById(uid);
-        sel.set(key, { uid, name: u?.name || "", function: fn });
-        const un = unavailabilityFor(uid, getDate());
-        if (un) toast(`${firstName(u?.name)} está indisponível em ${fmtDate(getDate())}${un.reason ? ` (${un.reason})` : ""}.`, "warning", 4500);
-      }
+    $$("[data-remove]", host).forEach((b) => b.addEventListener("click", () => { sel.delete(b.dataset.remove); render(); }));
+    $$("[data-add]", host).forEach((dd) => dd.addEventListener("change", () => {
+      const uid = dd.value, fn = dd.dataset.add;
+      if (!uid) return;
+      const u = userById(uid);
+      sel.set(`${uid}|${fn}`, { uid, name: u?.name || "", function: fn });
+      const un = unavailabilityFor(uid, getDate());
+      if (un) toast(`${firstName(u?.name)} está indisponível em ${fmtDate(getDate())}${un.reason ? ` (${un.reason})` : ""}.`, "warning", 4500);
       render();
     }));
   }
