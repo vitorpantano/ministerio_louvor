@@ -372,14 +372,37 @@ service cloud.firestore {
       return isMemberOf(ig) && get(membroPath(ig, request.auth.uid)).data.role == 'admin';
     }
 
+    // ---- Dono do Escala Sim (painel da plataforma)
+    // plataforma/config = { admins: [uid, ...] }, criado só pelo Console do Firebase.
+    function plataformaPath() { return /databases/$(database)/documents/plataforma/config; }
+    function isPlataforma() {
+      return isSignedIn() && exists(plataformaPath())
+        && request.auth.uid in get(plataformaPath()).data.get('admins', []);
+    }
+    function planoValido(p) {
+      return p is map && p.keys().hasOnly(['status', 'testeAte', 'limite'])
+        && p.status in ['teste', 'ativa', 'bloqueada']
+        && (!('testeAte' in p) || p.testeAte is timestamp)
+        && (!('limite' in p) || (p.limite is int && p.limite > 0));
+    }
+    match /plataforma/config {
+      allow get: if isSignedIn() && request.auth.uid in resource.data.get('admins', []);
+      allow list, write: if false;
+    }
+    // Busca de pessoas em todos os ministérios (consulta "collection group")
+    match /{path=**}/membros/{uid} {
+      allow read: if isPlataforma();
+    }
+
     match /contas/{uid} {
-      allow read, delete: if isSignedIn() && request.auth.uid == uid;
+      allow read: if (isSignedIn() && request.auth.uid == uid) || isPlataforma();
+      allow delete: if isSignedIn() && request.auth.uid == uid;
       allow create, update: if isSignedIn() && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(['email', 'nome', 'perfil', 'updatedAt']);
 
       // "Meus ministérios": a própria pessoa (quando tem cadastro lá) ou o Admin do ministério
       match /igrejas/{ig} {
-        allow read: if isSignedIn() && request.auth.uid == uid;
+        allow read: if (isSignedIn() && request.auth.uid == uid) || isPlataforma();
         allow create, update: if isSignedIn()
           && request.resource.data.keys().hasOnly(['nome', 'cidade', 'entrouEm'])
           && ((request.auth.uid == uid && existsAfter(membroPath(ig, uid))) || isAdminOf(ig));
@@ -447,7 +470,11 @@ service cloud.firestore {
       function canWrite() { return !somenteLeitura(); }
 
       // ---- O ministério
-      allow read: if isSignedIn() && exists(mPath(request.auth.uid));
+      allow read: if (isSignedIn() && exists(mPath(request.auth.uid))) || isPlataforma();
+      // Dono do Escala Sim: muda só o plano (teste, ativa com limite, bloqueada)
+      allow update: if isPlataforma()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['plano', 'planoAlteradoEm'])
+        && planoValido(request.resource.data.plano);
       allow create: if isSignedIn()
         && request.resource.data.criadoPor == request.auth.uid
         && request.resource.data.nome is string
@@ -476,7 +503,7 @@ service cloud.firestore {
         return membroAtivo(novo) && !membroAtivo(antes);
       }
       match /membros/{uid} {
-        allow read: if isMemberIg() || (isSignedIn() && request.auth.uid == uid);
+        allow read: if isMemberIg() || (isSignedIn() && request.auth.uid == uid) || isPlataforma();
 
         allow create: if isSignedIn() && validRole(request.resource.data.role) && (
           // 1) Pedido para entrar (código/link): 'user', ativo e PENDENTE

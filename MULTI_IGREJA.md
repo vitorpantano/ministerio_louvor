@@ -80,6 +80,11 @@ O app oficial continua no formato antigo até o dia da migração.
 3. Regras multi-igreja + testes no emulador.
 4. Cloud Functions multi-igreja + script de migração (ensaiado no emulador).
 5. Painel da plataforma (só o dono): igrejas, membros, teste, status.
+   Feito: menu "Painel do dono" (só para quem está em `plataforma/config`).
+   Mostra todos os ministérios e pessoas, e muda o plano (estender teste,
+   ativar faixa, plano grátis, bloquear). Para liberar: no Console do
+   Firebase, Firestore, coleção `plataforma`, documento `config`, campo
+   `admins` (array) com o UID da sua conta (Authentication > Users).
 
 Depois: domínio `app.escalasim.com.br`, cobrança, LGPD/backups e ministérios
 genéricos (mídia, recepção…) além de Louvor e Áudio.

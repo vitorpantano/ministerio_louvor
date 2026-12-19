@@ -7,7 +7,7 @@ import { buildSeed } from "./data.js";
 
 // Mesmas chaves do index.html (separadas por pasta: oficial x dev/)
 const KEY = window.__LOUVOR_DEMO_KEY || "louvorDemo:" + location.pathname.replace(/[^/]*$/, "");
-const DB_KEY = KEY + ":db:v2"; // v2: dados dentro de igrejas/{id}
+const DB_KEY = KEY + ":db:v3"; // v2: dados dentro de igrejas/{id}; v3: painel do dono
 
 export const DEMO_PERSONAS = {
   admin: { uid: "demo-admin", name: "Marina Costa", email: "marina@demo.louvor", role: "admin" },
@@ -71,6 +71,27 @@ function tenantSeed(rows) {
   out.push([`${ig2}/membros/demo-vn-5`, { name: "Noemi Reis", email: "noemi@demo.louvor", phone: "(15) 90000-0105", birthday: "2001-01-15", functions: ["Baixo"], role: "user", active: true, status: "pending", createdAt: ago(1) }]);
   out.push([`${ig2}/songs/vn-song-1`, { title: "Grande é o Senhor", artist: "Exemplo", key: "G", bpm: 72, tags: [], createdAt: ago(50), createdBy: "demo-vn-1" }]);
   out.push([`contas/${a.uid}/igrejas/demo-igreja-2`, { nome: "Ministério Vida Nova", cidade: "Votorantim", entrouEm: ago(60) }]);
+
+  // Painel do dono (só na versão de teste): a Admin da demonstração é a
+  // "dona" do Escala Sim e vê mais alguns ministérios fictícios.
+  if (window.__LOUVOR_DEV) {
+    out.push(["plataforma/config", { admins: [a.uid] }]);
+    const extras = [
+      ["demo-igreja-4", "Ministério Graça Viva", "Campinas", "SP", "GRACA5", { status: "ativa", limite: 15 }, 40, ["Paulo Santos", "Rute Alves", "Caleb Dias", "Mirian Souza", "Josué Lopes", "Ana Clara", "Levi Rocha", "Dora Melo"]],
+      ["demo-igreja-5", "Louvor Rocha Eterna", "Jundiaí", "SP", "ROCHA8", { status: "bloqueada" }, 90, ["Samuel Prado", "Lia Costa"]],
+      ["demo-igreja-6", "Adoração Shalom", "Salto", "SP", "SHALOM", { status: "teste", testeAte: Timestamp.fromMillis(Date.now() + 12 * day) }, 3, ["Natan Reis", "Eva Moura", "Tiago Luz"]],
+      ["demo-igreja-7", "Ministério Ágape", "Tatuí", "SP", "AGAPE2", { status: "teste", testeAte: Timestamp.fromMillis(Date.now() - 30 * day) }, 45, ["Gideão Pires", "Ana Beatriz", "Isaque Moraes", "Raquel Torres", "Joel Barros", "Marta Cruz", "Davi Neves"]]
+    ];
+    for (const [id, nome, cidade, uf, codigo, plano, dias, pessoas] of extras) {
+      const uids = pessoas.map((n, i) => `${id}-p${i}`);
+      out.push([`igrejas/${id}`, { nome, cidade, uf, codigo, plano, modulos: { audio: false }, criadoPor: uids[0], criadoEm: ago(dias), contagem: { ativos: pessoas.length } }]);
+      out.push([`codigos/${codigo}`, { igrejaId: id, nome }]);
+      pessoas.forEach((n, i) => {
+        const email = n.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, ".") + "@demo.louvor";
+        out.push([`igrejas/${id}/membros/${uids[i]}`, { name: n, email, phone: `(15) 90000-${String(200 + i).padStart(4, "0")}`, functions: ["Vocalista"], role: i === 0 ? "admin" : i === 1 ? "ministro" : "user", active: true, status: i === pessoas.length - 1 && i > 2 ? "pending" : "approved", createdAt: ago(dias - 1) }]);
+      });
+    }
+  }
   return out;
 }
 
