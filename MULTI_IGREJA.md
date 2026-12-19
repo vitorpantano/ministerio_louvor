@@ -116,3 +116,37 @@ genéricos (mídia, recepção…) além de Louvor e Áudio.
   `ativos < limite` e bloqueiam gravações no modo somente leitura. Assim ninguém burla o limite pelo navegador.
 - **Depois:** cobrança automática (Asaas ou Mercado Pago, Pix e cartão) com
   webhook que ativa/suspende a igreja. Pede MEI ou CNPJ.
+
+## Virada para o multi-ministério (passo a passo)
+
+Regras e Cloud Functions já entendem os **dois formatos** (o antigo, na raiz
+do banco, e o novo, em `igrejas/{id}`). Por isso dá para publicar regras e
+funções antes, sem mudar nada para quem usa o app hoje.
+
+1. **Regras + funções** (Cloud Shell), a qualquer momento:
+   ```
+   cd ~/ministerio_louvor && git pull
+   npx firebase-tools deploy --only functions,firestore:rules
+   ```
+   Cria as funções novas `notificarChatMinisterio`,
+   `notificarConfirmacaoMinisterio` e `contarMembros`. O app antigo continua
+   igual.
+2. **No dia da virada**, logo antes de publicar o app novo:
+   ```
+   cd ~/ministerio_louvor/functions && npm install
+   node ../ferramentas/migrar_bdn.js              # simulação: só conta
+   node ../ferramentas/migrar_bdn.js --confirmar  # copia de verdade
+   ```
+   Copia tudo para `igrejas/bdn-sorocaba` (plano "ativa", sem limite, logo da
+   BDN) e grava `meta/migracao`. **Nada é apagado**: a raiz fica como backup.
+   Se aparecer "Could not load the default credentials", rode antes
+   `gcloud auth application-default login`.
+3. **Publicar** o app (`python3 ferramentas/dev.py publicar`). Ícones, logo e
+   nome do app instalado (manifest) e o título da aba da versão oficial
+   **não mudam** (arquivos protegidos em `ferramentas/dev.py`).
+4. Depois de alguns dias funcionando, apagar as regras/funções do formato
+   antigo e (se quiser) os dados antigos da raiz.
+
+Testado no emulador: regras antigas (115), regras novas (69), funções antigas
+e novas, e a migração (dados copiados, acesso de cada perfil, código mantido
+ao rodar de novo).

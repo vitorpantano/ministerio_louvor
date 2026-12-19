@@ -1,7 +1,7 @@
 rules_version = '2';
 
 // =====================================================================
-//  Ministério de Louvor - Bola de Neve Sorocaba
+//  Escala Sim (Ministério de Louvor - Bola de Neve Sorocaba)
 //  Firestore Security Rules (RBAC: admin | ministro | user)
 // =====================================================================
 service cloud.firestore {
@@ -293,7 +293,7 @@ service cloud.firestore {
       allow read: if isSignedIn() && resource.data.uid == request.auth.uid;
       // create/update: o mesmo aparelho pode passar a ser de outra pessoa
       // (quando alguém sai e outra pessoa entra no mesmo celular)
-      allow create, update: if isMember()
+      allow create, update: if isSignedIn()
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.keys().hasOnly(['uid', 'url', 'device', 'updatedAt'])
         && request.resource.data.url is string
@@ -349,6 +349,304 @@ service cloud.firestore {
         && request.resource.data.callmebotKey is string
         && request.resource.data.callmebotKey.size() <= 64;
       allow delete: if (isMember() && request.auth.uid == uid) || isAudioLeader();
+    }
+
+    // =================================================================
+    //  ESCALA SIM · MULTI-MINISTÉRIO
+    //  Cada ministério (cliente) fica em igrejas/{ig}, com os próprios
+    //  membros, escalas, repertório... As regras acima (users, schedules,
+    //  ...) ficam enquanto a versão antiga do app ainda estiver no ar.
+    //
+    //  contas/{uid}                     dados da pessoa + "meus ministérios"
+    //  codigos/{CODIGO}                 { igrejaId, nome } para entrar por código
+    //  convites/{igrejaId}_{email}      Admin cadastrou e-mail que já tinha login
+    // =================================================================
+    function igDocPath(ig) { return /databases/$(database)/documents/igrejas/$(ig); }
+    function membroPath(ig, uid) { return /databases/$(database)/documents/igrejas/$(ig)/membros/$(uid); }
+    function membroAtivo(m) { return m.get('active', true) == true && m.get('status', 'approved') == 'approved'; }
+    function isMemberOf(ig) {
+      return isSignedIn() && exists(membroPath(ig, request.auth.uid))
+        && membroAtivo(get(membroPath(ig, request.auth.uid)).data);
+    }
+    function isAdminOf(ig) {
+      return isMemberOf(ig) && get(membroPath(ig, request.auth.uid)).data.role == 'admin';
+    }
+
+    match /contas/{uid} {
+      allow read, delete: if isSignedIn() && request.auth.uid == uid;
+      allow create, update: if isSignedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['email', 'nome', 'perfil', 'updatedAt']);
+
+      // "Meus ministérios": a própria pessoa (quando tem cadastro lá) ou o Admin do ministério
+      match /igrejas/{ig} {
+        allow read: if isSignedIn() && request.auth.uid == uid;
+        allow create, update: if isSignedIn()
+          && request.resource.data.keys().hasOnly(['nome', 'cidade', 'entrouEm'])
+          && ((request.auth.uid == uid && existsAfter(membroPath(ig, uid))) || isAdminOf(ig));
+        allow delete: if isSignedIn() && (request.auth.uid == uid || isAdminOf(ig));
+      }
+    }
+
+    match /codigos/{code} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      // Criado junto com o ministério, por quem o está criando
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasOnly(['igrejaId', 'nome'])
+        && !exists(igDocPath(request.resource.data.igrejaId))
+        && getAfter(igDocPath(request.resource.data.igrejaId)).data.criadoPor == request.auth.uid
+        && getAfter(igDocPath(request.resource.data.igrejaId)).data.codigo == code;
+      // Admin atualiza o nome (ao renomear o ministério)
+      allow update: if isAdminOf(resource.data.igrejaId)
+        && request.resource.data.keys().hasOnly(['igrejaId', 'nome'])
+        && request.resource.data.igrejaId == resource.data.igrejaId;
+      allow delete: if false;
+    }
+
+    match /convites/{id} {
+      allow read: if (isSignedIn() && request.auth.token.email != null && resource.data.email == myEmail())
+        || isAdminOf(resource.data.igrejaId);
+      allow create, update: if isAdminOf(request.resource.data.igrejaId)
+        && id == request.resource.data.igrejaId + '_' + request.resource.data.email
+        && request.resource.data.email == request.resource.data.email.lower()
+        && validRole(request.resource.data.role);
+      allow delete: if isAdminOf(resource.data.igrejaId)
+        || (isSignedIn() && request.auth.token.email != null && resource.data.email == myEmail());
+    }
+
+    match /igrejas/{ig} {
+      function mPath(uid) { return membroPath(ig, uid); }
+      function meIg() { return get(mPath(request.auth.uid)).data; }
+      function isMemberIg() { return isMemberOf(ig); }
+      function isAdminIg() { return isMemberIg() && meIg().role == 'admin'; }
+      function isMinistroIg() { return isMemberIg() && meIg().role == 'ministro'; }
+      function isAdminOrMinistroIg() { return isAdminIg() || isMinistroIg(); }
+
+      // ---- Plano: teste (15 dias, sem limite) -> carência (2 dias) -> grátis (até 5)
+      function igData() { return get(igDocPath(ig)).data; }
+      function plano() { return igData().get('plano', {}); }
+      function planoStatus() { return plano().get('status', 'teste'); }
+      function testeAte() { return plano().get('testeAte', request.time + duration.value(1, 'd')); }
+      function emTeste() { return planoStatus() == 'teste' && testeAte() > request.time; }
+      function emCarencia() {
+        return planoStatus() == 'teste' && testeAte() <= request.time
+          && testeAte() + duration.value(2, 'd') > request.time;
+      }
+      function ativos() { return igData().get('contagem', {}).get('ativos', 0); }
+      function limiteUsuarios() {
+        return planoStatus() == 'ativa'
+          ? (plano().get('limite', null) == null ? 100000 : plano().limite)
+          : (emTeste() ? 100000 : 5);
+      }
+      // Cabe mais uma pessoa ativa no plano?
+      function cabeMaisUm() { return ativos() < limiteUsuarios(); }
+      function somenteLeitura() {
+        return planoStatus() == 'bloqueada'
+          || (planoStatus() == 'teste' && !emTeste() && !emCarencia() && ativos() > 5);
+      }
+      function canWrite() { return !somenteLeitura(); }
+
+      // ---- O ministério
+      allow read: if isSignedIn() && exists(mPath(request.auth.uid));
+      allow create: if isSignedIn()
+        && request.resource.data.criadoPor == request.auth.uid
+        && request.resource.data.nome is string
+        && request.resource.data.nome.size() > 0 && request.resource.data.nome.size() <= 80
+        && request.resource.data.codigo is string
+        && !('contagem' in request.resource.data)
+        && !('logo' in request.resource.data)
+        && request.resource.data.plano.keys().hasOnly(['status', 'testeAte'])
+        && request.resource.data.plano.status == 'teste'
+        && request.resource.data.plano.testeAte is timestamp
+        && request.resource.data.plano.testeAte <= request.time + duration.value(16, 'd')
+        && existsAfter(mPath(request.auth.uid))
+        && getAfter(mPath(request.auth.uid)).data.role == 'admin';
+      // Admin muda nome, cidade, UF e logo. Plano e contagem: só a plataforma/servidor.
+      allow update: if isAdminIg()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nome', 'cidade', 'uf', 'logo', 'atualizadoEm'])
+        && request.resource.data.nome is string
+        && request.resource.data.nome.size() > 0 && request.resource.data.nome.size() <= 80
+        && (!('logo' in request.resource.data) || (request.resource.data.logo is string && request.resource.data.logo.size() < 400000));
+      allow delete: if false;
+
+      // ---- Membros
+      function ativando() {
+        let novo = request.resource.data;
+        let antes = resource.data;
+        return membroAtivo(novo) && !membroAtivo(antes);
+      }
+      match /membros/{uid} {
+        allow read: if isMemberIg() || (isSignedIn() && request.auth.uid == uid);
+
+        allow create: if isSignedIn() && validRole(request.resource.data.role) && (
+          // 1) Pedido para entrar (código/link): 'user', ativo e PENDENTE
+          (
+            request.auth.uid == uid
+            && request.resource.data.role == 'user'
+            && request.resource.data.status == 'pending'
+            && request.resource.data.get('active', true) == true
+            && request.resource.data.email == request.auth.token.email
+            && validNewProfile()
+          )
+          ||
+          // 2) Quem cadastra o ministério vira Admin dele
+          (
+            request.auth.uid == uid
+            && request.resource.data.role == 'admin'
+            && request.resource.data.status == 'approved'
+            && request.resource.data.email == request.auth.token.email
+            && !exists(igDocPath(ig))
+            && getAfter(igDocPath(ig)).data.criadoPor == request.auth.uid
+          )
+          ||
+          // 3) Admin cadastra um membro (aprovado só se couber no plano)
+          (
+            isAdminIg()
+            && (!membroAtivo(request.resource.data) || cabeMaisUm())
+          )
+          ||
+          // 4) Convite (e-mail que já tinha login): entra com o perfil do convite
+          (
+            request.auth.uid == uid
+            && request.auth.token.email != null
+            && request.resource.data.email == request.auth.token.email
+            && request.resource.data.get('active', true) == true
+            && request.resource.data.get('status', 'approved') == 'approved'
+            && exists(/databases/$(database)/documents/convites/$(ig + '_' + myEmail()))
+            && get(/databases/$(database)/documents/convites/$(ig + '_' + myEmail())).data.igrejaId == ig
+            && request.resource.data.role == get(/databases/$(database)/documents/convites/$(ig + '_' + myEmail())).data.role
+            && validNewProfile()
+          )
+        );
+
+        allow update: if
+          // Admin: aprovar/reativar só se couber no plano (vale também no somente leitura)
+          (isAdminIg() && validRole(request.resource.data.role) && (!ativando() || cabeMaisUm()))
+          ||
+          // O próprio membro edita seus dados, mas NÃO perfil, e-mail ou status
+          (
+            isMemberIg() && canWrite()
+            && request.auth.uid == uid
+            && !request.resource.data.diff(resource.data).affectedKeys()
+                  .hasAny(['role', 'email', 'active', 'createdAt', 'status',
+                           'approvedBy', 'approvedByName', 'approvedAt', 'rejectedBy', 'rejectedAt'])
+          );
+
+        allow delete: if isAdminIg() && request.auth.uid != uid;
+      }
+
+      // ---- Repertório
+      match /songs/{songId} {
+        allow read: if isMemberIg();
+        allow create: if isAdminOrMinistroIg() && canWrite()
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.title is string
+          && request.resource.data.title.size() > 0;
+        allow update: if canWrite() && (isAdminIg()
+          || (isMinistroIg() && resource.data.createdBy == request.auth.uid
+              && request.resource.data.createdBy == resource.data.createdBy));
+        allow delete: if canWrite() && isAdminIg();
+      }
+
+      // ---- Escalas
+      match /schedules/{scheduleId} {
+        allow read: if isMemberIg();
+        allow create: if isAdminOrMinistroIg() && canWrite()
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.title is string
+          && request.resource.data.date is string;
+        allow update: if canWrite() && (
+          isAdminIg()
+          || (isMinistroIg()
+              && resource.data.createdBy == request.auth.uid
+              && request.resource.data.createdBy == resource.data.createdBy)
+          || (isMemberIg() && onlySetlistFieldsChanged()
+              && request.auth.uid in resource.data.get('participantIds', []))
+          || (isMemberIg() && onlyChatFieldsChanged()
+              && request.auth.uid in resource.data.get('participantIds', []))
+          || (isMemberIg() && onlyMyConfirmationChanged()
+              && request.auth.uid in resource.data.get('participantIds', []))
+        );
+        allow delete: if canWrite() && (isAdminIg()
+          || (isMinistroIg() && resource.data.createdBy == request.auth.uid));
+
+        function igSchedulePath() {
+          return /databases/$(database)/documents/igrejas/$(ig)/schedules/$(scheduleId);
+        }
+        function inScheduleIg() {
+          return isAdminIg()
+            || (isMemberIg() && request.auth.uid in get(igSchedulePath()).data.get('participantIds', []));
+        }
+        match /messages/{messageId} {
+          allow read: if inScheduleIg();
+          allow create: if inScheduleIg() && canWrite()
+            && exists(igSchedulePath())
+            && request.resource.data.keys().hasOnly(['text', 'uid', 'name', 'createdAt', 'clientAt'])
+            && request.resource.data.uid == request.auth.uid
+            && request.resource.data.text is string
+            && request.resource.data.text.size() > 0
+            && request.resource.data.text.size() <= 1000
+            && request.resource.data.createdAt == request.time;
+          allow update: if false;
+          allow delete: if canWrite() && (isAdminIg()
+            || (inScheduleIg() && resource.data.uid == request.auth.uid)
+            || (isMinistroIg() && get(igSchedulePath()).data.createdBy == request.auth.uid));
+        }
+      }
+
+      // ---- Datas indisponíveis
+      match /unavailability/{id} {
+        allow read: if isMemberIg();
+        allow create: if isMemberIg() && canWrite()
+          && (request.resource.data.userId == request.auth.uid || isAdminIg())
+          && request.resource.data.start is string;
+        allow update, delete: if isMemberIg() && canWrite()
+          && (resource.data.userId == request.auth.uid || isAdminIg());
+      }
+
+      // ---- Agenda
+      match /events/{eventId} {
+        allow read: if isMemberIg();
+        allow create: if isAdminOrMinistroIg() && canWrite()
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.title is string
+          && request.resource.data.title.size() > 0
+          && request.resource.data.date is string;
+        allow update: if canWrite() && (isAdminIg()
+          || (isMinistroIg() && resource.data.createdBy == request.auth.uid
+              && request.resource.data.createdBy == resource.data.createdBy));
+        allow delete: if canWrite() && (isAdminIg()
+          || (isMinistroIg() && resource.data.createdBy == request.auth.uid));
+      }
+
+      // ---- Ministério de áudio
+      function hasAudioIg() { return isMemberIg() && 'Áudio' in meIg().get('functions', []); }
+      function isAudioLeaderIg() { return isAdminIg() || (isMinistroIg() && hasAudioIg()); }
+
+      match /audioSchedules/{id} {
+        allow read: if hasAudioIg() || isAdminIg();
+        allow create: if isAudioLeaderIg() && canWrite() && validAudioSchedule();
+        allow update: if canWrite() && ((isAudioLeaderIg() && validAudioSchedule())
+          || (
+            hasAudioIg()
+            && resource.data.get('responsavelId', '') == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['confirmado', 'confirmadoEm'])
+            && request.resource.data.confirmado is bool
+          ));
+        allow delete: if isAudioLeaderIg() && canWrite();
+      }
+      match /audioConfig/{id} {
+        allow read: if hasAudioIg() || isAdminIg();
+        allow write: if isAudioLeaderIg() && canWrite();
+      }
+      match /audioPrivate/{uid} {
+        allow read: if (isMemberIg() && request.auth.uid == uid) || isAudioLeaderIg();
+        allow create, update: if canWrite() && ((isMemberIg() && request.auth.uid == uid) || isAudioLeaderIg())
+          && request.resource.data.keys().hasOnly(['callmebotKey', 'updatedAt'])
+          && request.resource.data.callmebotKey is string
+          && request.resource.data.callmebotKey.size() <= 64;
+        allow delete: if (isMemberIg() && request.auth.uid == uid) || isAudioLeaderIg();
+      }
     }
 
     // Qualquer outra coleção: bloqueada

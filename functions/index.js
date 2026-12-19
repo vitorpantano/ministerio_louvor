@@ -15,11 +15,20 @@
 //  4) lembretesAudioAgora -> o mesmo envio, chamado pelo botão
 //                          "Simular hoje" / "Enviar agora" da aba Áudio.
 //
+//  6) contarMembros       -> mantém igrejas/{ig}.contagem.ativos (usado no
+//                          limite de usuários do plano) e limpa "meus
+//                          ministérios" de quem foi excluído.
+//
 //  Os aparelhos ficam em pushTokens/{token} = { uid, url, ... }.
 //  Eles são gravados pelo próprio app quando a pessoa ativa as
 //  notificações em "Meu perfil".
+//
+//  MULTI-MINISTÉRIO (Escala Sim): cada ministério fica em igrejas/{ig}/...
+//  Enquanto a migração da BDN não foi feita (não existe meta/migracao),
+//  os lembretes também rodam no formato antigo (raiz do banco). Depois da
+//  migração, o formato antigo é ignorado para não mandar lembrete em dobro.
 // =====================================================================
-const { onDocumentCreated, onDocumentUpdated } = require("firebase-functions/v2/firestore");
+const { onDocumentCreated, onDocumentUpdated, onDocumentWritten } = require("firebase-functions/v2/firestore");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { defineSecret } = require("firebase-functions/params");
@@ -50,6 +59,21 @@ const DRY_RUN = process.env.FUNCTIONS_EMULATOR === "true";
 // ---------------------------------------------------------------------
 // Utilitários
 // ---------------------------------------------------------------------
+// Onde ficam os dados: formato antigo (ig = null) ou dentro do ministério
+const base = (ig) => (ig ? `igrejas/${ig}/` : "");
+const membrosCol = (ig) => (ig ? `igrejas/${ig}/membros` : "users");
+// Caminho aberto ao tocar na notificação (?ig= abre o ministério certo)
+const appPath = (ig, hash) => (ig ? `?ig=${encodeURIComponent(ig)}${hash}` : hash);
+
+// O formato antigo só vale até a migração (meta/migracao)
+async function legadoAtivo() {
+  return !(await db.doc("meta/migracao").get()).exists;
+}
+// Ministérios que recebem lembretes (suspensos ficam de fora)
+async function ministerios() {
+  const snap = await db.collection("igrejas").select("nome", "plano", "modulos").get();
+  return snap.docs.filter((d) => (d.get("plano") || {}).status !== "bloqueada").map((d) => ({ id: d.id, ...d.data() }));
+}
 const chunk = (arr, n) => { const out = []; for (let i = 0; i < arr.length; i += n) out.push(arr.slice(i, i + n)); return out; };
 const cut = (text, n) => { const t = String(text || "").replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n - 1) + "…" : t; };
 
@@ -69,10 +93,10 @@ function fmtDay(iso) {
 }
 
 // Só avisa membros ativos e aprovados (cadastros antigos sem status contam como aprovados)
-async function activeUids(uids) {
+async function activeUids(uids, ig = null) {
   const unique = [...new Set(uids.filter(Boolean))];
   if (!unique.length) return [];
-  const snaps = await db.getAll(...unique.map((u) => db.doc(`users/${u}`)));
+  const snaps = await db.getAll(...unique.map((u) => db.doc(`${membrosCol(ig)}/${u}`)));
   return snaps
     .filter((s) => s.exists && s.get("active") !== false && (s.get("status") || "approved") === "approved")
     .map((s) => s.id);
@@ -80,8 +104,8 @@ async function activeUids(uids) {
 
 // Envia para todos os aparelhos dos usuários.
 // build(uid) devolve { title, body, path, tag } ou null para pular.
-async function sendToUsers(uids, build) {
-  const targets = await activeUids(uids);
+async function sendToUsers(uids, build, ig = null) {
+  const targets = await activeUids(uids, ig);
   if (!targets.length) return { sent: 0, failed: 0 };
 
   const tokens = [];
@@ -144,12 +168,12 @@ async function sendToUsers(uids, build) {
 // ---------------------------------------------------------------------
 // 1) Nova mensagem no chat da escala
 // ---------------------------------------------------------------------
-exports.notificarChat = onDocumentCreated("schedules/{sid}/messages/{mid}", async (event) => {
+async function avisarChat(event, ig) {
   const msg = event.data && event.data.data();
   if (!msg || !msg.text) return;
   const sid = event.params.sid;
 
-  const snap = await db.doc(`schedules/${sid}`).get();
+  const snap = await db.doc(`${base(ig)}schedules/${sid}`).get();
   if (!snap.exists) return;
   const s = snap.data();
 
@@ -158,21 +182,22 @@ exports.notificarChat = onDocumentCreated("schedules/{sid}/messages/{mid}", asyn
   const result = await sendToUsers(recipients, () => ({
     title: `💬 ${cut(s.title || "Escala", 60)}`,
     body: `${cut(msg.name || "Alguém", 40)}: ${cut(msg.text, 160)}`,
-    path: `#/escala/${sid}`,
+    path: appPath(ig, `#/escala/${sid}`),
     tag: `chat-${sid}`,
     ttl: 6 * 3600
-  }));
-  logger.info("Chat", { sid, recipients: recipients.length, ...result });
-});
+  }), ig);
+  logger.info("Chat", { ig, sid, recipients: recipients.length, ...result });
+}
+exports.notificarChat = onDocumentCreated("schedules/{sid}/messages/{mid}", (event) => avisarChat(event, null));
+exports.notificarChatMinisterio = onDocumentCreated("igrejas/{ig}/schedules/{sid}/messages/{mid}", (event) => avisarChat(event, event.params.ig));
 
 // ---------------------------------------------------------------------
 // 2) Lembretes: 7, 3 e 1 dia antes da escala (todo dia às 9h)
 // ---------------------------------------------------------------------
-exports.lembretesEscalas = onSchedule({ schedule: "0 9 * * *", timeZone: TIME_ZONE, retryCount: 0 }, async () => {
-  const today = todayISO();
+async function lembretesDe(ig, today) {
   const byDate = new Map(REMIND_DAYS.map((n) => [addDays(today, n), n]));
 
-  const snap = await db.collection("schedules").where("date", "in", [...byDate.keys()]).get();
+  const snap = await db.collection(`${base(ig)}schedules`).where("date", "in", [...byDate.keys()]).get();
   let total = 0;
   for (const d of snap.docs) {
     const s = d.data();
@@ -188,15 +213,22 @@ exports.lembretesEscalas = onSchedule({ schedule: "0 9 * * *", timeZone: TIME_ZO
       return {
         title: days === 1 ? `⏰ Sua escala é amanhã!` : `📅 Lembrete: escala ${when}`,
         body: `${cut(s.title || "Escala", 60)} · ${fmtDay(s.date)}${hour}${fns.length ? ` · Você: ${fns.join(", ")}` : ""}${pending ? " · ⏳ Toque para confirmar sua presença" : ""}`,
-        path: `#/escala/${d.id}`,
+        path: appPath(ig, `#/escala/${d.id}`),
         tag: `lembrete-${d.id}`,
         ttl: 12 * 3600
       };
-    });
+    }, ig);
     total += result.sent;
-    logger.info("Lembrete", { sid: d.id, date: s.date, days, ...result });
+    logger.info("Lembrete", { ig, sid: d.id, date: s.date, days, ...result });
   }
-  logger.info(`Lembretes de ${today}: ${snap.size} escala(s), ${total} notificação(ões).`);
+  logger.info(`Lembretes de ${today} (${ig || "formato antigo"}): ${snap.size} escala(s), ${total} notificação(ões).`);
+}
+exports.lembretesEscalas = onSchedule({ schedule: "0 9 * * *", timeZone: TIME_ZONE, retryCount: 0, timeoutSeconds: 300 }, async () => {
+  const today = todayISO();
+  if (await legadoAtivo()) await lembretesDe(null, today);
+  for (const m of await ministerios()) {
+    try { await lembretesDe(m.id, today); } catch (err) { logger.error("Lembretes", m.id, err); }
+  }
 });
 
 // ---------------------------------------------------------------------
@@ -205,7 +237,7 @@ exports.lembretesEscalas = onSchedule({ schedule: "0 9 * * *", timeZone: TIME_ZO
 //    tocou em "Confirmar presença"). Edições da escala, que podem zerar
 //    as confirmações, não geram aviso.
 // ---------------------------------------------------------------------
-exports.notificarConfirmacao = onDocumentUpdated("schedules/{sid}", async (event) => {
+async function avisarConfirmacao(event, ig) {
   const before = event.data && event.data.before.data();
   const after = event.data && event.data.after.data();
   if (!before || !after || !after.createdBy) return;
@@ -233,13 +265,15 @@ exports.notificarConfirmacao = onDocumentUpdated("schedules/{sid}", async (event
     const result = await sendToUsers([after.createdBy], () => ({
       title: yes ? `✅ ${cut(nameOf(uid), 40)} confirmou presença` : `↩️ ${cut(nameOf(uid), 40)} desfez a confirmação`,
       body: `${cut(after.title || "Escala", 60)} · ${fmtDay(after.date)}${after.time ? ` às ${after.time}` : ""}${fns.length ? ` · ${fns.join(", ")}` : ""} · ${confirmed}/${total} confirmados`,
-      path: `#/escala/${sid}`,
+      path: appPath(ig, `#/escala/${sid}`),
       tag: `confirmacao-${sid}-${uid}`,
       ttl: 12 * 3600
-    }));
-    logger.info("Confirmação", { sid, uid, yes, ...result });
+    }), ig);
+    logger.info("Confirmação", { ig, sid, uid, yes, ...result });
   }
-});
+}
+exports.notificarConfirmacao = onDocumentUpdated("schedules/{sid}", (event) => avisarConfirmacao(event, null));
+exports.notificarConfirmacaoMinisterio = onDocumentUpdated("igrejas/{ig}/schedules/{sid}", (event) => avisarConfirmacao(event, event.params.ig));
 
 // =====================================================================
 // 3) e 4) MINISTÉRIO DE ÁUDIO: lembretes por e-mail, WhatsApp e celular
@@ -311,21 +345,21 @@ async function enviarWhats(telefone, apikey, texto) {
 }
 
 // Faz o envio do dia. simular = true: só descreve o que seria enviado.
-async function lembretesAudioDoDia({ simular = false } = {}) {
+async function lembretesAudioDoDia({ simular = false, ig = null } = {}) {
   const log = [];
-  const say = (t) => { log.push(t); logger.info(t); };
+  const say = (t) => { log.push(t); logger.info(ig ? `[${ig}] ${t}` : t); };
   const fake = simular || DRY_RUN;
 
-  const cfgSnap = await db.doc("audioConfig/notificacoes").get();
+  const cfgSnap = await db.doc(`${base(ig)}audioConfig/notificacoes`).get();
   const config = { ...AUDIO_CONFIG_PADRAO, ...(cfgSnap.exists ? cfgSnap.data() : {}) };
   const dias = [...new Set((config.lembretesDias || []).map(Number).filter((n) => Number.isInteger(n) && n >= 0))].sort((a, b) => b - a);
-  const link = config.link || `${APP_URL}#/audio`;
+  const link = config.link || `${APP_URL}${appPath(ig, "#/audio")}`;
   say(`${simular ? "🧪 SIMULAÇÃO (nada é enviado)" : "Envio"} · lembretes: ${dias.join(", ") || "nenhum"} dia(s) antes`);
   if (!config.automaticoAtivo) { say("Envio automático desativado em Notificações. Nada a fazer."); return log; }
   if (!dias.length) { say("Nenhum lembrete configurado."); return log; }
 
   const hoje = todayISO();
-  const snap = await db.collection("audioSchedules").where("date", ">=", hoje).where("date", "<=", addDays(hoje, dias[0])).get();
+  const snap = await db.collection(`${base(ig)}audioSchedules`).where("date", ">=", hoje).where("date", "<=", addDays(hoje, dias[0])).get();
   const escalas = snap.docs.map((d) => ({ id: d.id, ref: d.ref, ...d.data() })).sort((a, b) => a.date.localeCompare(b.date));
   const cc = String(config.emailsCopia || "").split(",").map((x) => x.trim()).filter(Boolean).join(",");
 
@@ -340,7 +374,7 @@ async function lembretesAudioDoDia({ simular = false } = {}) {
       if (e.responsavel && String(e.responsavel).trim() !== "VAGO") say(`⚠️ ${rotulo}: nome sem cadastro no app, nada enviado`);
       continue;
     }
-    const [uSnap, pSnap] = await db.getAll(db.doc(`users/${e.responsavelId}`), db.doc(`audioPrivate/${e.responsavelId}`));
+    const [uSnap, pSnap] = await db.getAll(db.doc(`${membrosCol(ig)}/${e.responsavelId}`), db.doc(`${base(ig)}audioPrivate/${e.responsavelId}`));
     const u = uSnap.exists ? uSnap.data() : {};
     if (!uSnap.exists || u.active === false) { say(`⚠️ ${rotulo}: cadastro inativo ou excluído`); continue; }
     const key = pSnap.exists ? String(pSnap.get("callmebotKey") || "") : "";
@@ -358,9 +392,9 @@ async function lembretesAudioDoDia({ simular = false } = {}) {
           const r = await sendToUsers([marca], () => ({
             title: faltam === 0 ? "🎧 Escala do áudio HOJE" : faltam === 1 ? "🎧 Escala do áudio amanhã" : `🎧 Escala do áudio em ${faltam} dias`,
             body: cut(`${fmtDay(e.date)} · ${e.tipo || ""}${e.titulo ? " · " + e.titulo : ""}${e.confirmado ? "" : " · toque para confirmar"}`, 180),
-            path: "#/audio",
+            path: appPath(ig, "#/audio"),
             tag: `audio-${e.id}`
-          }));
+          }), ig);
           if (!r.sent) throw Object.assign(new Error("nenhum celular com notificações ativadas"), { quiet: true });
         } }
     ];
@@ -389,17 +423,40 @@ exports.lembretesAudio = onSchedule({
   schedule: "17 9 * * *", timeZone: TIME_ZONE, retryCount: 0, timeoutSeconds: 300,
   secrets: [GMAIL_USER, GMAIL_APP_PASSWORD]
 }, async () => {
-  await lembretesAudioDoDia();
+  if (await legadoAtivo()) await lembretesAudioDoDia();
+  for (const m of await ministerios()) {
+    if ((m.modulos || {}).audio === false) continue;
+    try { await lembretesAudioDoDia({ ig: m.id }); } catch (err) { logger.error("Áudio", m.id, err); }
+  }
 });
 
 // Botão da aba Áudio (só liderança do áudio: Admin, ou Ministro com a função Áudio)
 exports.lembretesAudioAgora = onCall({ timeoutSeconds: 300, secrets: [GMAIL_USER, GMAIL_APP_PASSWORD] }, async (req) => {
   if (!req.auth) throw new HttpsError("unauthenticated", "Faça login.");
-  const me = await db.doc(`users/${req.auth.uid}`).get();
+  const ig = typeof req.data?.igrejaId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(req.data.igrejaId) ? req.data.igrejaId : null;
+  const me = await db.doc(`${membrosCol(ig)}/${req.auth.uid}`).get();
   const p = me.exists ? me.data() : {};
   const ok = p.active !== false && (p.status || "approved") === "approved"
     && (p.role === "admin" || (p.role === "ministro" && (p.functions || []).includes("Áudio")));
   if (!ok) throw new HttpsError("permission-denied", "Só a liderança do áudio pode fazer isso.");
-  const log = await lembretesAudioDoDia({ simular: req.data?.simular !== false });
+  const log = await lembretesAudioDoDia({ simular: req.data?.simular !== false, ig });
   return { log };
+});
+
+// =====================================================================
+// 6) Contagem de usuários ativos do ministério (limite do plano)
+//    Conta membros aprovados e não desativados. As regras do Firestore
+//    usam igrejas/{ig}.contagem.ativos para liberar (ou não) aprovações.
+// =====================================================================
+exports.contarMembros = onDocumentWritten("igrejas/{ig}/membros/{uid}", async (event) => {
+  const { ig, uid } = event.params;
+  const snap = await db.collection(`igrejas/${ig}/membros`).select("active", "status").get();
+  const ativos = snap.docs.filter((d) => d.get("active") !== false && (d.get("status") || "approved") === "approved").length;
+  const igRef = db.doc(`igrejas/${ig}`);
+  if ((await igRef.get()).exists) {
+    await igRef.update({ "contagem.ativos": ativos, "contagem.atualizadoEm": admin.firestore.FieldValue.serverTimestamp() });
+  }
+  // Excluído do ministério: some de "meus ministérios" da pessoa
+  if (event.data && !event.data.after.exists) await db.doc(`contas/${uid}/igrejas/${ig}`).delete().catch(() => {});
+  logger.info("Contagem", { ig, ativos });
 });

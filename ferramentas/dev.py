@@ -18,6 +18,12 @@ DEV = os.path.join(RAIZ, "dev")
 CODIGO = ["app.js", "styles.css", "metronome.js", "push.js", "index.html"]
 PASTAS = ["demo", "assets"]
 
+# Ícones e logo da versão oficial: NUNCA são copiados entre oficial e dev.
+# Assim o app instalado nos celulares mantém o ícone (e o logo) da BDN,
+# enquanto a versão de teste mostra o logo do Escala Sim.
+PROTEGIDOS = {"assets/icon-192.png", "assets/icon-512.png", "assets/apple-touch-icon.png",
+              "assets/favicon-64.png", "assets/logo.png"}
+
 INICIO, FIM = "<!-- DEV:INICIO -->", "<!-- DEV:FIM -->"
 BLOCO_DEV = f"""  {INICIO}
   <meta name="robots" content="noindex" />
@@ -54,8 +60,8 @@ export const db = getFirestore(app);
 '''
 
 MANIFEST_DEV = '''{
-  "name": "Louvor BDN (TESTE)",
-  "short_name": "Louvor TESTE",
+  "name": "Escala Sim (TESTE)",
+  "short_name": "Escala TESTE",
   "start_url": "./#/dashboard",
   "scope": "./",
   "display": "standalone",
@@ -92,6 +98,8 @@ def copiar(origem, destino, html_fn):
             gravar(b, novo); mudou.append(f)
     for pasta in PASTAS:
         for nome in sorted(os.listdir(os.path.join(origem, pasta))):
+            if f"{pasta}/{nome}" in PROTEGIDOS:
+                continue
             a, b = os.path.join(origem, pasta, nome), os.path.join(destino, pasta, nome)
             if os.path.isfile(a) and (not os.path.exists(b) or not filecmp.cmp(a, b, shallow=False)):
                 os.makedirs(os.path.dirname(b), exist_ok=True); shutil.copy2(a, b); mudou.append(f"{pasta}/{nome}")
@@ -115,6 +123,8 @@ def main():
             if ler(a) != novo: tmp.append(f)
         for pasta in PASTAS:
             for nome in sorted(os.listdir(os.path.join(DEV, pasta))):
+                if f"{pasta}/{nome}" in PROTEGIDOS:
+                    continue
                 a, b = os.path.join(RAIZ, pasta, nome), os.path.join(DEV, pasta, nome)
                 if not os.path.exists(a) or not filecmp.cmp(a, b, shallow=False): tmp.append(f"{pasta}/{nome}")
         print("Diferenças dev/ x oficial:", ", ".join(tmp) or "nenhuma")

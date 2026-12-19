@@ -4517,7 +4517,7 @@ function openAudioConfig() {
     log.classList.remove("hidden");
     log.textContent = "Processando…";
     try {
-      const res = await withBusy(btn, () => httpsCallable(getFunctions(app, "southamerica-east1"), "lembretesAudioAgora")({ simular }));
+      const res = await withBusy(btn, () => httpsCallable(getFunctions(app, "southamerica-east1"), "lembretesAudioAgora")({ simular, igrejaId: state.igrejaId }));
       log.textContent = (res.data?.log || []).join("\n") || "Nada a fazer hoje.";
     } catch (err) {
       console.error(err);
@@ -4972,7 +4972,8 @@ document.addEventListener("click", (e) => {
 // Inicialização
 // ---------------------------------------------------------------------
 function init() {
-  document.title = IS_DEV ? `[TESTE] ${APP_NAME}` : APP_NAME;
+  // Oficial: mantém o título do index.html (o app instalado não muda); teste: Escala Sim
+  if (IS_DEV) document.title = `[TESTE] ${APP_NAME}`;
   metroPanel.mount($("#metronome-host"));
   syncThemeColor();
   if (!isConfigured) { renderSetupNeeded(); return; }
