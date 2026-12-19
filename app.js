@@ -2015,6 +2015,13 @@ function createParticipantPicker(host, initial, getDate) {
 // ---------------------------------------------------------------------
 function createSetlistEditor(host, initial) {
   let items = (initial || []).map((x) => ({ ...x }));
+  const songItem = (s) => ({ songId: s.id, title: s.title, artist: s.artist || "", key: s.key || "", bpm: s.bpm || null, cifraUrl: s.cifraUrl || "" });
+
+  // Cadastro de música sem sair da escala: abre por cima e já adiciona
+  function newSong(prefill) {
+    if (!can.createSong()) return;
+    openSongForm(null, { prefill, onSaved: (song) => { items.push(songItem(song)); render(); } });
+  }
 
   function render(focusSearch = false) {
     host.innerHTML = `
@@ -2026,6 +2033,7 @@ function createSetlistEditor(host, initial) {
               <div class="min-w-0 flex-1">
                 <p class="truncate text-sm font-semibold text-slate-900 dark:text-white">${esc(it.title)}</p>
                 <p class="truncate text-xs text-slate-500">${esc(it.artist || (it.songId ? "" : "Música avulsa"))}</p>
+                ${!it.songId && can.createSong() ? `<button type="button" data-register="${i}" class="mt-0.5 inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:underline dark:text-brand-300">${icon("plus", "h-3 w-3")} Cadastrar no repertório</button>` : ""}
               </div>
               <button type="button" data-up="${i}" class="${UI.iconBtn} h-8 w-8" ${i === 0 ? "disabled" : ""} title="Subir">${icon("up", "h-4 w-4")}</button>
               <button type="button" data-down="${i}" class="${UI.iconBtn} h-8 w-8" ${i === items.length - 1 ? "disabled" : ""} title="Descer">${icon("down", "h-4 w-4")}</button>
@@ -2037,13 +2045,14 @@ function createSetlistEditor(host, initial) {
               <a href="${esc(cifraUrlFor(it))}" target="_blank" rel="noopener" class="rounded-lg bg-orange-100 px-2 py-1.5 text-[11px] font-bold text-orange-700 dark:bg-orange-500/15 dark:text-orange-300">Cifra ↗</a>
             </div>
             ${it.songId && songById(it.songId) && (songById(it.songId).youtubeUrl || songById(it.songId).extraUrl) ? `<div class="mt-2 flex flex-wrap gap-1.5 pl-9">${extraLinksHTML(it, { size: "xs" })}</div>` : ""}
-          </div>`).join("") : `<p class="rounded-2xl border-2 border-dashed border-slate-200 p-4 text-center text-sm text-slate-400 dark:border-slate-700">Nenhuma música adicionada. Busque abaixo no repertório.</p>`}
+          </div>`).join("") : `<p class="rounded-2xl border-2 border-dashed border-slate-200 p-4 text-center text-sm text-slate-400 dark:border-slate-700">Nenhuma música adicionada. Busque abaixo no repertório${can.createSong() ? " ou cadastre uma música nova" : ""}.</p>`}
       </div>
       <div class="relative mt-3">
         <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400">${icon("search", "h-4 w-4")}</span>
         <input data-search type="search" autocomplete="off" placeholder="Adicionar música do repertório…" class="${UI.input} pl-10">
         <div data-results class="thin-scroll absolute inset-x-0 top-full z-10 mt-1 hidden max-h-64 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-1 shadow-xl dark:border-slate-700 dark:bg-slate-800"></div>
       </div>
+      ${can.createSong() ? `<button type="button" data-new-song class="mt-2 inline-flex items-center gap-2 rounded-xl px-2 py-1.5 text-sm font-semibold text-brand-600 hover:bg-brand-50 dark:text-brand-300 dark:hover:bg-brand-500/10"><span class="grid h-6 w-6 place-items-center rounded-full bg-brand-100 dark:bg-brand-500/20">${icon("plus", "h-3.5 w-3.5")}</span> Cadastrar música nova no repertório</button>` : ""}
       <datalist id="keysList">${MUSIC_KEYS.map((k) => `<option value="${k}">`).join("")}</datalist>`;
 
     const move = (from, to) => { const [x] = items.splice(from, 1); items.splice(to, 0, x); render(); };
@@ -2052,6 +2061,16 @@ function createSetlistEditor(host, initial) {
     $$("[data-remove]", host).forEach((b) => b.addEventListener("click", () => { items.splice(+b.dataset.remove, 1); render(); }));
     $$("[data-key]", host).forEach((inp) => inp.addEventListener("input", () => (items[+inp.dataset.key].key = inp.value.trim())));
     $$("[data-bpm]", host).forEach((inp) => inp.addEventListener("input", () => (items[+inp.dataset.bpm].bpm = inp.value ? Number(inp.value) : null)));
+    $("[data-new-song]", host)?.addEventListener("click", () => newSong({ title: capitalize($("[data-search]", host).value.trim()) }));
+    // Música avulsa -> cadastra no repertório e liga o item da escala a ela
+    $$("[data-register]", host).forEach((b) => b.addEventListener("click", () => {
+      const i = +b.dataset.register, it = items[i];
+      openSongForm(null, { prefill: { title: it.title, key: it.key || "", bpm: it.bpm || "" }, onSaved: (song) => {
+        if (items[i] !== it) return;
+        items[i] = { ...it, songId: song.id, title: song.title, artist: song.artist || "", cifraUrl: song.cifraUrl || "", key: it.key || song.key || "", bpm: it.bpm || song.bpm || null };
+        render();
+      } });
+    }));
 
     const search = $("[data-search]", host);
     const results = $("[data-results]", host);
@@ -2064,15 +2083,25 @@ function createSetlistEditor(host, initial) {
           <span class="min-w-0 flex-1"><span class="block truncate text-sm font-semibold">${esc(s.title)}</span><span class="block truncate text-xs text-slate-500">${esc(s.artist || "")}</span></span>
           ${keyBadge(s.key)}${bpmBadge(s.bpm)}
         </button>`).join("")
-        + (q ? `<button type="button" data-add-free class="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-semibold text-brand-600 hover:bg-brand-50 dark:text-brand-300 dark:hover:bg-brand-500/10">${icon("plus", "h-4 w-4")} Adicionar "${esc(search.value.trim())}" como música avulsa</button>` : "")
+        + (q && can.createSong() ? `<button type="button" data-create class="flex w-full items-center gap-3 rounded-xl ${found.length ? "mt-1 border-t border-slate-100 dark:border-slate-700" : ""} px-3 py-2.5 text-left hover:bg-brand-50 dark:hover:bg-brand-500/10">
+            <span class="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-brand-600 text-white shadow-sm">${icon("plus", "h-4 w-4")}</span>
+            <span class="min-w-0 flex-1"><span class="block truncate text-sm font-bold text-brand-700 dark:text-brand-200">Cadastrar “${esc(search.value.trim())}” no repertório</span><span class="block text-xs text-slate-500">Abre o cadastro aqui mesmo e já coloca na escala</span></span>
+          </button>` : "")
+        + (q ? `<button type="button" data-add-free class="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-500 hover:bg-slate-50 dark:text-slate-400 dark:hover:bg-slate-700">${icon("plus", "h-3.5 w-3.5")} Só nesta escala, sem cadastrar (música avulsa)</button>` : "")
         + (!found.length && !q ? `<p class="px-3 py-2 text-xs text-slate-400">Repertório vazio.</p>` : "");
       results.classList.remove("hidden");
       $$("[data-add]", results).forEach((b) => b.addEventListener("mousedown", (e) => {
         e.preventDefault();
-        const s = songById(b.dataset.add);
-        items.push({ songId: s.id, title: s.title, artist: s.artist || "", key: s.key || "", bpm: s.bpm || null, cifraUrl: s.cifraUrl || "" });
+        items.push(songItem(songById(b.dataset.add)));
         render(true);
       }));
+      $("[data-create]", results)?.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        const title = search.value.trim();
+        results.classList.add("hidden");
+        search.blur();
+        newSong({ title: capitalize(title) });
+      });
       $("[data-add-free]", results)?.addEventListener("mousedown", (e) => {
         e.preventDefault();
         items.push({ songId: null, title: search.value.trim(), artist: "", key: "", bpm: null, cifraUrl: "" });
@@ -2504,13 +2533,16 @@ routes.repertorio = {
   }
 };
 
-function openSongForm(existing = null) {
-  const s = { title: "", artist: "", key: "", bpm: "", cifraUrl: "", youtubeUrl: "", extraUrl: "", extraLabel: "", tags: [], ...(existing || {}) };
+// opts.prefill: campos já preenchidos (ex.: o nome digitado na busca da escala)
+// opts.onSaved(song): chamado com a música criada, para já usá-la na escala
+function openSongForm(existing = null, opts = {}) {
+  const s = { title: "", artist: "", key: "", bpm: "", cifraUrl: "", youtubeUrl: "", extraUrl: "", extraLabel: "", tags: [], ...(opts.prefill || {}), ...(existing || {}) };
   const tags = new Set(s.tags || []);
   const m = openModal({
     title: existing ? "Editar música" : "Nova música",
     size: "md",
     body: `
+      ${opts.onSaved ? `<p class="mb-4 flex items-start gap-2 rounded-2xl bg-brand-50 px-3 py-2.5 text-xs text-brand-800 dark:bg-brand-500/10 dark:text-brand-200">${icon("music", "h-4 w-4 shrink-0")} <span>A música vai para o <b>repertório</b> e já entra na lista desta escala.</span></p>` : ""}
       <form id="songForm" class="grid gap-4 sm:grid-cols-2" novalidate>
         <div class="sm:col-span-2"><label class="${UI.label}">Nome da música *</label><input name="title" required class="${UI.input}" value="${esc(s.title)}" placeholder="Ex: Grande é o Senhor"></div>
         <div class="sm:col-span-2"><label class="${UI.label}">Cantor / Banda</label><input name="artist" class="${UI.input}" value="${esc(s.artist)}" placeholder="Ex: Bola de Neve Music"></div>
@@ -2534,9 +2566,11 @@ function openSongForm(existing = null) {
           <div class="mt-2 flex gap-2"><input data-newtag class="${UI.input}" placeholder="Outra classificação…"><button type="button" data-addtag class="${UI.secondary} px-3">${icon("plus", "h-4 w-4")}</button></div>
         </div>
       </form>`,
-    footer: `<button class="${UI.secondary}" data-cancel>Cancelar</button><button class="${UI.primary}" data-save>${icon("check", "h-4 w-4")} Salvar</button>`
+    footer: `<button class="${UI.secondary}" data-cancel>Cancelar</button><button class="${UI.primary}" data-save>${icon("check", "h-4 w-4")} ${opts.onSaved ? "Salvar e usar na escala" : "Salvar"}</button>`
   });
   const form = $("#songForm", m.el);
+  // Abrindo com o nome já preenchido, o cursor vai para o próximo campo
+  if (s.title && !existing) setTimeout(() => (window.matchMedia("(min-width: 640px)").matches ? form.artist : null)?.focus(), 60);
   const renderTags = () => {
     const all = [...new Set([...SONG_TAGS, ...tags])];
     $("[data-tags]", m.el).innerHTML = all.map((t) => `<button type="button" data-t="${esc(t)}" class="rounded-full border px-3 py-1.5 text-xs font-semibold transition ${tags.has(t) ? "border-brand-600 bg-brand-600 text-white" : "border-slate-200 text-slate-600 hover:border-brand-300 dark:border-slate-700 dark:text-slate-300"}">${tags.has(t) ? "✓ " : ""}${esc(t)}</button>`).join("");
@@ -2553,6 +2587,10 @@ function openSongForm(existing = null) {
   $("[data-save]", m.el).addEventListener("click", async (e) => {
     const title = form.title.value.trim();
     if (!title) return toast("Informe o nome da música.", "warning");
+    if (!existing) {
+      const twin = state.songs.find((x) => norm(x.title) === norm(title) && norm(x.artist || "") === norm(form.artist.value));
+      if (twin && !(await confirmDialog(`Já existe <b>${esc(twin.title)}</b>${twin.artist ? ` (${esc(twin.artist)})` : ""} no repertório. Cadastrar outra mesmo assim?`, { title: "Música repetida", confirmText: "Cadastrar mesmo assim" }))) return;
+    }
     const cifraUrl = form.cifraUrl.value.trim();
     const youtubeUrl = form.youtubeUrl.value.trim();
     const extraUrl = form.extraUrl.value.trim();
@@ -2567,12 +2605,14 @@ function openSongForm(existing = null) {
       tags: [...tags], updatedAt: serverTimestamp()
     };
     try {
+      let newId = null;
       await withBusy(e.currentTarget, async () => {
         if (existing) await updateDoc(doc(db, "songs", existing.id), data);
-        else await addDoc(collection(db, "songs"), { ...data, createdBy: myId(), createdByName: state.profile.name, createdAt: serverTimestamp() });
+        else newId = (await addDoc(collection(db, "songs"), { ...data, createdBy: myId(), createdByName: state.profile.name, createdAt: serverTimestamp() })).id;
       });
-      toast(existing ? "Música atualizada!" : "Música adicionada ao repertório! 🎶");
+      toast(existing ? "Música atualizada!" : opts.onSaved ? "Música cadastrada e adicionada à escala! 🎶" : "Música adicionada ao repertório! 🎶");
       m.close();
+      if (newId) opts.onSaved?.({ id: newId, ...data });
     } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
   });
 }
