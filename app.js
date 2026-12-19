@@ -10,7 +10,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
   collection, doc, getDoc, getDocs, onSnapshot, addDoc as fsAddDoc, setDoc as fsSetDoc, updateDoc as fsUpdateDoc, deleteDoc as fsDeleteDoc,
-  runTransaction, serverTimestamp, writeBatch as fsWriteBatch, query, orderBy, limitToLast, increment, deleteField, where, Timestamp
+  runTransaction, serverTimestamp, writeBatch as fsWriteBatch, query, orderBy, limitToLast, increment, deleteField, where, Timestamp, collectionGroup
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-functions.js";
 import { Metronome, MetronomePanel } from "./metronome.js";
@@ -253,6 +253,7 @@ const can = {
 // Ícones (SVG inline - estilo Heroicons outline)
 // ---------------------------------------------------------------------
 const ICONS = {
+  shield: "M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z",
   home: "m2.25 12 8.954-8.955a1.126 1.126 0 0 1 1.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75M8.25 21h8.25",
   agenda: "M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 0 1 2.25-2.25h13.5A2.25 2.25 0 0 1 21 7.5v11.25m-18 0A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75m-18 0v-7.5A2.25 2.25 0 0 1 5.25 9h13.5A2.25 2.25 0 0 1 21 11.25v7.5m-9-6h.008v.008H12v-.008ZM12 15h.008v.008H12V15Zm0 2.25h.008v.008H12v-.008ZM9.75 15h.008v.008H9.75V15Zm0 2.25h.008v.008H9.75v-.008ZM7.5 15h.008v.008H7.5V15Zm0 2.25h.008v.008H7.5v-.008Zm6.75-4.5h.008v.008h-.008v-.008Zm0 2.25h.008v.008h-.008V15Zm0 2.25h.008v.008h-.008v-.008Zm2.25-4.5h.008v.008H16.5v-.008Zm0 2.25h.008v.008H16.5V15Z",
   calendar: "M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 0 1 2.25-2.25h13.5A2.25 2.25 0 0 1 21 7.5v11.25m-18 0A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75m-18 0v-7.5A2.25 2.25 0 0 1 5.25 9h13.5A2.25 2.25 0 0 1 21 11.25v7.5",
@@ -1332,7 +1333,8 @@ function navItems() {
     { route: "membros", label: "Membros", icon: "users" },
     can.viewReports() && { route: "relatorios", label: "Relatórios", icon: "chart" },
     isAdmin() && { route: "plano", label: "Plano", icon: "check" },
-    { route: "perfil", label: "Meu perfil", icon: "user" }
+    { route: "perfil", label: "Meu perfil", icon: "user" },
+    state.dono && { route: "plataforma", label: "Painel do dono", icon: "shield" }
   ].filter(Boolean);
 }
 
@@ -1398,7 +1400,7 @@ function renderShell() {
 }
 
 function highlightNav(route) {
-  const more = ["audio", "agenda", "membros", "indisponibilidade", "relatorios", "perfil"];
+  const more = ["audio", "agenda", "membros", "indisponibilidade", "relatorios", "perfil", "plano", "plataforma"];
   $$(".nav-link").forEach((a) => {
     const active = a.dataset.nav === route || (route === "escala" && a.dataset.nav === "escalas");
     if (a.closest(".bottom-nav")) {
@@ -1425,7 +1427,8 @@ function openMoreMenu() {
     { route: "membros", label: "Membros", icon: "users", desc: "Equipe do ministério" },
     can.viewReports() && { route: "relatorios", label: "Relatórios", icon: "chart", desc: "Músicas mais tocadas" },
     isAdmin() && { route: "plano", label: "Plano", icon: "check", desc: "Usuários e assinatura do ministério" },
-    { route: "perfil", label: "Meu perfil", icon: "user", desc: "Seus dados e funções" }
+    { route: "perfil", label: "Meu perfil", icon: "user", desc: "Seus dados e funções" },
+    state.dono && { route: "plataforma", label: "Painel do dono", icon: "shield", desc: "Todos os ministérios, pessoas e planos" }
   ].filter(Boolean);
   const m = openModal({
     title: "Menu",
@@ -1592,6 +1595,300 @@ const planoRoute = {
   refresh(el) { this.render(el); }
 };
 
+// ---------------------------------------------------------------------
+// PAINEL DO DONO (plataforma Escala Sim): todos os ministérios, pessoas e
+// planos. Só aparece para quem está em plataforma/config.admins (criado
+// pelo Console do Firebase). As regras do Firestore garantem o acesso.
+// ---------------------------------------------------------------------
+async function checkDono(user) {
+  let dono = false;
+  try {
+    if (!DEMO || IS_DEV) {
+      const snap = await getDoc(doc(db, "plataforma", "config"));
+      dono = snap.exists() && (snap.data().admins || []).includes(user.uid);
+    }
+  } catch { dono = false; }
+  if (state.authUser?.uid !== user.uid || state.dono === dono) return;
+  state.dono = dono;
+  if (state.shellRendered) { renderShell(); router(); }
+}
+
+const PLAT_FILTROS = [
+  ["todos", "Todos"], ["teste", "Em teste"], ["carencia", "Carência"], ["gratis", "Grátis"],
+  ["ativa", "Ativos"], ["bloqueada", "Bloqueados"], ["acima", "Acima do limite"]
+];
+const PLAT_STATUS = {
+  teste: { label: "Teste", cls: "bg-brand-100 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300" },
+  carencia: { label: "Carência", cls: "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300" },
+  gratis: { label: "Grátis", cls: "bg-slate-100 text-slate-600 dark:bg-slate-700/60 dark:text-slate-300" },
+  ativa: { label: "Ativo", cls: "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300" },
+  bloqueada: { label: "Bloqueado", cls: "bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300" }
+};
+const tsMs = (v) => (v?.toMillis ? v.toMillis() : v ? Date.parse(v) || 0 : 0);
+const fmtDia = (ms) => (ms ? new Date(ms).toLocaleDateString("pt-BR") : "—");
+
+async function loadPlataforma() {
+  const [igs, mems] = await Promise.all([getDocs(collection(db, "igrejas")), getDocs(collectionGroup(db, "membros"))]);
+  const membros = [];
+  mems.forEach((d) => {
+    const parts = d.ref.path.split("/");
+    if (parts[0] !== "igrejas" || parts.length !== 4) return;
+    membros.push({ uid: d.id, igrejaId: parts[1], ...d.data() });
+  });
+  const igrejas = [];
+  igs.forEach((d) => {
+    const ig = { id: d.id, ...d.data() };
+    const ms = membros.filter((m) => m.igrejaId === ig.id);
+    ig.ativos = ms.filter((m) => isApproved(m) && m.active !== false).length;
+    ig.pendentes = ms.filter((m) => m.status === "pending").length;
+    ig.total = ms.length;
+    ig.pl = igrejaPlano(ig);
+    ig.limite = limiteUsuarios(ig);
+    ig.acima = ig.ativos > ig.limite;
+    ig.criador = ms.find((m) => m.uid === ig.criadoPor) || null;
+    igrejas.push(ig);
+  });
+  igrejas.sort((a, b) => tsMs(b.criadoEm) - tsMs(a.criadoEm));
+  state.plat = { ...state.plat, igrejas, membros, loaded: true, erro: "" };
+}
+
+function platStatusBadge(ig) {
+  const s = PLAT_STATUS[ig.pl.status] || PLAT_STATUS.gratis;
+  const extra = ig.pl.status === "teste" && ig.pl.dias != null ? ` · ${ig.pl.dias}d`
+    : ig.pl.status === "carencia" ? ` · ${ig.pl.dias}d`
+    : ig.pl.status === "ativa" ? ` · ${ig.limite === Infinity ? "sem limite" : `até ${ig.limite}`}` : "";
+  return `<span class="${UI.chip} ${s.cls}">${s.label}${extra}</span>`;
+}
+
+function platFiltrar(igrejas, filtro, busca) {
+  const q = norm(busca || "");
+  return igrejas.filter((ig) => {
+    if (filtro === "acima" ? !ig.acima : filtro !== "todos" && ig.pl.status !== filtro) return false;
+    if (!q) return true;
+    return [ig.nome, ig.cidade, ig.uf, ig.codigo, ig.criador?.name, ig.criador?.email].some((v) => norm(v || "").includes(q));
+  });
+}
+
+const plataformaRoute = {
+  render(el) {
+    state.plat ||= { tab: "ministerios", filtro: "todos", busca: "", buscaPessoa: "", loaded: false };
+    el.innerHTML = `
+      ${pageHeader("Painel do Escala Sim", "Todos os ministérios e pessoas · só o dono vê esta página", `<button data-plat-reload class="${UI.secondary}">↻ Atualizar</button>`)}
+      <div data-plat-body>${loadingBlock()}</div>`;
+    $("[data-plat-reload]", el).addEventListener("click", () => this.load(el));
+    if (state.plat.loaded) this.draw(el); else this.load(el);
+  },
+  async load(el) {
+    const body = $("[data-plat-body]", el);
+    if (body) body.innerHTML = loadingBlock();
+    try { await loadPlataforma(); }
+    catch (e) { console.error(e); state.plat.erro = firebaseErrorMessage(e); }
+    if (state.currentView?.render === this.render) this.draw(el);
+  },
+  draw(el) {
+    const body = $("[data-plat-body]", el);
+    if (!body) return;
+    const P = state.plat;
+    if (P.erro) { body.innerHTML = emptyState("⚠️", "Não foi possível carregar o painel", esc(P.erro)); return; }
+    const igs = P.igrejas;
+    const pessoas = new Set(P.membros.filter((m) => isApproved(m) && m.active !== false).map((m) => m.uid));
+    const semana = Date.now() - 7 * 864e5;
+    const cnt = (st) => igs.filter((i) => i.pl.status === st).length;
+    const receita = igs.filter((i) => i.pl.status === "ativa" && i.limite !== Infinity).reduce((s, i) => s + (faixaPara(i.limite)?.preco || 0), 0);
+    const stat = (n, label, sub = "") => `
+      <div class="${UI.card} p-4">
+        <p class="text-2xl font-extrabold text-slate-900 dark:text-white">${n}</p>
+        <p class="text-xs font-semibold text-slate-500">${label}</p>
+        ${sub ? `<p class="mt-0.5 text-[11px] text-slate-400">${sub}</p>` : ""}
+      </div>`;
+    body.innerHTML = `
+      <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        ${stat(igs.length, "Ministérios", (() => { const n = igs.filter((i) => tsMs(i.criadoEm) > semana).length; return `${n} novo${n === 1 ? "" : "s"} em 7 dias`; })())}
+        ${stat(pessoas.size, "Pessoas ativas", `${P.membros.filter((m) => m.status === "pending").length} pedidos pendentes`)}
+        ${stat(cnt("teste"), "Em teste")}
+        ${stat(cnt("carencia") + igs.filter((i) => i.acima).length, "Precisam de atenção", "carência ou acima do limite")}
+        ${stat(cnt("ativa"), "Ativos", `${cnt("bloqueada")} bloqueado${cnt("bloqueada") === 1 ? "" : "s"}`)}
+        ${stat(brl(receita) === "Grátis" ? "R$ 0" : brl(receita), "Receita/mês", "faixas ativas (sem os ilimitados)")}
+      </div>
+      <div class="mt-6 flex gap-2">
+        <button data-plat-tab="ministerios" class="${UI.pill(P.tab === "ministerios")}">⛪ Ministérios</button>
+        <button data-plat-tab="pessoas" class="${UI.pill(P.tab === "pessoas")}">👥 Pessoas</button>
+      </div>
+      <div data-plat-tab-body class="mt-4"></div>`;
+    $$("[data-plat-tab]", body).forEach((b) => b.addEventListener("click", () => { P.tab = b.dataset.platTab; this.draw(el); }));
+    const tb = $("[data-plat-tab-body]", body);
+    if (P.tab === "pessoas") this.drawPessoas(tb); else this.drawMinisterios(tb);
+  },
+  drawMinisterios(tb) {
+    const P = state.plat;
+    tb.innerHTML = `
+      <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
+        <input data-plat-q type="search" class="${UI.input} sm:max-w-xs" placeholder="Buscar nome, cidade, código, admin…" value="${esc(P.busca)}">
+        <div class="thin-scroll flex gap-2 overflow-x-auto pb-1">${PLAT_FILTROS.map(([k, l]) => {
+          const n = k === "todos" ? P.igrejas.length : k === "acima" ? P.igrejas.filter((i) => i.acima).length : P.igrejas.filter((i) => i.pl.status === k).length;
+          return `<button data-plat-f="${k}" class="${UI.pill(P.filtro === k)} px-3 py-1.5 text-xs">${l} <span class="opacity-60">${n}</span></button>`;
+        }).join("")}</div>
+      </div>
+      <div data-plat-list class="mt-4 space-y-2"></div>`;
+    const list = $("[data-plat-list]", tb);
+    const draw = () => {
+      const rows = platFiltrar(P.igrejas, P.filtro, P.busca);
+      list.innerHTML = rows.length ? rows.map((ig) => `
+        <button data-plat-ig="${esc(ig.id)}" class="${UI.card} flex w-full items-center gap-3 p-3 text-left transition hover:border-brand-300 dark:hover:border-brand-500/40">
+          ${logoMark("h-11 w-11 shrink-0", ig.logo || undefined)}
+          <span class="min-w-0 flex-1">
+            <span class="flex flex-wrap items-center gap-2"><span class="truncate text-sm font-bold text-slate-900 dark:text-white">${esc(ig.nome)}</span>${platStatusBadge(ig)}${ig.acima ? `<span class="${UI.chip} bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">⚠️ acima do limite</span>` : ""}</span>
+            <span class="mt-0.5 block truncate text-xs text-slate-500">${esc([ig.cidade, ig.uf].filter(Boolean).join("/") || "—")} · ${esc(ig.codigo || "")} · criado em ${fmtDia(tsMs(ig.criadoEm))}${ig.criador ? ` por ${esc(ig.criador.name || ig.criador.email || "")}` : ""}</span>
+          </span>
+          <span class="text-right">
+            <span class="block text-lg font-extrabold leading-none text-slate-900 dark:text-white">${ig.ativos}</span>
+            <span class="block text-[11px] text-slate-500">ativos${ig.pendentes ? ` · <b class="text-amber-600">${ig.pendentes} pend.</b>` : ""}</span>
+          </span>
+          ${icon("chevron", "h-4 w-4 shrink-0 text-slate-400")}
+        </button>`).join("") : emptyState("🔎", "Nenhum ministério encontrado", "Mude a busca ou o filtro.");
+      $$("[data-plat-ig]", list).forEach((b) => b.addEventListener("click", () => openPlatIgreja(b.dataset.platIg)));
+    };
+    $("[data-plat-q]", tb).addEventListener("input", (e) => { P.busca = e.target.value; draw(); });
+    $$("[data-plat-f]", tb).forEach((b) => b.addEventListener("click", () => { P.filtro = b.dataset.platF; this.drawMinisterios(tb); }));
+    draw();
+  },
+  drawPessoas(tb) {
+    const P = state.plat;
+    const igNome = Object.fromEntries(P.igrejas.map((i) => [i.id, i.nome]));
+    const porPessoa = new Map();
+    for (const m of P.membros) {
+      const k = m.uid;
+      if (!porPessoa.has(k)) porPessoa.set(k, { uid: m.uid, name: m.name, email: m.email, phone: m.phone, igs: [] });
+      porPessoa.get(k).igs.push(m);
+    }
+    const pessoas = [...porPessoa.values()].sort((a, b) => (a.name || "").localeCompare(b.name || "", "pt-BR"));
+    tb.innerHTML = `
+      <input data-plat-qp type="search" class="${UI.input} sm:max-w-sm" placeholder="Buscar pessoa por nome, e-mail ou telefone…" value="${esc(P.buscaPessoa)}">
+      <p data-plat-count class="mt-2 text-xs text-slate-500"></p>
+      <div data-plat-people class="mt-3 space-y-2"></div>`;
+    const list = $("[data-plat-people]", tb);
+    const draw = () => {
+      const q = norm(P.buscaPessoa || "");
+      const rows = q ? pessoas.filter((p) => [p.name, p.email, p.phone].some((v) => norm(v || "").includes(q))) : pessoas;
+      $("[data-plat-count]", tb).textContent = `${rows.length} pessoa${rows.length === 1 ? "" : "s"}${rows.length > 100 ? " · mostrando as 100 primeiras" : ""}`;
+      list.innerHTML = rows.length ? rows.slice(0, 100).map((p) => `
+        <div class="${UI.card} flex items-start gap-3 p-3">
+          ${avatar({ id: p.uid, name: p.name })}
+          <div class="min-w-0 flex-1">
+            <p class="truncate text-sm font-bold text-slate-900 dark:text-white">${esc(p.name || "(sem nome)")}</p>
+            <p class="truncate text-xs text-slate-500">${esc(p.email || "")}${p.phone ? ` · ${esc(p.phone)}` : ""}</p>
+            <div class="mt-1.5 flex flex-wrap gap-1.5">${p.igs.map((m) => `
+              <button data-plat-ig="${esc(m.igrejaId)}" class="${UI.chip} bg-slate-100 text-slate-700 hover:bg-brand-50 hover:text-brand-700 dark:bg-slate-800 dark:text-slate-200">
+                ${esc(igNome[m.igrejaId] || m.igrejaId)} · ${ROLES[m.role]?.label || "User"}${m.status === "pending" ? " · ⏳ pendente" : m.active === false ? " · desativado" : m.status === "rejected" ? " · recusado" : ""}
+              </button>`).join("")}</div>
+          </div>
+        </div>`).join("") : emptyState("🔎", "Ninguém encontrado");
+      $$("[data-plat-ig]", list).forEach((b) => b.addEventListener("click", () => openPlatIgreja(b.dataset.platIg)));
+    };
+    $("[data-plat-qp]", tb).addEventListener("input", (e) => { P.buscaPessoa = e.target.value; draw(); });
+    draw();
+  },
+  refresh() {}
+};
+
+/** Detalhes de um ministério no painel do dono: dados, equipe e ações de plano. */
+function openPlatIgreja(id) {
+  const ig = state.plat?.igrejas.find((i) => i.id === id);
+  if (!ig) return;
+  const ms = state.plat.membros.filter((m) => m.igrejaId === id)
+    .sort((a, b) => (a.role === "admin" ? -1 : 0) - (b.role === "admin" ? -1 : 0) || (a.name || "").localeCompare(b.name || "", "pt-BR"));
+  const admins = ms.filter((m) => m.role === "admin" && m.email);
+  const testeAte = tsMs(ig.plano?.testeAte);
+  const statusTxt = ig.pl.status === "teste" ? `Teste grátis até ${fmtDia(testeAte)} (${ig.pl.dias} dia${ig.pl.dias === 1 ? "" : "s"})`
+    : ig.pl.status === "carencia" ? `Carência: teste acabou em ${fmtDia(testeAte)}; ${ig.pl.dias} dia${ig.pl.dias === 1 ? "" : "s"} para assinar`
+    : ig.pl.status === "gratis" ? `Plano grátis (até ${FAIXAS[0].ate} usuários)${ig.acima ? " · somente leitura por estar acima do limite" : ""}`
+    : ig.pl.status === "ativa" ? `Ativo · ${ig.limite === Infinity ? "sem limite de usuários" : `${faixaLabel(faixaPara(ig.limite))} · ${brl(faixaPara(ig.limite).preco)}/mês`}`
+    : "Bloqueado (somente leitura)";
+  const info = (k, v) => `<div><p class="text-[11px] font-semibold uppercase tracking-wide text-slate-400">${k}</p><p class="text-sm font-semibold text-slate-800 dark:text-slate-100">${v}</p></div>`;
+  const act = (key, label, cls = UI.secondary) => `<button data-plat-act="${key}" class="${cls} px-3 py-2 text-xs">${label}</button>`;
+  const m = openModal({
+    title: esc(ig.nome),
+    size: "lg",
+    body: `
+      <div class="space-y-5">
+        <div class="flex flex-wrap items-center gap-2">${platStatusBadge(ig)}<span class="text-sm text-slate-600 dark:text-slate-300">${esc(statusTxt)}</span></div>
+        <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          ${info("Código", `<span class="font-mono">${esc(ig.codigo || "—")}</span>`)}
+          ${info("Cidade", esc([ig.cidade, ig.uf].filter(Boolean).join("/") || "—"))}
+          ${info("Criado em", fmtDia(tsMs(ig.criadoEm)))}
+          ${info("Usuários ativos", `${ig.ativos}${ig.limite === Infinity ? "" : ` / ${ig.limite}`}${ig.pendentes ? ` <span class="text-amber-600">(+${ig.pendentes} pend.)</span>` : ""}`)}
+        </div>
+        ${admins.length ? `<div class="flex flex-wrap gap-2">${admins.map((a) => `<a href="mailto:${esc(a.email)}?subject=${encodeURIComponent(`Escala Sim - ${ig.nome}`)}" class="${UI.ghost} px-3 py-1.5 text-xs">✉️ ${esc(a.name || a.email)}</a>`).join("")}${admins.filter((a) => a.phone).map((a) => `<a href="https://wa.me/55${esc(String(a.phone).replace(/\D/g, ""))}" target="_blank" rel="noopener" class="${UI.ghost} px-3 py-1.5 text-xs">💬 WhatsApp ${esc(firstName(a.name || ""))}</a>`).join("")}</div>` : ""}
+
+        <section class="rounded-2xl bg-slate-50 p-4 dark:bg-slate-800/60">
+          <p class="text-xs font-bold uppercase tracking-wider text-slate-400">Plano</p>
+          <p class="mt-2 text-xs font-semibold text-slate-500">Teste grátis (sem limite de usuários)</p>
+          <div class="mt-1.5 flex flex-wrap gap-2">${act("teste7", "+7 dias")}${act("teste15", "+15 dias")}${act("teste30", "+30 dias")}</div>
+          <p class="mt-3 text-xs font-semibold text-slate-500">Ativar assinatura (pagamento confirmado)</p>
+          <div class="mt-1.5 flex flex-wrap gap-2">${FAIXAS.slice(1).map((f) => act(`ativa${f.ate === Infinity ? "" : f.ate}`, `${faixaLabel(f)} · ${brl(f.preco)}`, UI.primary)).join("")}</div>
+          <p class="mt-3 text-xs font-semibold text-slate-500">Outros</p>
+          <div class="mt-1.5 flex flex-wrap gap-2">
+            ${act("gratis", `Plano grátis (até ${FAIXAS[0].ate})`)}
+            ${ig.pl.status === "bloqueada" ? "" : act("bloquear", "🔒 Bloquear", UI.danger)}
+          </div>
+          <p class="mt-3 text-[11px] text-slate-400">"26 ou mais" ativa sem limite de usuários (como a BDN). Bloquear deixa o ministério somente leitura; nenhum dado é apagado.</p>
+        </section>
+
+        <section>
+          <p class="text-xs font-bold uppercase tracking-wider text-slate-400">Equipe (${ms.length})</p>
+          <ul class="mt-2 divide-y divide-slate-100 dark:divide-slate-800">${ms.map((p) => `
+            <li class="flex items-center gap-3 py-2">
+              ${avatar({ id: p.uid, name: p.name }, "h-8 w-8 text-[10px]")}
+              <span class="min-w-0 flex-1"><span class="block truncate text-sm font-semibold text-slate-800 dark:text-slate-100">${esc(p.name || "(sem nome)")}${p.uid === ig.criadoPor ? ` <span class="text-[11px] font-normal text-slate-400">· criou o ministério</span>` : ""}</span><span class="block truncate text-xs text-slate-500">${esc(p.email || "")}</span></span>
+              ${roleBadge(p.role)}
+              ${p.status === "pending" ? `<span class="${UI.chip} bg-amber-100 text-amber-800">pendente</span>` : p.active === false ? `<span class="${UI.chip} bg-slate-200 text-slate-600">desativado</span>` : p.status === "rejected" ? `<span class="${UI.chip} bg-rose-100 text-rose-700">recusado</span>` : ""}
+            </li>`).join("") || `<li class="py-2 text-sm text-slate-500">Sem membros.</li>`}</ul>
+        </section>
+      </div>`
+  });
+  $$("[data-plat-act]", m.el).forEach((b) => b.addEventListener("click", async () => {
+    const a = b.dataset.platAct;
+    const DAY = 864e5;
+    let plano, txt;
+    if (a.startsWith("teste")) {
+      const n = Number(a.slice(5));
+      const base = Math.max(Date.now(), ig.pl.status === "teste" ? testeAte : 0);
+      const ate = base + n * DAY;
+      plano = { status: "teste", testeAte: Timestamp.fromMillis(ate) };
+      txt = `Dar <b>+${n} dias</b> de teste grátis para <b>${esc(ig.nome)}</b>?<br>O teste vai até <b>${fmtDia(ate)}</b>, sem limite de usuários.`;
+    } else if (a.startsWith("ativa")) {
+      const lim = Number(a.slice(5)) || null;
+      plano = lim ? { status: "ativa", limite: lim } : { status: "ativa" };
+      const f = faixaPara(lim || Infinity);
+      txt = `Ativar <b>${esc(ig.nome)}</b> na faixa <b>${faixaLabel(f)}</b> (${brl(f.preco)}/mês)?<br>Use depois de confirmar o pagamento.${lim && ig.ativos > lim ? `<br><br>⚠️ Hoje eles têm <b>${ig.ativos}</b> usuários ativos, acima dessa faixa: novas aprovações ficam pausadas.` : ""}`;
+    } else if (a === "gratis") {
+      plano = { status: "teste", testeAte: Timestamp.fromMillis(Date.now() - (CARENCIA_DIAS + 1) * DAY) };
+      txt = `Colocar <b>${esc(ig.nome)}</b> no <b>plano grátis</b> (até ${FAIXAS[0].ate} usuários)?${ig.ativos > FAIXAS[0].ate ? `<br><br>⚠️ Eles têm <b>${ig.ativos}</b> usuários ativos: o ministério fica <b>somente leitura</b> até assinar ou desativar membros.` : ""}`;
+    } else if (a === "bloquear") {
+      plano = { status: "bloqueada" };
+      txt = `Bloquear <b>${esc(ig.nome)}</b>?<br>Todos continuam vendo os dados, mas ninguém consegue criar ou editar nada até você liberar de novo.`;
+    }
+    if (!plano || !(await confirmDialog(txt, { title: "Alterar plano", confirmText: a === "bloquear" ? "Bloquear" : "Confirmar", danger: a === "bloquear" }))) return;
+    b.disabled = true;
+    try {
+      await fsUpdateDoc(doc(db, "igrejas", id), { plano, planoAlteradoEm: serverTimestamp() });
+      ig.plano = plano;
+      ig.pl = igrejaPlano(ig);
+      ig.limite = limiteUsuarios(ig);
+      ig.acima = ig.ativos > ig.limite;
+      toast("Plano atualizado.", "success");
+      m.close();
+      const view = $("#view");
+      if (view && state.currentView?.render === plataformaRoute.render) plataformaRoute.draw(view);
+      openPlatIgreja(id);
+    } catch (e) {
+      console.error(e);
+      toast(firebaseErrorMessage(e), "error");
+      b.disabled = false;
+    }
+  }));
+}
+
 /** Reduz a imagem escolhida para um quadrado pequeno (cabe no documento da igreja). */
 function resizeLogo(file, size = 256) {
   return new Promise((resolve, reject) => {
@@ -1704,13 +2001,14 @@ function openIgrejasMenu() {
 // ---------------------------------------------------------------------
 // Roteador (hash)
 // ---------------------------------------------------------------------
-const routes = { plano: planoRoute };
+const routes = { plano: planoRoute, plataforma: plataformaRoute };
 function router() {
   if (!state.shellRendered) return;
   const [, route = "dashboard", param] = (location.hash || "#/dashboard").split("/");
   const view = routes[route] || routes.dashboard;
   if (route === "relatorios" && !can.viewReports()) { location.hash = "#/dashboard"; return; }
   if (route === "plano" && !isAdmin()) { location.hash = "#/dashboard"; return; }
+  if (route === "plataforma" && !state.dono) { location.hash = "#/dashboard"; return; }
   state.currentView?.leave?.();
   state.currentView = { ...view, param };
   const el = $("#view");
@@ -5031,11 +5329,12 @@ function init() {
     stopAccount();
     stopSubscriptions();
     resetState();
-    Object.assign(state, { authUser: user, igrejaId: null, conta: null, minhasIgrejas: [], invitesChecked: false });
+    Object.assign(state, { authUser: user, igrejaId: null, conta: null, minhasIgrejas: [], invitesChecked: false, dono: false, plat: null });
     if (!user) { renderLogin("login"); return; }
     $("#app").innerHTML = `<div class="flex min-h-screen items-center justify-center">${loadingBlock()}</div>`;
     if (state.pendingProfile) saveContaPerfil(user, state.pendingProfile).catch(() => {});
     startAccount(user);
+    checkDono(user);
   });
 }
 

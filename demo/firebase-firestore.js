@@ -34,7 +34,8 @@ export const orderBy = (field, dir = "asc") => ({ kind: "orderBy", field, dir })
 export const limitToLast = (n) => ({ kind: "limitToLast", n });
 export const limit = (n) => ({ kind: "limit", n });
 export const where = (field, op, value) => ({ kind: "where", field, op, value });
-export function query(ref, ...cons) { return { type: "query", path: ref.path, cons }; }
+export function query(ref, ...cons) { return { type: "query", path: ref.path, group: ref.group, cons }; }
+export function collectionGroup(base, id) { return { type: "collection", path: "", group: id, id }; }
 
 // --- Leitura -----------------------------------------------------------
 function docSnap(path) {
@@ -47,7 +48,9 @@ const cmp = (a, b) => {
 };
 function runQuery(q) {
   const depth = q.path.split("/").length + 1;
-  let paths = [...store.keys()].filter((k) => k.startsWith(q.path + "/") && k.split("/").length === depth);
+  let paths = q.group
+    ? [...store.keys()].filter((k) => { const p = k.split("/"); return p.length % 2 === 0 && p[p.length - 2] === q.group; })
+    : [...store.keys()].filter((k) => k.startsWith(q.path + "/") && k.split("/").length === depth);
   let rows = paths.map((p) => ({ p, d: store.get(p) }));
   for (const c of q.cons || []) {
     if (c.kind === "where") rows = rows.filter((r) => {
@@ -66,7 +69,7 @@ function runQuery(q) {
   const docs = rows.map((r) => docSnap(r.p));
   return { docs, size: docs.length, empty: !docs.length, forEach: (fn) => docs.forEach(fn) };
 }
-const snapOf = (ref) => (ref.type === "document" ? docSnap(ref.path) : runQuery(ref.type === "query" ? ref : { path: ref.path, cons: [] }));
+const snapOf = (ref) => (ref.type === "document" ? docSnap(ref.path) : runQuery(ref.type === "query" ? ref : { path: ref.path, group: ref.group, cons: [] }));
 
 export async function getDoc(ref) { return docSnap(ref.path); }
 export async function getDocs(ref) { return snapOf(ref); }
