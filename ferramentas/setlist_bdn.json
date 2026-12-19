@@ -2,721 +2,923 @@
  {
   "title": "1000 Graus",
   "artist": "Renascer Praise",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/renascer-praise/1000-graus/?instrument=keyboard"
+  "key": "C",
+  "cifraUrl": "https://www.cifraclub.com.br/renascer-praise/1000-graus/?instrument=keyboard",
+  "bpm": 152,
+  "youtubeUrl": "https://www.youtube.com/watch?v=QTC7_DVENZA"
  },
  {
   "title": "500 Graus",
   "artist": "Cassiane",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/cassiane/500-graus/?instrument=keyboard"
+  "key": "Fm",
+  "cifraUrl": "https://www.cifraclub.com.br/cassiane/500-graus/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=XCHmSkoRW0I"
  },
  {
   "title": "A Bênção",
   "artist": "Gabriel Guedes",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/gabriel-guedes/a-bencao/?instrument=keyboard"
+  "key": "Bb",
+  "cifraUrl": "https://www.cifraclub.com.br/gabriel-guedes/a-bencao/?instrument=keyboard",
+  "bpm": 70,
+  "youtubeUrl": "https://www.youtube.com/watch?v=v8gaG2ed01I"
  },
  {
   "title": "A Boa Parte",
   "artist": "FHOP",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/florianopolis-house-of-prayer/a-boa-parte/?instrument=keyboard"
+  "key": "E",
+  "cifraUrl": "https://www.cifraclub.com.br/florianopolis-house-of-prayer/a-boa-parte/?instrument=keyboard",
+  "bpm": 73,
+  "youtubeUrl": "https://www.youtube.com/watch?v=dlGOiuxSzVw"
  },
  {
   "title": "A Casa É Sua",
   "artist": "Casa Worship",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/casa-worship/a-casa-e-sua/?instrument=keyboard"
+  "key": "Ab",
+  "cifraUrl": "https://www.cifraclub.com.br/casa-worship/a-casa-e-sua/?instrument=keyboard",
+  "bpm": 68,
+  "youtubeUrl": "https://www.youtube.com/watch?v=5QHF5OQeFOs"
  },
  {
   "title": "A Ele a Glória",
   "artist": "Diante do Trono",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/diante-do-trono/a-ele-gloria/?instrument=keyboard"
+  "key": "Em",
+  "cifraUrl": "https://www.cifraclub.com.br/diante-do-trono/a-ele-gloria/?instrument=keyboard",
+  "bpm": 75,
+  "youtubeUrl": "https://www.youtube.com/watch?v=Q_MerFW9qA4"
  },
  {
   "title": "A Essência da Adoração",
   "artist": "David Quinlan",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/david-quinlan/essencia-da-adoracao/?instrument=keyboard"
+  "key": "E",
+  "cifraUrl": "https://www.cifraclub.com.br/david-quinlan/essencia-da-adoracao/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=I7cpc8PXNao"
  },
  {
   "title": "Aba",
   "artist": "Laura Souguellis",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/laura-souguellis/abba/?instrument=keyboard"
+  "key": "C",
+  "cifraUrl": "https://www.cifraclub.com.br/laura-souguellis/abba/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=nBflm0gIKc0"
  },
  {
   "title": "Abra Os Olhos do Meu Coração",
   "artist": "David Quinlan",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/david-quinlan/abra-os-olhos-do-meu-coracao/?instrument=keyboard"
+  "key": "E",
+  "cifraUrl": "https://www.cifraclub.com.br/david-quinlan/abra-os-olhos-do-meu-coracao/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=SwdKeD9POs8"
  },
  {
   "title": "Aclame Ao Senhor",
   "artist": "Diante do Trono",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/diante-do-trono/aclame-ao-senhor/?instrument=keyboard"
+  "key": "A",
+  "cifraUrl": "https://www.cifraclub.com.br/diante-do-trono/aclame-ao-senhor/?instrument=keyboard",
+  "bpm": 70,
+  "youtubeUrl": "https://www.youtube.com/watch?v=zXWlVWR_9JY"
  },
  {
   "title": "Agnus Dei",
   "artist": "David Quinlan",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/david-quinlan/agnus-dei/?instrument=keyboard"
+  "key": "C",
+  "cifraUrl": "https://www.cifraclub.com.br/david-quinlan/agnus-dei/?instrument=keyboard",
+  "bpm": 71,
+  "youtubeUrl": "https://www.youtube.com/watch?v=csIeNzdl0E0"
  },
  {
   "title": "Águas Profundas",
   "artist": "David Quinlan",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/david-quinlan/aguas-profundas/?instrument=keyboard"
+  "key": "Am",
+  "cifraUrl": "https://www.cifraclub.com.br/david-quinlan/aguas-profundas/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=IN2nC_Wm5Fc"
  },
  {
   "title": "Ah, Jesus / Coração Igual Ao Teu",
   "artist": "Julliany Souza",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/julliany-souza/ah-jesus-coracao-igual-ao-teu-2-2/?instrument=keyboard"
+  "key": "G",
+  "cifraUrl": "https://www.cifraclub.com.br/julliany-souza/ah-jesus-coracao-igual-ao-teu-2-2/?instrument=keyboard",
+  "bpm": 64,
+  "youtubeUrl": "https://www.youtube.com/watch?v=ldK43s9UyQI"
  },
  {
   "title": "Ao Único",
   "artist": "Aline Barros",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/aline-barros/ao-unico/?instrument=keyboard"
+  "key": "C",
+  "cifraUrl": "https://www.cifraclub.com.br/aline-barros/ao-unico/?instrument=keyboard",
+  "bpm": 60,
+  "youtubeUrl": "https://www.youtube.com/watch?v=nxCWRTsQgxs"
  },
  {
   "title": "Aqui Como No Céu",
   "artist": "Drops INA",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/drops-ina/aqui-como-no-ceu/?instrument=keyboard"
+  "key": "D",
+  "cifraUrl": "https://www.cifraclub.com.br/drops-ina/aqui-como-no-ceu/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=pt8QlDT4k_Y"
  },
  {
   "title": "Aquieta Minh'alma",
   "artist": "Ministério Zoe",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/ministerio-zoe/aquieta-minh-alma/?instrument=keyboard"
+  "key": "A",
+  "cifraUrl": "https://www.cifraclub.com.br/ministerio-zoe/aquieta-minh-alma/?instrument=keyboard",
+  "bpm": 62,
+  "youtubeUrl": "https://www.youtube.com/watch?v=ANfpF0pNob4"
  },
  {
   "title": "Até Que o Senhor Venha",
   "artist": "Ministério Zoe",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/ministerio-zoe/ate-que-o-senhor-venha/?instrument=keyboard"
+  "key": "C#m",
+  "cifraUrl": "https://www.cifraclub.com.br/ministerio-zoe/ate-que-o-senhor-venha/?instrument=keyboard",
+  "bpm": 65,
+  "youtubeUrl": "https://www.youtube.com/watch?v=TdMS20oszR4"
  },
  {
   "title": "Atos 2",
   "artist": "Gabriela Rocha",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/gabriela-rocha/atos-2/?instrument=keyboard"
+  "key": "Em",
+  "cifraUrl": "https://www.cifraclub.com.br/gabriela-rocha/atos-2/?instrument=keyboard",
+  "bpm": 154,
+  "youtubeUrl": "https://www.youtube.com/watch?v=WWrU6LC_4ho"
  },
  {
   "title": "Bondade de Deus",
   "artist": "Isaias Saad",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/isaias-saad/bondade-de-deus/?instrument=keyboard"
+  "key": "D",
+  "cifraUrl": "https://www.cifraclub.com.br/isaias-saad/bondade-de-deus/?instrument=keyboard",
+  "bpm": 68,
+  "youtubeUrl": "https://www.youtube.com/watch?v=mZ9yZYo9Mmk"
  },
  {
   "title": "Cadeias Quebrar",
   "artist": "Soraya Moraes",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/soraya-moraes/cadeias-quebrar/?instrument=keyboard"
+  "key": "F#m",
+  "cifraUrl": "https://www.cifraclub.com.br/soraya-moraes/cadeias-quebrar/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=GrL3DlrKAjI"
  },
  {
   "title": "Caminho no Deserto",
   "artist": "Soraya Moraes",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/soraya-moraes/caminho-no-deserto/?instrument=keyboard"
+  "key": "G#m",
+  "cifraUrl": "https://www.cifraclub.com.br/soraya-moraes/caminho-no-deserto/?instrument=keyboard",
+  "bpm": 68,
+  "youtubeUrl": "https://www.youtube.com/watch?v=AAvjEp7u9tA"
  },
  {
   "title": "Canção de Simeão",
   "artist": "Drops INA",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/drops-ina/cancao-de-simeao/?instrument=keyboard"
+  "key": "A",
+  "cifraUrl": "https://www.cifraclub.com.br/drops-ina/cancao-de-simeao/?instrument=keyboard",
+  "bpm": 140,
+  "youtubeUrl": "https://www.youtube.com/watch?v=mtWTOGNnatc"
  },
  {
   "title": "Canção do Apocalipse",
   "artist": "Diante do Trono",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/diante-do-trono/cancao-do-apocalipse/?instrument=keyboard"
+  "key": "G",
+  "cifraUrl": "https://www.cifraclub.com.br/diante-do-trono/cancao-do-apocalipse/?instrument=keyboard",
+  "bpm": 62,
+  "youtubeUrl": "https://www.youtube.com/watch?v=G9BRa5e_T5g"
  },
  {
   "title": "Clamo Jesus",
   "artist": "Paulo César Baruk",
-  "key": "G",
-  "cifraUrl": "https://www.cifraclub.com.br/paulo-cesar-baruk/clamo-jesus/?songbookId=53902003&key=G&instrument=keyboard"
+  "key": "E",
+  "cifraUrl": "https://www.cifraclub.com.br/paulo-cesar-baruk/clamo-jesus/?songbookId=53902003&key=G&instrument=keyboard",
+  "bpm": 74,
+  "youtubeUrl": "https://www.youtube.com/watch?v=ye9caqETC0A"
  },
  {
   "title": "Com Muito Louvor",
   "artist": "Cassiane",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/cassiane/com-muito-louvor/?instrument=keyboard"
+  "key": "Bb",
+  "cifraUrl": "https://www.cifraclub.com.br/cassiane/com-muito-louvor/?instrument=keyboard",
+  "bpm": 75,
+  "youtubeUrl": "https://www.youtube.com/watch?v=ir1RbosYcCY"
  },
  {
   "title": "Consagração",
   "artist": "Aline Barros",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/aline-barros/consagracao/?instrument=keyboard"
+  "key": "A",
+  "cifraUrl": "https://www.cifraclub.com.br/aline-barros/consagracao/?instrument=keyboard",
+  "bpm": 120,
+  "youtubeUrl": "https://www.youtube.com/watch?v=b2mxe9IbxRY"
  },
  {
   "title": "Coração Igual Ao Teu",
   "artist": "Diante do Trono",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/diante-do-trono/coracao-igual-ao-teu/?instrument=keyboard"
+  "key": "F",
+  "cifraUrl": "https://www.cifraclub.com.br/diante-do-trono/coracao-igual-ao-teu/?instrument=keyboard",
+  "bpm": 61,
+  "youtubeUrl": "https://www.youtube.com/watch?v=YKOU5lqwxHc"
  },
  {
   "title": "Creio Que Tu És a Cura",
   "artist": "Gabriela Rocha",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/gabriela-rocha/creio-que-tu-es-a-cura/?instrument=keyboard"
+  "key": "F#",
+  "cifraUrl": "https://www.cifraclub.com.br/gabriela-rocha/creio-que-tu-es-a-cura/?instrument=keyboard",
+  "bpm": 80,
+  "youtubeUrl": "https://www.youtube.com/watch?v=HEkjg5ZZCMU"
  },
  {
   "title": "Cristo",
   "artist": "Alessandro Vilas Boas",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/alessandro-vilas-boas/cristo/?instrument=keyboard"
+  "key": "G",
+  "cifraUrl": "https://www.cifraclub.com.br/alessandro-vilas-boas/cristo/?instrument=keyboard",
+  "bpm": 130,
+  "youtubeUrl": "https://www.youtube.com/watch?v=BebYFefVGKU"
  },
  {
   "title": "Deixa Queimar",
   "artist": "Alessandro Vilas Boas",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/alessandro-vilas-boas/deixa-queimar/?instrument=keyboard"
+  "key": "A",
+  "cifraUrl": "https://www.cifraclub.com.br/alessandro-vilas-boas/deixa-queimar/?instrument=keyboard",
+  "bpm": 67,
+  "youtubeUrl": "https://www.youtube.com/watch?v=951YV69gYaQ"
  },
  {
   "title": "Digno De Tudo + Te Exaltamos",
   "artist": "Nívea Soares",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/nivea-soares/digno-de-tudo-te-exaltamos/?instrument=keyboard"
+  "key": "C",
+  "cifraUrl": "https://www.cifraclub.com.br/nivea-soares/digno-de-tudo-te-exaltamos/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=9ot039R1-G0"
  },
  {
   "title": "É Ele",
   "artist": "Drops INA",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/drops-ina/e-ele/?instrument=keyboard"
+  "key": "Bb",
+  "cifraUrl": "https://www.cifraclub.com.br/drops-ina/e-ele/?instrument=keyboard",
+  "bpm": 70,
+  "youtubeUrl": "https://www.youtube.com/watch?v=L3b2gRB7YVc"
  },
  {
   "title": "É Tudo Sobre Você",
   "artist": "MORADA",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/ministerio-morada/e-tudo-sobre-voce/?instrument=keyboard"
+  "key": "Am",
+  "cifraUrl": "https://www.cifraclub.com.br/ministerio-morada/e-tudo-sobre-voce/?instrument=keyboard",
+  "bpm": 70,
+  "youtubeUrl": "https://www.youtube.com/watch?v=ePdRgBWhvog"
  },
  {
   "title": "Em Teus Braços",
   "artist": "Laura Souguellis",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/laura-souguellis/em-teus-bracos/?instrument=keyboard"
+  "key": "C",
+  "cifraUrl": "https://www.cifraclub.com.br/laura-souguellis/em-teus-bracos/?instrument=keyboard",
+  "bpm": 66,
+  "youtubeUrl": "https://www.youtube.com/watch?v=IxpWNuxGmzc"
  },
  {
   "title": "Emaús",
   "artist": "MORADA",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/ministerio-morada/emaus/?instrument=keyboard"
+  "key": "B",
+  "cifraUrl": "https://www.cifraclub.com.br/ministerio-morada/emaus/?instrument=keyboard",
+  "bpm": 70,
+  "youtubeUrl": "https://www.youtube.com/watch?v=d7iMVvuZkyg"
  },
  {
   "title": "Enche-me",
   "artist": "Isaias Saad",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/isaias-saad/enche-me-part-gabriela-rocha/?instrument=keyboard"
+  "key": "D",
+  "cifraUrl": "https://www.cifraclub.com.br/isaias-saad/enche-me-part-gabriela-rocha/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=ozBlvwVizXI"
  },
  {
   "title": "Era Eu",
   "artist": "Casa Worship",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/casa-worship/era-eu/?instrument=keyboard"
+  "key": "Fm",
+  "cifraUrl": "https://www.cifraclub.com.br/casa-worship/era-eu/?instrument=keyboard",
+  "bpm": 66,
+  "youtubeUrl": "https://www.youtube.com/watch?v=UsVFERf_5K0"
  },
  {
   "title": "Escape",
   "artist": "Renascer Praise",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/renascer-praise/escape/?instrument=keyboard"
+  "key": "D",
+  "cifraUrl": "https://www.cifraclub.com.br/renascer-praise/escape/?instrument=keyboard",
+  "bpm": 64,
+  "youtubeUrl": "https://www.youtube.com/watch?v=vM2A2XEm9TE"
  },
  {
   "title": "Espírito, Enche a Minha Vida / Ao Único",
   "artist": "Gabriela Rocha",
   "key": "C",
-  "cifraUrl": "https://www.cifraclub.com.br/gabriela-rocha/espirito-enche-a-minha-vida-ao-unico-2/?songbookId=57372133&key=C&instrument=keyboard"
+  "cifraUrl": "https://www.cifraclub.com.br/gabriela-rocha/espirito-enche-a-minha-vida-ao-unico-2/?songbookId=57372133&key=C&instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=cbAu_85RRtc"
  },
  {
   "title": "Estações",
   "artist": "Dunamis Music",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/dunamis-movement/estacoes-part-victor-valente/?instrument=keyboard"
+  "key": "C",
+  "cifraUrl": "https://www.cifraclub.com.br/dunamis-movement/estacoes-part-victor-valente/?instrument=keyboard",
+  "bpm": 153,
+  "youtubeUrl": "https://www.youtube.com/watch?v=rnK48mloHt0"
  },
  {
   "title": "Eu e Minha Casa",
   "artist": "Julliany Souza",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/julliany-souza/eu-e-minha-casa-part-leo-brandao/?instrument=keyboard"
+  "key": "F",
+  "cifraUrl": "https://www.cifraclub.com.br/julliany-souza/eu-e-minha-casa-part-leo-brandao/?instrument=keyboard",
+  "bpm": 68,
+  "youtubeUrl": "https://www.youtube.com/watch?v=Rxzi3DSBs6Q"
  },
  {
   "title": "Eu Me Rendo",
   "artist": "Renascer Praise",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/renascer-praise/eu-me-rendo/?instrument=keyboard"
+  "key": "B",
+  "cifraUrl": "https://www.cifraclub.com.br/renascer-praise/eu-me-rendo/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=BiKRmz_l5Ew"
  },
  {
   "title": "Eu Navegarei",
   "artist": "Gabriela Rocha",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/gabriela-rocha/eu-navegarei/?instrument=keyboard"
+  "key": "G#m",
+  "cifraUrl": "https://www.cifraclub.com.br/gabriela-rocha/eu-navegarei/?instrument=keyboard",
+  "bpm": 140,
+  "youtubeUrl": "https://www.youtube.com/watch?v=nSvxVCdj_gU"
  },
  {
   "title": "Eu Te louvarei, meu bom Jesus",
   "artist": "Ronaldo Bezerra",
   "key": "E",
-  "cifraUrl": "https://www.cifraclub.com.br/ronaldo-bezerra/eu-te-louvarei-meu-bom-jesus/?songbookId=57372133&key=E&instrument=keyboard"
+  "cifraUrl": "https://www.cifraclub.com.br/ronaldo-bezerra/eu-te-louvarei-meu-bom-jesus/?songbookId=57372133&key=E&instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=_xVuItEPVQE"
  },
  {
   "title": "Eu Te Vejo Em Tudo",
   "artist": "Casa Worship",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/casa-worship/eu-te-vejo-em-tudo/?instrument=keyboard"
+  "key": "Ab",
+  "cifraUrl": "https://www.cifraclub.com.br/casa-worship/eu-te-vejo-em-tudo/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=SFiu3KLNd34"
  },
  {
   "title": "Eu Tenho Você",
   "artist": "Marcelo Markes",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/marcelo-markes/eu-tenho-voce/?instrument=keyboard"
+  "key": "Bb",
+  "cifraUrl": "https://www.cifraclub.com.br/marcelo-markes/eu-tenho-voce/?instrument=keyboard",
+  "bpm": 65,
+  "youtubeUrl": "https://www.youtube.com/watch?v=uX3U3HC0vFk"
  },
  {
   "title": "Eu Vou Construir",
   "artist": "Juliano Son",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/juliano-son/eu-vou-construir/?instrument=keyboard"
+  "key": "B",
+  "cifraUrl": "https://www.cifraclub.com.br/juliano-son/eu-vou-construir/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=1htnqzaKLP8"
  },
  {
   "title": "Faz Chover",
   "artist": "Fernandinho",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/fernandinho/faz-chover/?instrument=keyboard"
+  "key": "D",
+  "cifraUrl": "https://www.cifraclub.com.br/fernandinho/faz-chover/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=f097WHc7h3g"
  },
  {
   "title": "Filho do Deus Vivo",
   "artist": "Nívea Soares",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/nivea-soares/filho-do-deus-vivo/?instrument=keyboard"
+  "key": "E",
+  "cifraUrl": "https://www.cifraclub.com.br/nivea-soares/filho-do-deus-vivo/?instrument=keyboard",
+  "bpm": 134,
+  "youtubeUrl": "https://www.youtube.com/watch?v=PdJoTcOgwUA"
  },
  {
   "title": "Galileu",
   "artist": "Fernandinho",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/fernandinho/galileu/?instrument=keyboard"
+  "key": "Bbm",
+  "cifraUrl": "https://www.cifraclub.com.br/fernandinho/galileu/?instrument=keyboard",
+  "bpm": 92,
+  "youtubeUrl": "https://www.youtube.com/watch?v=bOFbr2RpLek"
  },
  {
   "title": "Grande É o Senhor",
   "artist": "Adhemar de Campos",
   "key": "A",
-  "cifraUrl": "https://www.cifraclub.com.br/adhemar-de-campos/grande-o-senhor/?songbookId=57372133&key=A"
+  "cifraUrl": "https://www.cifraclub.com.br/adhemar-de-campos/grande-o-senhor/?songbookId=57372133&key=A",
+  "bpm": 59,
+  "youtubeUrl": "https://www.youtube.com/watch?v=NcwC4O00uBM"
  },
  {
   "title": "Gratidão",
   "artist": "FHOP",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/florianopolis-house-of-prayer/gratidao/?instrument=keyboard"
+  "key": "D",
+  "cifraUrl": "https://www.cifraclub.com.br/florianopolis-house-of-prayer/gratidao/?instrument=keyboard",
+  "bpm": 156,
+  "youtubeUrl": "https://www.youtube.com/watch?v=3SEz_SemHtk"
  },
  {
   "title": "Hino da Vitória",
   "artist": "Cassiane",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/cassiane/hino-da-vitoria/?instrument=keyboard"
+  "key": "F",
+  "cifraUrl": "https://www.cifraclub.com.br/cassiane/hino-da-vitoria/?instrument=keyboard",
+  "bpm": 70,
+  "youtubeUrl": "https://www.youtube.com/watch?v=cWA81k-7kp0"
  },
  {
   "title": "Jeová Jireh",
   "artist": "Aline Barros",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/aline-barros/jeova-jireh/?instrument=keyboard"
+  "key": "G",
+  "cifraUrl": "https://www.cifraclub.com.br/aline-barros/jeova-jireh/?instrument=keyboard",
+  "bpm": 66,
+  "youtubeUrl": "https://www.youtube.com/watch?v=YyFd_dXy494"
  },
  {
   "title": "Lindo És + Só Quero Ver Você",
   "artist": "Juliano Son",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/juliano-son/lindo-s/?instrument=keyboard"
+  "key": "Am",
+  "cifraUrl": "https://www.cifraclub.com.br/juliano-son/lindo-s/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=tjgFHeI9JGs"
  },
  {
   "title": "Lindo Momento",
   "artist": "Julliany Souza",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/julliany-souza/lindo-momento/?instrument=keyboard"
+  "key": "E",
+  "cifraUrl": "https://www.cifraclub.com.br/julliany-souza/lindo-momento/?instrument=keyboard",
+  "bpm": 63,
+  "youtubeUrl": "https://www.youtube.com/watch?v=xcC3Xh3PFcE"
  },
  {
   "title": "Lugar Secreto",
   "artist": "Gabriela Rocha",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/gabriela-rocha/lugar-secreto/?instrument=keyboard"
+  "key": "Am",
+  "cifraUrl": "https://www.cifraclub.com.br/gabriela-rocha/lugar-secreto/?instrument=keyboard",
+  "bpm": 70,
+  "youtubeUrl": "https://www.youtube.com/watch?v=YnrN0o0lubM"
  },
  {
   "title": "Maranata",
   "artist": "Alessandro Vilas Boas",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/alessandro-vilas-boas/maranata/?instrument=keyboard"
+  "key": "C",
+  "cifraUrl": "https://www.cifraclub.com.br/alessandro-vilas-boas/maranata/?instrument=keyboard",
+  "bpm": 140,
+  "youtubeUrl": "https://www.youtube.com/watch?v=0to2Jd8fi1s"
  },
  {
   "title": "Maravilhosa Graça",
   "artist": "Drops INA",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/drops-ina/maravilhosa-graca/?instrument=keyboard"
+  "key": "A",
+  "cifraUrl": "https://www.cifraclub.com.br/drops-ina/maravilhosa-graca/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=nv-T2_JPKZA"
  },
  {
   "title": "Me Ama",
   "artist": "Diante do Trono",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/diante-do-trono/me-ama-/?instrument=keyboard"
+  "key": "A",
+  "cifraUrl": "https://www.cifraclub.com.br/diante-do-trono/me-ama-/?instrument=keyboard",
+  "bpm": 154,
+  "youtubeUrl": "https://www.youtube.com/watch?v=lSwiHA8gymg"
  },
  {
   "title": "Me Atraiu",
   "artist": "Gabriela Rocha",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/gabriela-rocha/me-atraiu/?instrument=keyboard"
+  "key": "G",
+  "cifraUrl": "https://www.cifraclub.com.br/gabriela-rocha/me-atraiu/?instrument=keyboard",
+  "bpm": 64,
+  "youtubeUrl": "https://www.youtube.com/watch?v=Z6cONvRUFZQ"
  },
  {
   "title": "Me Derramar",
   "artist": "Vineyard",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/vineyard/me-derramar/?instrument=keyboard"
+  "key": "G",
+  "cifraUrl": "https://www.cifraclub.com.br/vineyard/me-derramar/?instrument=keyboard",
+  "bpm": 116,
+  "youtubeUrl": "https://www.youtube.com/watch?v=LJyK6vZRFSw"
  },
  {
   "title": "Meia Noite",
   "artist": "FHOP",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/florianopolis-house-of-prayer/meia-noite/?instrument=keyboard"
+  "key": "Bm",
+  "cifraUrl": "https://www.cifraclub.com.br/florianopolis-house-of-prayer/meia-noite/?instrument=keyboard",
+  "bpm": 100,
+  "youtubeUrl": "https://www.youtube.com/watch?v=hRJUcvsnqKs"
  },
  {
   "title": "Meu Coração É Teu / Pra Te Adorar",
   "artist": "Gabriela Rocha",
   "key": "D",
-  "cifraUrl": "https://www.cifraclub.com.br/gabriela-rocha/meu-coracao--teu--pra-te-adorar-pot-pourri/?songbookId=55595578&key=D&instrument=keyboard"
+  "cifraUrl": "https://www.cifraclub.com.br/gabriela-rocha/meu-coracao--teu--pra-te-adorar-pot-pourri/?songbookId=55595578&key=D&instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=wmSSzDZUmSY"
  },
  {
   "title": "Meu Respirar",
   "artist": "Vineyard",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/vineyard/meu-respirar/?instrument=keyboard"
+  "key": "A",
+  "cifraUrl": "https://www.cifraclub.com.br/vineyard/meu-respirar/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=iayK_ohthKU"
  },
  {
   "title": "Mostra-me Tua Glória",
   "artist": "Sarah Oliveira",
   "key": "Cm",
-  "cifraUrl": "https://www.cifraclub.com.br/sarah-oliveira/mostra-me-tua-gloria/?songbookId=55650580&key=Cm&instrument=keyboard"
+  "cifraUrl": "https://www.cifraclub.com.br/sarah-oliveira/mostra-me-tua-gloria/?songbookId=55650580&key=Cm&instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=kMPdRdRQQK8"
  },
  {
   "title": "Nada Além do Sangue",
   "artist": "Fernandinho",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/fernandinho/nada-alem-do-sangue/?instrument=keyboard"
+  "key": "Bb",
+  "cifraUrl": "https://www.cifraclub.com.br/fernandinho/nada-alem-do-sangue/?instrument=keyboard",
+  "bpm": 75,
+  "youtubeUrl": "https://www.youtube.com/watch?v=WhVtdWdST44"
  },
  {
   "title": "Nada Mais",
   "artist": "Gabriel Guedes",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/gabriel-guedes/nada-mais/?instrument=keyboard"
+  "key": "C",
+  "cifraUrl": "https://www.cifraclub.com.br/gabriel-guedes/nada-mais/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=OUyLQ4LwEBE"
  },
  {
   "title": "Não Há Outro Lugar",
   "artist": "Central 3",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/central-3/nao-ha-outro-lugar/?instrument=keyboard"
+  "key": "G",
+  "cifraUrl": "https://www.cifraclub.com.br/central-3/nao-ha-outro-lugar/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=-nrEq1KYnJk"
  },
  {
   "title": "Na Terra Como No Céu / Que Se Abram Os Cêus",
   "artist": "Gabi Sampaio",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/gabi-sampaio/na-terra-como-no-ceuque-se-abram-os-ceuspai-nosso/?instrument=keyboard"
+  "key": "Ab",
+  "cifraUrl": "https://www.cifraclub.com.br/gabi-sampaio/na-terra-como-no-ceuque-se-abram-os-ceuspai-nosso/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=phk12qUt3rY"
  },
  {
   "title": "Nos Braços do Pai",
   "artist": "Diante do Trono",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/diante-do-trono/nos-bracos-do-pai/?instrument=keyboard"
+  "key": "Bb",
+  "cifraUrl": "https://www.cifraclub.com.br/diante-do-trono/nos-bracos-do-pai/?instrument=keyboard",
+  "bpm": 70,
+  "youtubeUrl": "https://www.youtube.com/watch?v=5dFv2w92YDE"
  },
  {
   "title": "O Carpinteiro",
   "artist": "Alessandro Vilas Boas",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/alessandro-vilas-boas/o-carpinteiro/?instrument=keyboard"
+  "key": "C#m",
+  "cifraUrl": "https://www.cifraclub.com.br/alessandro-vilas-boas/o-carpinteiro/?instrument=keyboard",
+  "bpm": 66,
+  "youtubeUrl": "https://www.youtube.com/watch?v=Fjhx4ZIT08c"
  },
  {
   "title": "O Fogo Arderá",
   "artist": "Alexsander Lúcio",
   "key": "C",
-  "cifraUrl": "https://www.cifraclub.com.br/alexsander-lucio/o-fogo-ardera/?songbookId=57372133&key=C&instrument=keyboard"
+  "cifraUrl": "https://www.cifraclub.com.br/alexsander-lucio/o-fogo-ardera/?songbookId=57372133&key=C&instrument=keyboard",
+  "bpm": 63,
+  "youtubeUrl": "https://www.youtube.com/watch?v=FVvGKGLUOzA"
  },
  {
   "title": "O Fogo Nunca Dorme",
   "artist": "Alessandro Vilas Boas",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/alessandro-vilas-boas/o-fogo-nunca-dorme/?instrument=keyboard"
+  "key": "C",
+  "cifraUrl": "https://www.cifraclub.com.br/alessandro-vilas-boas/o-fogo-nunca-dorme/?instrument=keyboard",
+  "bpm": 66,
+  "youtubeUrl": "https://www.youtube.com/watch?v=3RLZBfA2ixs"
  },
  {
   "title": "Oceanos (Oceans)",
   "artist": "Ana Nóbrega",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/ana-nobrega/oceanos/?instrument=keyboard"
+  "key": "Bm",
+  "cifraUrl": "https://www.cifraclub.com.br/ana-nobrega/oceanos/?instrument=keyboard",
+  "bpm": 66,
+  "youtubeUrl": "https://www.youtube.com/watch?v=1XqHlWsMThA"
  },
  {
   "title": "Oh, Quão Lindo Esse Nome É",
   "artist": "Ana Nóbrega",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/ana-nobrega/oh-quao-lindo-esse-nome-/?instrument=keyboard"
+  "key": "D",
+  "cifraUrl": "https://www.cifraclub.com.br/ana-nobrega/oh-quao-lindo-esse-nome-/?instrument=keyboard",
+  "bpm": 68,
+  "youtubeUrl": "https://www.youtube.com/watch?v=mTPgy4VuXyo"
  },
  {
   "title": "Ousado Amor",
   "artist": "Isaias Saad",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/isaias-saad/ousado-amor/?instrument=keyboard"
+  "key": "F#",
+  "cifraUrl": "https://www.cifraclub.com.br/isaias-saad/ousado-amor/?instrument=keyboard",
+  "bpm": 165,
+  "youtubeUrl": "https://www.youtube.com/watch?v=wSKKEAnLTDw"
  },
  {
   "title": "Pai Nosso",
   "artist": "Pedras Vivas",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/ministerio-pedras-vivas/pai-nosso/?instrument=keyboard"
+  "key": "B",
+  "cifraUrl": "https://www.cifraclub.com.br/ministerio-pedras-vivas/pai-nosso/?instrument=keyboard",
+  "bpm": 67,
+  "youtubeUrl": "https://www.youtube.com/watch?v=NYFcTj-KmvI"
  },
  {
   "title": "Para Que Entre o Rei",
   "artist": "MORADA",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/ministerio-morada/para-que-entre-o-rei/?instrument=keyboard"
+  "key": "Em",
+  "cifraUrl": "https://www.cifraclub.com.br/ministerio-morada/para-que-entre-o-rei/?instrument=keyboard",
+  "bpm": 66,
+  "youtubeUrl": "https://www.youtube.com/watch?v=O3eiZPJN5YY"
  },
  {
   "title": "Para Ti Eu Vou",
   "artist": "Central 3",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/central-3/para-ti-eu-vou/?instrument=keyboard"
+  "key": "C",
+  "cifraUrl": "https://www.cifraclub.com.br/central-3/para-ti-eu-vou/?instrument=keyboard",
+  "bpm": 67,
+  "youtubeUrl": "https://www.youtube.com/watch?v=tPrXw0oEgrM"
  },
  {
   "title": "Pode Morar Aqui",
   "artist": "Theo Rubia",
-  "key": "C",
-  "cifraUrl": "https://www.cifraclub.com.br/theo-rubia/pode-morar-aqui/?songbookId=53902003&key=C&instrument=keyboard"
+  "key": "Eb",
+  "cifraUrl": "https://www.cifraclub.com.br/theo-rubia/pode-morar-aqui/?songbookId=53902003&key=C&instrument=keyboard",
+  "bpm": 67,
+  "youtubeUrl": "https://www.youtube.com/watch?v=n0fDvJAyrQ8"
  },
  {
   "title": "Poderoso Deus",
   "artist": "David Quinlan",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/david-quinlan/poderoso-deus/?instrument=keyboard"
+  "key": "D",
+  "cifraUrl": "https://www.cifraclub.com.br/david-quinlan/poderoso-deus/?instrument=keyboard",
+  "bpm": 70,
+  "youtubeUrl": "https://www.youtube.com/watch?v=6OqIbUTj73g"
  },
  {
   "title": "Poderoso Deus / O Que Tua Glória Fez Comigo / Preciso de Ti",
   "artist": "Gabriela Rocha",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/gabriela-rocha/poderoso-deus-o-que-tua-gloria-fez-comigo-preciso-de-ti/?instrument=keyboard"
+  "key": "A",
+  "cifraUrl": "https://www.cifraclub.com.br/gabriela-rocha/poderoso-deus-o-que-tua-gloria-fez-comigo-preciso-de-ti/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=_L6a96-XOyI"
  },
  {
   "title": "Pra Onde Eu Irei?",
   "artist": "MORADA",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/ministerio-morada/pra-onde-eu-irei/?instrument=keyboard"
+  "key": "Am",
+  "cifraUrl": "https://www.cifraclub.com.br/ministerio-morada/pra-onde-eu-irei/?instrument=keyboard",
+  "bpm": 63,
+  "youtubeUrl": "https://www.youtube.com/watch?v=0RjojWKqsFY"
  },
  {
   "title": "Pra Sempre",
   "artist": "Fernandinho",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/fernandinho/pra-sempre/?instrument=keyboard"
+  "key": "C",
+  "cifraUrl": "https://www.cifraclub.com.br/fernandinho/pra-sempre/?instrument=keyboard",
+  "bpm": 72,
+  "youtubeUrl": "https://www.youtube.com/watch?v=fAll7coh4y0"
  },
  {
   "title": "Preciso de Ti",
   "artist": "Diante do Trono",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/diante-do-trono/preciso-de-ti/?instrument=keyboard"
+  "key": "A",
+  "cifraUrl": "https://www.cifraclub.com.br/diante-do-trono/preciso-de-ti/?instrument=keyboard",
+  "bpm": 72,
+  "youtubeUrl": "https://www.youtube.com/watch?v=7h7t0jzCYIY"
  },
  {
   "title": "Primeira Essência",
   "artist": "Aline Barros",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/aline-barros/primeira-essencia/?instrument=keyboard"
+  "key": "Bbm",
+  "cifraUrl": "https://www.cifraclub.com.br/aline-barros/primeira-essencia/?instrument=keyboard",
+  "bpm": 75,
+  "youtubeUrl": "https://www.youtube.com/watch?v=7gooZ0RZLcY"
  },
  {
   "title": "Quando Ele Vem",
   "artist": "Ana Nóbrega",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/ana-nobrega/quando-ele-vem/?instrument=keyboard"
+  "key": "C",
+  "cifraUrl": "https://www.cifraclub.com.br/ana-nobrega/quando-ele-vem/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=oXwVjJ5XjQU"
  },
  {
   "title": "Que Se Abram Os Céus",
   "artist": "Nívea Soares",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/nivea-soares/que-se-abra-os-ceus/?instrument=keyboard"
+  "key": "A",
+  "cifraUrl": "https://www.cifraclub.com.br/nivea-soares/que-se-abra-os-ceus/?instrument=keyboard",
+  "bpm": 64,
+  "youtubeUrl": "https://www.youtube.com/watch?v=kXKwkQk528A"
  },
  {
   "title": "Quebrantado",
   "artist": "Vineyard",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/vineyard/quebrantado/?instrument=keyboard"
+  "key": "C",
+  "cifraUrl": "https://www.cifraclub.com.br/vineyard/quebrantado/?instrument=keyboard",
+  "bpm": 93,
+  "youtubeUrl": "https://www.youtube.com/watch?v=QbnmpJo3DiI"
  },
  {
   "title": "Quebro Meu Vaso",
   "artist": "Luma Elpídio",
   "key": "A",
-  "cifraUrl": "https://www.cifraclub.com.br/luma-elpidio/eu-quebro-o-meu-vaso/?songbookId=57372133&key=A&instrument=keyboard"
+  "cifraUrl": "https://www.cifraclub.com.br/luma-elpidio/eu-quebro-o-meu-vaso/?songbookId=57372133&key=A&instrument=keyboard",
+  "bpm": 60,
+  "youtubeUrl": "https://www.youtube.com/watch?v=FPa1a9On_jU"
  },
  {
   "title": "Quem É Esse?",
   "artist": "Julliany Souza",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/julliany-souza/quem-e-esse/?instrument=keyboard"
+  "key": "F#",
+  "cifraUrl": "https://www.cifraclub.com.br/julliany-souza/quem-e-esse/?instrument=keyboard",
+  "bpm": 62,
+  "youtubeUrl": "https://www.youtube.com/watch?v=0ZF5em0MTwY"
  },
  {
   "title": "Quero Conhecer Jesus / O Meu Amado é o Mais Belo",
   "artist": "Alessandro Vilas Boas",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/cia-salt/quero-conhecer-jesus-o-meu-amado--o-mais-belo/?instrument=keyboard"
+  "key": "A",
+  "cifraUrl": "https://www.cifraclub.com.br/cia-salt/quero-conhecer-jesus-o-meu-amado--o-mais-belo/?instrument=keyboard",
+  "bpm": 64,
+  "youtubeUrl": "https://www.youtube.com/watch?v=rBVjbjGVVjo"
  },
  {
   "title": "Ruja o Leão / Que Se Abram Os Céus",
   "artist": "Isaias Saad",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/isaias-saad/ruja-o-leao-que-se-abram-os-ceus-part-nivea-soares/?instrument=keyboard"
+  "key": "C#m",
+  "cifraUrl": "https://www.cifraclub.com.br/isaias-saad/ruja-o-leao-que-se-abram-os-ceus-part-nivea-soares/?instrument=keyboard",
+  "bpm": 69,
+  "youtubeUrl": "https://www.youtube.com/watch?v=gTRFVMkMajw"
  },
  {
   "title": "Salmo 126",
   "artist": "Ministério Zoe",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/ministerio-zoe/salmos-126/"
+  "key": "Bb",
+  "cifraUrl": "https://www.cifraclub.com.br/ministerio-zoe/salmos-126/",
+  "youtubeUrl": "https://www.youtube.com/watch?v=8BLpVdFvDfE"
  },
  {
   "title": "Santo Espírito",
   "artist": "Laura Souguellis",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/laura-souguellis/santo-espirito/?instrument=keyboard"
+  "key": "E",
+  "cifraUrl": "https://www.cifraclub.com.br/laura-souguellis/santo-espirito/?instrument=keyboard",
+  "bpm": 65,
+  "youtubeUrl": "https://www.youtube.com/watch?v=J2rTdu7vqTE"
  },
  {
   "title": "Santo Pra Sempre",
   "artist": "Gabriel Guedes",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/gabriel-guedes/santo-pra-sempre/?instrument=keyboard"
+  "key": "Db",
+  "cifraUrl": "https://www.cifraclub.com.br/gabriel-guedes/santo-pra-sempre/?instrument=keyboard",
+  "bpm": 72,
+  "youtubeUrl": "https://www.youtube.com/watch?v=ijNCc7ICCck"
  },
  {
   "title": "Seja Exaltado",
   "artist": "Sozo",
-  "key": "C",
-  "cifraUrl": "https://www.cifraclub.com.br/sozo/seja-exaltado/?songbookId=53902003&key=C&instrument=keyboard"
+  "key": "A",
+  "cifraUrl": "https://www.cifraclub.com.br/sozo/seja-exaltado/?songbookId=53902003&key=C&instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=pEWPLqNGEXE"
  },
  {
   "title": "Senhor, Te Quero",
   "artist": "Vineyard",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/vineyard/senhor-te-quero/?instrument=keyboard"
+  "key": "G",
+  "cifraUrl": "https://www.cifraclub.com.br/vineyard/senhor-te-quero/?instrument=keyboard",
+  "bpm": 131,
+  "youtubeUrl": "https://www.youtube.com/watch?v=8ZylBo6Zv18"
  },
  {
   "title": "Só Quero Ver Você",
   "artist": "Dunamis Music",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/dunamis-movement/so-quero-ver-voce-there-is-only-one/?instrument=keyboard"
+  "key": "C",
+  "cifraUrl": "https://www.cifraclub.com.br/dunamis-movement/so-quero-ver-voce-there-is-only-one/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=7B8RwZQItoc"
  },
  {
   "title": "Só Quero Ver Você",
   "artist": "Laura Souguellis",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/laura-souguellis/so-quero-ver-voce/?instrument=keyboard"
+  "key": "C",
+  "cifraUrl": "https://www.cifraclub.com.br/laura-souguellis/so-quero-ver-voce/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=7BoTTLK1K_4"
  },
  {
   "title": "Só Tu És Santo",
   "artist": "MORADA",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/ministerio-morada/so-tu-s-santo/?instrument=keyboard"
+  "key": "A",
+  "cifraUrl": "https://www.cifraclub.com.br/ministerio-morada/so-tu-s-santo/?instrument=keyboard",
+  "bpm": 63,
+  "youtubeUrl": "https://www.youtube.com/watch?v=Kh14SNPaHco"
  },
  {
   "title": "Sonda-me, Usa-me",
   "artist": "Aline Barros",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/aline-barros/sonda-me-usa-me/?instrument=keyboard"
+  "key": "C",
+  "cifraUrl": "https://www.cifraclub.com.br/aline-barros/sonda-me-usa-me/?instrument=keyboard",
+  "bpm": 63,
+  "youtubeUrl": "https://www.youtube.com/watch?v=zUOaDzTmpNA"
  },
  {
   "title": "Sou Casa",
   "artist": "Elizeu Alves",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/elizeu-alves/sou-casa/?instrument=keyboard"
+  "key": "C",
+  "cifraUrl": "https://www.cifraclub.com.br/elizeu-alves/sou-casa/?instrument=keyboard",
+  "bpm": 65,
+  "youtubeUrl": "https://www.youtube.com/watch?v=3UyhjqMVMfg"
  },
  {
   "title": "Sublime",
   "artist": "FHOP",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/florianopolis-house-of-prayer/sublime/?instrument=keyboard"
+  "key": "D",
+  "cifraUrl": "https://www.cifraclub.com.br/florianopolis-house-of-prayer/sublime/?instrument=keyboard",
+  "bpm": 62,
+  "youtubeUrl": "https://www.youtube.com/watch?v=7GWZwO0MdsY"
  },
  {
   "title": "Teu Amor Não Falha",
   "artist": "Nívea Soares",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/nivea-soares/teu-amor-nao-falha/?instrument=keyboard"
+  "key": "Am",
+  "cifraUrl": "https://www.cifraclub.com.br/nivea-soares/teu-amor-nao-falha/?instrument=keyboard",
+  "bpm": 115,
+  "youtubeUrl": "https://www.youtube.com/watch?v=3q-pRKf-VaQ"
  },
  {
   "title": "Teu Toque",
   "artist": "Gabi Sampaio",
   "key": "Bb",
-  "cifraUrl": "https://www.cifraclub.com.br/gabi-sampaio/teu-toque/?songbookId=56215772&key=Bb&instrument=keyboard"
+  "cifraUrl": "https://www.cifraclub.com.br/gabi-sampaio/teu-toque/?songbookId=56215772&key=Bb&instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=4-mUSeCl_Js"
  },
  {
   "title": "Toda Terra",
   "artist": "Gabriela Rocha",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/gabriela-rocha/toda-terra-ao-vivo/?instrument=keyboard"
+  "key": "E",
+  "cifraUrl": "https://www.cifraclub.com.br/gabriela-rocha/toda-terra-ao-vivo/?instrument=keyboard",
+  "bpm": 66,
+  "youtubeUrl": "https://www.youtube.com/watch?v=I1vgtswaIfE"
  },
  {
   "title": "Todas As Coisas",
   "artist": "Fernandinho",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/fernandinho/todas-as-coisas/?instrument=keyboard"
+  "key": "Db",
+  "cifraUrl": "https://www.cifraclub.com.br/fernandinho/todas-as-coisas/?instrument=keyboard",
+  "bpm": 74,
+  "youtubeUrl": "https://www.youtube.com/watch?v=HrdDc0no4Jw"
  },
  {
   "title": "Tu És + Águas Purificadoras",
   "artist": "FHOP",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/florianopolis-house-of-prayer/tu-es-aguas-purificadoras/?instrument=keyboard"
+  "key": "D",
+  "cifraUrl": "https://www.cifraclub.com.br/florianopolis-house-of-prayer/tu-es-aguas-purificadoras/?instrument=keyboard",
+  "bpm": 71,
+  "youtubeUrl": "https://www.youtube.com/watch?v=YXnQ02HYB1w"
  },
  {
   "title": "Tu És Bom",
   "artist": "Soraya Moraes",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/soraya-moraes/tu-es-bom/?instrument=keyboard"
+  "key": "E",
+  "cifraUrl": "https://www.cifraclub.com.br/soraya-moraes/tu-es-bom/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=KGw818FztSc"
  },
  {
   "title": "Tudo é Teu",
   "artist": "Drops INA",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/drops-ina/tudo-e-teu/?instrument=keyboard"
+  "key": "Bb",
+  "cifraUrl": "https://www.cifraclub.com.br/drops-ina/tudo-e-teu/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=1yorXvlZd6s"
  },
  {
   "title": "Tudo a Ver Com Ele",
   "artist": "Central 3",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/central-3/tudo-a-ver-com-ele/?instrument=keyboard"
+  "key": "G",
+  "cifraUrl": "https://www.cifraclub.com.br/central-3/tudo-a-ver-com-ele/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=0jDlU-XiwCw"
  },
  {
   "title": "Uma Coisa",
   "artist": "MORADA",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/ministerio-morada/uma-coisa/?instrument=keyboard"
+  "key": "A",
+  "cifraUrl": "https://www.cifraclub.com.br/ministerio-morada/uma-coisa/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=Y8se2TdfRxY"
  },
  {
   "title": "Uma Nova História",
   "artist": "Fernandinho",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/fernandinho/uma-nova-historia/?instrument=keyboard"
+  "key": "F#m",
+  "cifraUrl": "https://www.cifraclub.com.br/fernandinho/uma-nova-historia/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=SdkWBHLHTgg"
  },
  {
   "title": "Vai Valer a Pena",
   "artist": "Juliano Son",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/juliano-son/vai-valer-a-pena/?instrument=keyboard"
+  "key": "C",
+  "cifraUrl": "https://www.cifraclub.com.br/juliano-son/vai-valer-a-pena/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=j5ZCckq4ai0"
  },
  {
   "title": "Vem Com o Peso da Tua Glória",
   "artist": "Ministério Nova Geração",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/ministerio-nova-geracao/vem-com-peso-da-tua-gloria/?instrument=keyboard"
+  "key": "Bm",
+  "cifraUrl": "https://www.cifraclub.com.br/ministerio-nova-geracao/vem-com-peso-da-tua-gloria/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=cpawxJ6Msq8"
  },
  {
   "title": "Vitorioso És",
   "artist": "Gabriel Guedes",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/gabriel-guedes/vitorioso-es/?instrument=keyboard"
+  "key": "F",
+  "cifraUrl": "https://www.cifraclub.com.br/gabriel-guedes/vitorioso-es/?instrument=keyboard",
+  "bpm": 70,
+  "youtubeUrl": "https://www.youtube.com/watch?v=k7tGP-vidwc"
  },
  {
   "title": "Yahweh Se Manifestará",
   "artist": "Marcos Freire",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/marcos-freire/yahweh-se-manifestara-part-julliany-souza-e-leo-brandao/?instrument=keyboard"
+  "key": "Em",
+  "cifraUrl": "https://www.cifraclub.com.br/marcos-freire/yahweh-se-manifestara-part-julliany-souza-e-leo-brandao/?instrument=keyboard",
+  "youtubeUrl": "https://www.youtube.com/watch?v=EVot5doOp9Q"
  },
  {
   "title": "Yeshua",
   "artist": "Casa Worship",
-  "key": "",
-  "cifraUrl": "https://www.cifraclub.com.br/casa-worship/yeshua/?instrument=keyboard"
+  "key": "Em",
+  "cifraUrl": "https://www.cifraclub.com.br/casa-worship/yeshua/?instrument=keyboard",
+  "bpm": 65,
+  "youtubeUrl": "https://www.youtube.com/watch?v=IMOgRTxv3nw"
  }
 ]
