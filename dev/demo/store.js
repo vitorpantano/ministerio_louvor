@@ -43,9 +43,9 @@ function tenantSeed(rows) {
     out.push([`igrejas/${DEMO_IGREJA}/${p}`, data]);
   }
   const igrejas = [
-    { id: DEMO_IGREJA, nome: "Igreja Monte Sião", cidade: "Sorocaba", uf: "SP", codigo: "DEMO24", plano: { status: "ativa", limite: 25 } },
-    { id: "demo-igreja-2", nome: "Missão Vida Nova", cidade: "Votorantim", uf: "SP", codigo: "VIDA77", plano: { status: "teste", testeAte: Timestamp.fromMillis(Date.now() - 3 * day) } },
-    { id: "demo-igreja-3", nome: "Igreja Luz do Vale", cidade: "Itu", uf: "SP", codigo: "LUZ123", plano: { status: "teste", testeAte: Timestamp.fromMillis(Date.now() + 20 * day) } }
+    { id: DEMO_IGREJA, nome: "Louvor Monte Sião", cidade: "Sorocaba", uf: "SP", codigo: "DEMO24", plano: { status: "ativa", limite: 25 } },
+    { id: "demo-igreja-2", nome: "Ministério Vida Nova", cidade: "Votorantim", uf: "SP", codigo: "VIDA77", plano: { status: "teste", testeAte: Timestamp.fromMillis(Date.now() - 3 * day) } },
+    { id: "demo-igreja-3", nome: "Louvor Luz do Vale", cidade: "Itu", uf: "SP", codigo: "LUZ123", plano: { status: "teste", testeAte: Timestamp.fromMillis(Date.now() + 20 * day) } }
   ];
   for (const { id, ...ig } of igrejas) {
     out.push([`igrejas/${id}`, { ...ig, modulos: { audio: true }, criadoPor: DEMO_PERSONAS.admin.uid, criadoEm: ago(200) }]);
@@ -70,7 +70,7 @@ function tenantSeed(rows) {
   out.push([`${ig2}/membros/demo-vn-4`, { name: "Ester Lima", email: "ester@demo.louvor", phone: "(15) 90000-0104", birthday: "1999-09-09", functions: ["Vocalista"], role: "user", active: true, status: "approved", createdAt: ago(65) }]);
   out.push([`${ig2}/membros/demo-vn-5`, { name: "Noemi Reis", email: "noemi@demo.louvor", phone: "(15) 90000-0105", birthday: "2001-01-15", functions: ["Baixo"], role: "user", active: true, status: "pending", createdAt: ago(1) }]);
   out.push([`${ig2}/songs/vn-song-1`, { title: "Grande é o Senhor", artist: "Exemplo", key: "G", bpm: 72, tags: [], createdAt: ago(50), createdBy: "demo-vn-1" }]);
-  out.push([`contas/${a.uid}/igrejas/demo-igreja-2`, { nome: "Missão Vida Nova", cidade: "Votorantim", entrouEm: ago(60) }]);
+  out.push([`contas/${a.uid}/igrejas/demo-igreja-2`, { nome: "Ministério Vida Nova", cidade: "Votorantim", entrouEm: ago(60) }]);
   return out;
 }
 

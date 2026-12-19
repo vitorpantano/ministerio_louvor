@@ -95,10 +95,16 @@ genéricos (mídia, recepção…) além de Louvor e Áudio.
 
 - **Contam** só membros aprovados e ativos (pedidos em análise, recusados e
   desativados não contam). Convites aguardando o primeiro acesso reservam vaga.
-- **Teste grátis (15 dias):** sem limite de usuários. Depois, a igreja passa ao
-  plano grátis (até 5) até assinar uma faixa.
-- **Acima do limite:** a igreja continua funcionando, mas o Admin não consegue
-  aprovar, cadastrar nem reativar ninguém até assinar a faixa certa.
+- **Teste grátis (15 dias):** sem limite de usuários. Nos últimos 3 dias, o
+  Admin vê o aviso com a faixa que vai precisar assinar.
+- **Carência (2 dias depois do teste):** tudo funciona, com aviso forte para o
+  Admin. Novas aprovações já seguem o limite de 5.
+- **Depois da carência, com mais de 5 usuários e sem assinar:** o ministério
+  fica **somente leitura** para todos (dá para ver, não para criar/editar). O
+  Admin ainda abre o Plano e pode desativar membros; voltando a 5, tudo volta.
+  Assinando, tudo volta na hora. Nenhum dado é perdido.
+- **Faixa assinada (status "ativa" com limite):** quem passa do limite não
+  consegue aprovar, cadastrar nem reativar ninguém até subir de faixa.
 - **Tela "Plano"** (só Admin): uso, faixas e pedido de assinatura por e-mail
   (contato@escalasim.com.br), pagamento por Pix.
 - **Ativação manual (por enquanto)**, no Console do Firebase, em
@@ -107,6 +113,6 @@ genéricos (mídia, recepção…) além de Louvor e Áudio.
   somente leitura.
 - **Falta no servidor (Fases 3 e 4):** uma Cloud Function mantém
   `igrejas/{id}.contagem.ativos`, e as regras só deixam aprovar/reativar quando
-  `ativos < limite`. Assim ninguém burla o limite pelo navegador.
+  `ativos < limite` e bloqueiam gravações no modo somente leitura. Assim ninguém burla o limite pelo navegador.
 - **Depois:** cobrança automática (Asaas ou Mercado Pago, Pix e cartão) com
   webhook que ativa/suspende a igreja. Pede MEI ou CNPJ.
