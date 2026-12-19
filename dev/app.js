@@ -698,9 +698,48 @@ function igrejaPlano(ig = state.igreja) {
   const dias = ate ? Math.ceil((ate - Date.now()) / 864e5) : null;
   if (p.status === "ativa") return { status: "ativa", dias: null };
   if (p.status === "bloqueada") return { status: "bloqueada", dias: null };
-  return { status: dias !== null && dias < 0 ? "expirado" : "teste", dias };
+  return { status: dias !== null && dias < 0 ? "gratis" : "teste", dias };
 }
-const igrejaReadOnly = (ig = state.igreja) => !!ig && ["bloqueada", "expirado"].includes(igrejaPlano(ig).status);
+const igrejaReadOnly = (ig = state.igreja) => !!ig && igrejaPlano(ig).status === "bloqueada";
+
+// ---------------------------------------------------------------------
+// Planos por número de usuários ativos (aprovados e não desativados).
+// Teste grátis: sem limite. Depois: até 5 grátis; acima disso, a igreja
+// assina a faixa. Quem passa do limite continua usando, mas novas
+// aprovações ficam pausadas até assinar a faixa certa.
+// Ativação manual (por enquanto): igrejas/{id}.plano = { status: "ativa", limite: 15 | 25 | null }
+// ---------------------------------------------------------------------
+const FAIXAS = [
+  { ate: 5, preco: 0 },
+  { ate: 15, preco: 9.9 },
+  { ate: 25, preco: 19.9 },
+  { ate: Infinity, preco: 24.9 }
+];
+const brl = (v) => (v ? v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) : "Grátis");
+const faixaPara = (n) => FAIXAS.find((f) => n <= f.ate);
+const faixaLabel = (f, i = FAIXAS.indexOf(f)) => (i === 0 ? `Até ${f.ate} usuários` : f.ate === Infinity ? `${FAIXAS[i - 1].ate + 1} ou mais usuários` : `${FAIXAS[i - 1].ate + 1} a ${f.ate} usuários`);
+const usuariosAtivos = () => state.users.filter((u) => isApproved(u) && u.active !== false).length;
+const convitesReservados = () => (isAdmin() ? state.invites.length : 0);
+function limiteUsuarios(ig = state.igreja) {
+  const pl = igrejaPlano(ig);
+  if (pl.status === "teste") return Infinity;
+  if (pl.status === "ativa") return ig?.plano?.limite || Infinity;
+  return FAIXAS[0].ate;
+}
+const limiteTexto = (l = limiteUsuarios()) => (l === Infinity ? "sem limite" : `até ${l} usuários`);
+
+/** Antes de aprovar/cadastrar/reativar: cabe no plano? Se não, explica e leva ao Plano. */
+async function checkLimite(qtd = 1) {
+  const lim = limiteUsuarios();
+  const usados = usuariosAtivos() + convitesReservados();
+  if (usados + qtd <= lim) return true;
+  const prox = faixaPara(usados + qtd);
+  const ok = await confirmDialog(`Sua igreja já tem <b>${usados} usuário${usados === 1 ? "" : "s"}</b> e o plano atual cobre <b>${limiteTexto(lim)}</b>.<br><br>
+    Para incluir mais pessoas, assine a faixa <b>${faixaLabel(prox)}</b> por <b>${brl(prox.preco)}/mês</b>. Enquanto isso, quem já está na equipe continua usando normalmente.`,
+    { title: "Limite do plano", confirmText: "Ver planos" });
+  if (ok) location.hash = "#/plano";
+  return false;
+}
 
 /** Dados pessoais guardados na conta, para não pedir de novo em outra igreja. */
 async function saveContaPerfil(user, perfil) {
@@ -1029,6 +1068,7 @@ function scheduleRefresh() {
     updateConflictBadge();
     updateChatBadge();
     updateAudioBadge();
+    updatePlanBanner();
   });
 }
 
@@ -1243,6 +1283,7 @@ function navItems() {
     { route: "indisponibilidade", label: "Indisponibilidade", icon: "block" },
     { route: "membros", label: "Membros", icon: "users" },
     can.viewReports() && { route: "relatorios", label: "Relatórios", icon: "chart" },
+    isAdmin() && { route: "plano", label: "Plano", icon: "check" },
     { route: "perfil", label: "Meu perfil", icon: "user" }
   ].filter(Boolean);
 }
@@ -1335,6 +1376,7 @@ function openMoreMenu() {
     { route: "indisponibilidade", label: "Datas indisponíveis", icon: "block", desc: "Bloqueie sua agenda" },
     { route: "membros", label: "Membros", icon: "users", desc: "Equipe do ministério" },
     can.viewReports() && { route: "relatorios", label: "Relatórios", icon: "chart", desc: "Músicas mais tocadas" },
+    isAdmin() && { route: "plano", label: "Plano", icon: "check", desc: "Usuários e assinatura da igreja" },
     { route: "perfil", label: "Meu perfil", icon: "user", desc: "Seus dados e funções" }
   ].filter(Boolean);
   const m = openModal({
@@ -1381,6 +1423,7 @@ function inviteCardHTML() {
       <div class="min-w-0 flex-1">
         <p class="text-sm font-bold text-slate-900 dark:text-white">📨 Convide sua equipe</p>
         <p class="mt-0.5 text-xs text-slate-500">Quem entrar pelo link ou código fica aguardando sua aprovação aqui.</p>
+        ${state.loaded.users ? `<a href="#/plano" class="mt-1 inline-block text-xs font-semibold text-brand-600 hover:underline dark:text-brand-400">👥 ${usuariosAtivos()} usuário${usuariosAtivos() === 1 ? "" : "s"} ativo${usuariosAtivos() === 1 ? "" : "s"} · plano ${limiteTexto()}</a>` : ""}
       </div>
       <button data-action="copy-invite" data-what="code" class="rounded-xl bg-slate-100 px-3 py-2 font-mono text-lg font-extrabold tracking-[0.2em] text-slate-900 hover:bg-slate-200 dark:bg-slate-800 dark:text-white" title="Copiar código">${esc(code)}</button>
       <div class="flex gap-2">
@@ -1390,20 +1433,97 @@ function inviteCardHTML() {
     </div>`;
 }
 
-/** Aviso do plano: teste grátis (Admin) ou acesso somente leitura. */
-function planBannerHTML() {
+/** Aviso do plano: teste grátis, limite de usuários (Admin) ou acesso suspenso. */
+const planBannerHTML = () => `<div data-plan-banner>${planBannerInner()}</div>`;
+function planBannerInner() {
   if (!state.igreja) return "";
   const pl = igrejaPlano();
+  const link = `<a href="#/plano" class="ml-1 underline underline-offset-2">Ver planos</a>`;
   if (igrejaReadOnly()) return `
     <div class="border-b border-rose-200 bg-rose-50 px-4 py-2 text-center text-xs font-semibold text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
-      🔒 ${pl.status === "bloqueada" ? "Acesso suspenso" : "O teste grátis terminou"}: dá para consultar, mas não alterar. ${isAdmin() ? "Fale com a gente para ativar sua igreja: contato@escalasim.com.br" : "Fale com a liderança."}
+      🔒 Acesso suspenso: dá para consultar, mas não alterar. ${isAdmin() ? "Fale com a gente: contato@escalasim.com.br" : "Fale com a liderança."}
     </div>`;
-  if (pl.status === "teste" && isAdmin() && pl.dias !== null) return `
+  if (!isAdmin()) return "";
+  if (pl.status === "teste" && pl.dias !== null) return `
     <div class="border-b border-brand-200 bg-brand-50 px-4 py-1.5 text-center text-xs font-semibold text-brand-800 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-brand-200">
-      ✨ Teste grátis: ${pl.dias <= 0 ? "termina hoje" : `${pl.dias} dia${pl.dias === 1 ? "" : "s"} restante${pl.dias === 1 ? "" : "s"}`}
+      ✨ Teste grátis sem limite de usuários: ${pl.dias <= 0 ? "termina hoje" : `${pl.dias} dia${pl.dias === 1 ? "" : "s"} restante${pl.dias === 1 ? "" : "s"}`} ${link}
+    </div>`;
+  if (!state.loaded.users) return "";
+  const n = usuariosAtivos(), lim = limiteUsuarios();
+  if (n > lim) return `
+    <div class="border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-center text-xs font-semibold text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
+      ⚠️ ${n} usuários ativos e o plano cobre ${limiteTexto(lim)}. Novas aprovações estão pausadas. ${link}
+    </div>`;
+  if (n === lim) return `
+    <div class="border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-center text-xs font-semibold text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
+      👥 Limite do plano atingido (${lim} usuários). ${link}
     </div>`;
   return "";
 }
+function updatePlanBanner() {
+  const el = $("[data-plan-banner]");
+  if (el) el.innerHTML = planBannerInner();
+}
+
+const planoRoute = {
+  render(el) {
+    const pl = igrejaPlano();
+    const n = usuariosAtivos(), lim = limiteUsuarios();
+    const atual = faixaPara(Math.max(n, 1));
+    // No limite (ou acima): oferece a faixa que libera a próxima pessoa
+    const alvo = lim !== Infinity && n >= lim ? faixaPara(n + 1) : atual;
+    const pago = pl.status === "ativa" ? (state.igreja?.plano?.limite ? faixaPara(state.igreja.plano.limite) : null) : null;
+    const precisa = alvo.preco && !(pago && pago.ate >= (alvo === atual ? n : n + 1));
+    const statusTxt = pl.status === "teste" ? `Teste grátis · ${pl.dias <= 0 ? "termina hoje" : `${pl.dias} dia${pl.dias === 1 ? "" : "s"} restante${pl.dias === 1 ? "" : "s"}`} · sem limite de usuários`
+      : pl.status === "ativa" ? (pago ? `Plano ativo · ${faixaLabel(pago)} · ${brl(pago.preco)}/mês` : "Plano ativo · sem limite de usuários")
+      : pl.status === "bloqueada" ? "Acesso suspenso" : `Plano grátis · até ${FAIXAS[0].ate} usuários`;
+    const pct = lim === Infinity ? 0 : Math.min(100, (n / lim) * 100);
+    const over = n > lim;
+    const msg = `Olá! Quero assinar o Escala Sim.\nIgreja: ${igrejaNome()} (${[state.igreja?.cidade, state.igreja?.uf].filter(Boolean).join("/")})\nCódigo: ${state.igreja?.codigo || ""}\nUsuários ativos: ${n}\nFaixa: ${faixaLabel(alvo)} · ${brl(alvo.preco)}/mês`;
+    el.innerHTML = `
+      ${pageHeader("Plano", `Assinatura da ${esc(igrejaNome())}`)}
+      <div class="grid gap-5 lg:grid-cols-5">
+        <section class="${UI.card} p-5 lg:col-span-2">
+          <p class="text-xs font-bold uppercase tracking-wider text-slate-400">Situação</p>
+          <p class="mt-1 text-base font-bold text-slate-900 dark:text-white">${esc(statusTxt)}</p>
+          <div class="mt-5 flex items-end justify-between">
+            <p class="text-sm text-slate-500">Usuários ativos</p>
+            <p class="text-2xl font-extrabold ${over ? "text-amber-600" : "text-slate-900 dark:text-white"}">${n}<span class="text-sm font-semibold text-slate-400"> / ${lim === Infinity ? "∞" : lim}</span></p>
+          </div>
+          <div class="mt-2 h-2.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800"><div class="h-full rounded-full ${over ? "bg-amber-500" : "bg-brand-600"}" style="width:${pct}%"></div></div>
+          <p class="mt-3 text-xs text-slate-500">Contam só membros <b>aprovados e ativos</b>. Pedidos em análise, recusados e desativados não contam.${convitesReservados() ? ` Convites aguardando primeiro acesso: ${convitesReservados()}.` : ""}</p>
+          ${over ? `<p class="mt-3 rounded-xl bg-amber-50 p-3 text-xs font-semibold text-amber-900 dark:bg-amber-500/10 dark:text-amber-100">Novas aprovações estão pausadas. Quem já está na equipe continua usando normalmente.</p>` : ""}
+          ${pl.status === "teste" ? `<p class="mt-3 rounded-xl bg-brand-50 p-3 text-xs text-brand-800 dark:bg-brand-500/10 dark:text-brand-200">Depois do teste, igrejas com até ${FAIXAS[0].ate} usuários continuam <b>grátis para sempre</b>. Com mais gente, basta assinar a faixa.</p>` : ""}
+        </section>
+        <section class="${UI.card} p-5 lg:col-span-3">
+          <p class="text-xs font-bold uppercase tracking-wider text-slate-400">Faixas</p>
+          <ul class="mt-3 space-y-2">${FAIXAS.map((f, i) => {
+            const isAtual = f === atual, isPago = pago && f === pago;
+            return `
+            <li class="flex items-center gap-3 rounded-2xl border p-3 ${isAtual ? "border-brand-400 bg-brand-50 dark:border-brand-500/50 dark:bg-brand-500/10" : "border-slate-200 dark:border-slate-700"}">
+              <span class="min-w-0 flex-1">
+                <span class="block text-sm font-bold text-slate-900 dark:text-white">${faixaLabel(f, i)}</span>
+                ${isAtual ? `<span class="block text-xs font-semibold text-brand-700 dark:text-brand-300">Faixa da sua igreja hoje (${n} usuário${n === 1 ? "" : "s"})</span>` : ""}
+                ${isPago && !isAtual ? `<span class="block text-xs text-slate-500">Faixa assinada</span>` : ""}
+              </span>
+              <span class="text-right"><span class="block text-base font-extrabold text-slate-900 dark:text-white">${brl(f.preco)}</span>${f.preco ? `<span class="block text-[11px] text-slate-500">por mês</span>` : ""}</span>
+            </li>`;
+          }).join("")}</ul>
+          ${precisa ? `
+            <div class="mt-5 rounded-2xl bg-slate-50 p-4 dark:bg-slate-800/60">
+              <p class="text-sm font-bold text-slate-900 dark:text-white">Assinar ${faixaLabel(alvo)} · ${brl(alvo.preco)}/mês</p>
+              ${alvo !== atual ? `<p class="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">Necessário para aprovar mais pessoas.</p>` : ""}
+              <p class="mt-1 text-xs text-slate-500">O pagamento é por Pix. Envie seu pedido: respondemos com os dados do Pix e ativamos sua igreja assim que o pagamento for confirmado.</p>
+              <div class="mt-3 flex flex-wrap gap-2">
+                <a class="${UI.primary}" href="mailto:contato@escalasim.com.br?subject=${encodeURIComponent(`Assinatura Escala Sim - ${igrejaNome()}`)}&body=${encodeURIComponent(msg)}">✉️ Pedir assinatura por e-mail</a>
+              </div>
+            </div>` : ""}
+          <p class="mt-4 text-xs text-slate-400">Se a equipe crescer ou diminuir, o novo valor vale a partir da próxima cobrança.</p>
+        </section>
+      </div>`;
+  },
+  refresh(el) { this.render(el); }
+};
 
 /** Reduz a imagem escolhida para um quadrado pequeno (cabe no documento da igreja). */
 function resizeLogo(file, size = 256) {
@@ -1517,12 +1637,13 @@ function openIgrejasMenu() {
 // ---------------------------------------------------------------------
 // Roteador (hash)
 // ---------------------------------------------------------------------
-const routes = {};
+const routes = { plano: planoRoute };
 function router() {
   if (!state.shellRendered) return;
   const [, route = "dashboard", param] = (location.hash || "#/dashboard").split("/");
   const view = routes[route] || routes.dashboard;
   if (route === "relatorios" && !can.viewReports()) { location.hash = "#/dashboard"; return; }
+  if (route === "plano" && !isAdmin()) { location.hash = "#/dashboard"; return; }
   state.currentView?.leave?.();
   state.currentView = { ...view, param };
   const el = $("#view");
@@ -4625,12 +4746,13 @@ const actions = {
     catch (err) { toast(firebaseErrorMessage(err), "error"); }
   },
 
-  "new-member": () => can.manageMembers() && openMemberForm(),
+  "new-member": async () => { if (can.manageMembers() && (await checkLimite())) openMemberForm(); },
   "edit-member": (d) => { const u = userById(d.id); if (u && can.manageMembers()) openMemberForm(u); },
   "toggle-member": async (d) => {
     const u = userById(d.id);
     if (!u || !can.manageMembers()) return;
     const activate = u.active === false;
+    if (activate && isApproved(u) && !(await checkLimite())) return;
     if (!(await confirmDialog(`${activate ? "Reativar" : "Desativar"} o acesso de <b>${esc(u.name)}</b>?`, { confirmText: activate ? "Reativar" : "Desativar", danger: !activate }))) return;
     try { await updateDoc(igDoc("membros", u.id), { active: activate }); toast(activate ? "Acesso reativado." : "Acesso desativado."); }
     catch (err) { toast(firebaseErrorMessage(err), "error"); }
@@ -4639,6 +4761,7 @@ const actions = {
     const u = userById(d.id);
     if (!u || !isAdmin()) return;
     const role = $(`[data-approve-role="${d.id}"]`)?.value || u.role || "user";
+    if (u.active !== false && !(await checkLimite())) return;
     try {
       await withBusy(btn, () => updateDoc(igDoc("membros", u.id), { status: "approved", role, active: true, approvedBy: myId(), approvedByName: state.profile.name, approvedAt: serverTimestamp() }));
       toast(`${firstName(u.name)} foi aprovado(a) como ${ROLES[role]?.label || role}. ✅`);

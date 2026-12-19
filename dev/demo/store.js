@@ -43,8 +43,8 @@ function tenantSeed(rows) {
     out.push([`igrejas/${DEMO_IGREJA}/${p}`, data]);
   }
   const igrejas = [
-    { id: DEMO_IGREJA, nome: "Igreja Monte Sião", cidade: "Sorocaba", uf: "SP", codigo: "DEMO24", plano: { status: "ativa" } },
-    { id: "demo-igreja-2", nome: "Missão Vida Nova", cidade: "Votorantim", uf: "SP", codigo: "VIDA77", plano: { status: "teste", testeAte: Timestamp.fromMillis(Date.now() + 12 * day) } },
+    { id: DEMO_IGREJA, nome: "Igreja Monte Sião", cidade: "Sorocaba", uf: "SP", codigo: "DEMO24", plano: { status: "ativa", limite: 25 } },
+    { id: "demo-igreja-2", nome: "Missão Vida Nova", cidade: "Votorantim", uf: "SP", codigo: "VIDA77", plano: { status: "teste", testeAte: Timestamp.fromMillis(Date.now() - 3 * day) } },
     { id: "demo-igreja-3", nome: "Igreja Luz do Vale", cidade: "Itu", uf: "SP", codigo: "LUZ123", plano: { status: "teste", testeAte: Timestamp.fromMillis(Date.now() + 20 * day) } }
   ];
   for (const { id, ...ig } of igrejas) {
@@ -59,12 +59,16 @@ function tenantSeed(rows) {
     out.push([`contas/${mm[1]}`, { email: m.email, nome: m.name, perfil: { name: m.name, phone: m.phone || "", birthday: m.birthday || "" } }]);
     out.push([`contas/${mm[1]}/igrejas/${DEMO_IGREJA}`, { nome: main.nome, cidade: main.cidade, entrouEm: ago(120) }]);
   }
-  // 2ª igreja: a Admin da demonstração também participa (como Ministra)
+  // 2ª igreja: a Admin da demonstração também é Admin lá. O teste grátis
+  // acabou e ela tem 5 usuários (limite do plano grátis) + 1 pedido.
   const a = DEMO_PERSONAS.admin;
   const ig2 = "igrejas/demo-igreja-2";
-  out.push([`${ig2}/membros/${a.uid}`, { name: a.name, email: a.email, phone: "(15) 90000-0001", birthday: "1988-01-10", functions: ["Ministro", "Vocalista"], role: "ministro", active: true, status: "approved", createdAt: ago(60) }]);
-  out.push([`${ig2}/membros/demo-vn-1`, { name: "Otávio Mendes", email: "otavio@demo.louvor", phone: "(15) 90000-0101", birthday: "1980-08-08", functions: ["Ministro", "Violão"], role: "admin", active: true, status: "approved", createdAt: ago(90) }]);
+  out.push([`${ig2}/membros/${a.uid}`, { name: a.name, email: a.email, phone: "(15) 90000-0001", birthday: "1988-01-10", functions: ["Ministro", "Vocalista"], role: "admin", active: true, status: "approved", createdAt: ago(60) }]);
+  out.push([`${ig2}/membros/demo-vn-1`, { name: "Otávio Mendes", email: "otavio@demo.louvor", phone: "(15) 90000-0101", birthday: "1980-08-08", functions: ["Ministro", "Violão"], role: "ministro", active: true, status: "approved", createdAt: ago(90) }]);
   out.push([`${ig2}/membros/demo-vn-2`, { name: "Sara Vieira", email: "sara@demo.louvor", phone: "(15) 90000-0102", birthday: "1996-02-21", functions: ["Teclado", "Backing vocal"], role: "user", active: true, status: "approved", createdAt: ago(80) }]);
+  out.push([`${ig2}/membros/demo-vn-3`, { name: "Davi Moreira", email: "davi@demo.louvor", phone: "(15) 90000-0103", birthday: "1994-04-04", functions: ["Bateria"], role: "user", active: true, status: "approved", createdAt: ago(70) }]);
+  out.push([`${ig2}/membros/demo-vn-4`, { name: "Ester Lima", email: "ester@demo.louvor", phone: "(15) 90000-0104", birthday: "1999-09-09", functions: ["Vocalista"], role: "user", active: true, status: "approved", createdAt: ago(65) }]);
+  out.push([`${ig2}/membros/demo-vn-5`, { name: "Noemi Reis", email: "noemi@demo.louvor", phone: "(15) 90000-0105", birthday: "2001-01-15", functions: ["Baixo"], role: "user", active: true, status: "pending", createdAt: ago(1) }]);
   out.push([`${ig2}/songs/vn-song-1`, { title: "Grande é o Senhor", artist: "Exemplo", key: "G", bpm: 72, tags: [], createdAt: ago(50), createdBy: "demo-vn-1" }]);
   out.push([`contas/${a.uid}/igrejas/demo-igreja-2`, { nome: "Missão Vida Nova", cidade: "Votorantim", entrouEm: ago(60) }]);
   return out;

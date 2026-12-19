@@ -83,3 +83,30 @@ O app oficial continua no formato antigo até o dia da migração.
 
 Depois: domínio `app.escalasim.com.br`, cobrança, LGPD/backups e ministérios
 genéricos (mídia, recepção…) além de Louvor e Áudio.
+
+## Planos por número de usuários
+
+| Usuários ativos | Preço |
+|---|---|
+| 1 a 5 | Grátis |
+| 6 a 15 | R$ 9,90/mês |
+| 16 a 25 | R$ 19,90/mês |
+| 26 ou mais | R$ 24,90/mês |
+
+- **Contam** só membros aprovados e ativos (pedidos em análise, recusados e
+  desativados não contam). Convites aguardando o primeiro acesso reservam vaga.
+- **Teste grátis (15 dias):** sem limite de usuários. Depois, a igreja passa ao
+  plano grátis (até 5) até assinar uma faixa.
+- **Acima do limite:** a igreja continua funcionando, mas o Admin não consegue
+  aprovar, cadastrar nem reativar ninguém até assinar a faixa certa.
+- **Tela "Plano"** (só Admin): uso, faixas e pedido de assinatura por e-mail
+  (contato@escalasim.com.br), pagamento por Pix.
+- **Ativação manual (por enquanto)**, no Console do Firebase, em
+  `igrejas/{id}`: `plano = { status: "ativa", limite: 15 }` (ou 25; sem
+  `limite` = sem limite, como a BDN). `status: "bloqueada"` deixa a igreja
+  somente leitura.
+- **Falta no servidor (Fases 3 e 4):** uma Cloud Function mantém
+  `igrejas/{id}.contagem.ativos`, e as regras só deixam aprovar/reativar quando
+  `ativos < limite`. Assim ninguém burla o limite pelo navegador.
+- **Depois:** cobrança automática (Asaas ou Mercado Pago, Pix e cartão) com
+  webhook que ativa/suspende a igreja. Pede MEI ou CNPJ.
