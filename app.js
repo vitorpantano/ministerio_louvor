@@ -2589,6 +2589,89 @@ function createParticipantPicker(host, initial, getDate) {
 }
 
 // ---------------------------------------------------------------------
+// Componente: Seletor de músicas do repertório
+// Tela própria (cheia no celular, grande no computador), com a busca no
+// topo: o teclado do celular não esconde a lista. Toque para marcar ou
+// desmarcar; várias músicas de uma vez.
+// ---------------------------------------------------------------------
+function openSongPicker({ has, add, remove, count, onCreate, onFree, onClose }) {
+  const root = document.createElement("div");
+  root.dataset.modal = "1";
+  root.className = "fixed inset-0 z-[60] flex justify-center sm:items-center sm:p-4";
+  root.innerHTML = `
+    <div class="absolute inset-0 hidden bg-slate-900/50 backdrop-blur-sm animate-fade sm:block" data-close></div>
+    <div role="dialog" aria-modal="true" aria-label="Adicionar músicas" class="relative flex h-full w-full flex-col bg-white shadow-2xl animate-sheet dark:bg-slate-900 sm:h-[88vh] sm:max-w-2xl sm:rounded-3xl">
+      <div class="flex items-center gap-2 border-b border-slate-100 px-3 py-3 dark:border-slate-800 sm:px-5">
+        <button type="button" class="${UI.iconBtn}" data-close aria-label="Fechar">${icon("x")}</button>
+        <h3 class="min-w-0 flex-1 truncate text-lg font-bold text-slate-900 dark:text-white">Adicionar músicas</h3>
+        <button type="button" class="${UI.primary} px-4 py-2" data-close>${icon("check", "h-4 w-4")} Pronto</button>
+      </div>
+      <div class="border-b border-slate-100 px-3 py-3 dark:border-slate-800 sm:px-5">
+        <div class="relative">
+          <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400">${icon("search", "h-4 w-4")}</span>
+          <input data-q type="search" enterkeyhint="search" autocomplete="off" placeholder="Buscar por nome, artista ou tag…" class="${UI.input} pl-10">
+        </div>
+        <p data-count class="mt-2 text-xs font-medium text-slate-500 dark:text-slate-400"></p>
+      </div>
+      <div data-list class="thin-scroll flex-1 overflow-y-auto overscroll-contain px-2 py-2 sm:px-3"></div>
+    </div>`;
+  document.body.appendChild(root);
+  document.body.classList.add("overflow-hidden");
+  const q = $("[data-q]", root), list = $("[data-list]", root), countEl = $("[data-count]", root);
+
+  function draw() {
+    const term = norm(q.value), raw = q.value.trim();
+    const found = state.songs.filter((s) => !term || norm(`${s.title} ${s.artist} ${(s.tags || []).join(" ")}`).includes(term));
+    const n = count();
+    countEl.textContent = `${n} música${n === 1 ? "" : "s"} na escala · ${found.length} ${term ? `encontrada${found.length === 1 ? "" : "s"}` : "no repertório"}`;
+    list.innerHTML = found.map((s) => {
+      const on = has(s.id);
+      return `
+        <button type="button" data-song="${s.id}" aria-pressed="${on}" class="flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left transition ${on ? "bg-brand-50 dark:bg-brand-500/10" : "hover:bg-slate-50 dark:hover:bg-slate-800"}">
+          <span class="grid h-6 w-6 shrink-0 place-items-center rounded-full border-2 ${on ? "border-brand-600 bg-brand-600 text-white" : "border-slate-300 dark:border-slate-600"}">${on ? icon("check", "h-3.5 w-3.5") : ""}</span>
+          <span class="min-w-0 flex-1"><span class="block truncate text-[15px] font-semibold ${on ? "text-brand-700 dark:text-brand-200" : "text-slate-900 dark:text-white"}">${esc(s.title)}</span><span class="block truncate text-xs text-slate-500">${esc(s.artist || "")}</span></span>
+          <span class="flex shrink-0 gap-1">${keyBadge(s.key)}${bpmBadge(s.bpm)}</span>
+        </button>`;
+    }).join("")
+      + (raw && onCreate ? `<button type="button" data-create class="mt-1 flex w-full items-center gap-3 rounded-2xl ${found.length ? "border-t border-slate-100 dark:border-slate-800" : ""} px-3 py-3 text-left hover:bg-brand-50 dark:hover:bg-brand-500/10">
+          <span class="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-brand-600 text-white shadow-sm">${icon("plus", "h-4 w-4")}</span>
+          <span class="min-w-0 flex-1"><span class="block truncate text-sm font-bold text-brand-700 dark:text-brand-200">Cadastrar “${esc(raw)}” no repertório</span><span class="block text-xs text-slate-500">Abre o cadastro e já coloca na escala</span></span>
+        </button>` : "")
+      + (raw ? `<button type="button" data-free class="flex w-full items-center gap-2 rounded-2xl px-3 py-2.5 text-left text-xs font-semibold text-slate-500 hover:bg-slate-50 dark:text-slate-400 dark:hover:bg-slate-800">${icon("plus", "h-3.5 w-3.5")} Só nesta escala, sem cadastrar (música avulsa)</button>` : "")
+      + (!found.length && !raw ? `<p class="px-3 py-6 text-center text-sm text-slate-400">Repertório vazio.</p>` : "")
+      + (!found.length && raw ? `<p class="px-3 pb-1 pt-3 text-center text-sm text-slate-400">Nenhuma música encontrada para “${esc(raw)}”.</p>` : "");
+  }
+
+  const onKey = (e) => { if (e.key === "Escape" && root === $$("[data-modal]").pop()) close(); };
+  function close() {
+    root.remove();
+    document.removeEventListener("keydown", onKey);
+    if (!$("[data-modal]")) document.body.classList.remove("overflow-hidden");
+    onClose?.();
+  }
+  list.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-song]");
+    if (b) {
+      const id = b.dataset.song;
+      if (has(id)) remove(id); else { const song = songById(id); if (song) add(song); }
+      const top = list.scrollTop;
+      draw();
+      list.scrollTop = top;
+      return;
+    }
+    if (e.target.closest("[data-create]")) { const t = q.value.trim(); close(); onCreate(t); return; }
+    if (e.target.closest("[data-free]")) { onFree(q.value.trim()); q.value = ""; draw(); toast("Música avulsa adicionada à escala."); }
+  });
+  q.addEventListener("input", () => { draw(); list.scrollTop = 0; });
+  // "Buscar" no teclado do celular: fecha o teclado e mostra a lista inteira
+  q.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); q.blur(); } });
+  $$("[data-close]", root).forEach((b) => b.addEventListener("click", close));
+  document.addEventListener("keydown", onKey);
+  draw();
+  if (window.matchMedia("(min-width: 640px)").matches) setTimeout(() => q.focus(), 50);
+}
+
+// ---------------------------------------------------------------------
 // Componente: Editor de músicas da escala (ordem, tom, BPM)
 // ---------------------------------------------------------------------
 function createSetlistEditor(host, initial) {
@@ -2601,7 +2684,7 @@ function createSetlistEditor(host, initial) {
     openSongForm(null, { prefill, onSaved: (song) => { items.push(songItem(song)); render(); } });
   }
 
-  function render(focusSearch = false) {
+  function render() {
     host.innerHTML = `
       <div class="space-y-2" data-items>
         ${items.length ? items.map((it, i) => `
@@ -2625,11 +2708,9 @@ function createSetlistEditor(host, initial) {
             ${it.songId && songById(it.songId) && (songById(it.songId).youtubeUrl || songById(it.songId).extraUrl) ? `<div class="mt-2 flex flex-wrap gap-1.5 pl-9">${extraLinksHTML(it, { size: "xs" })}</div>` : ""}
           </div>`).join("") : `<p class="rounded-2xl border-2 border-dashed border-slate-200 p-4 text-center text-sm text-slate-400 dark:border-slate-700">Nenhuma música adicionada. Busque abaixo no repertório${can.createSong() ? " ou cadastre uma música nova" : ""}.</p>`}
       </div>
-      <div class="relative mt-3">
-        <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400">${icon("search", "h-4 w-4")}</span>
-        <input data-search type="search" autocomplete="off" placeholder="Adicionar música do repertório…" class="${UI.input} pl-10">
-        <div data-results class="thin-scroll absolute inset-x-0 top-full z-10 mt-1 hidden max-h-64 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-1 shadow-xl dark:border-slate-700 dark:bg-slate-800"></div>
-      </div>
+      <button type="button" data-open-picker class="${UI.input} mt-3 flex items-center gap-3 !py-3 text-left text-slate-500 hover:border-brand-400 dark:text-slate-400">
+        ${icon("search", "h-4 w-4 shrink-0 text-slate-400")}<span class="flex-1 truncate">Buscar e adicionar músicas do repertório…</span>${icon("plus", "h-4 w-4 shrink-0 text-brand-600 dark:text-brand-300")}
+      </button>
       ${can.createSong() ? `<button type="button" data-new-song class="mt-2 inline-flex items-center gap-2 rounded-xl px-2 py-1.5 text-sm font-semibold text-brand-600 hover:bg-brand-50 dark:text-brand-300 dark:hover:bg-brand-500/10"><span class="grid h-6 w-6 place-items-center rounded-full bg-brand-100 dark:bg-brand-500/20">${icon("plus", "h-3.5 w-3.5")}</span> Cadastrar música nova no repertório</button>` : ""}
       <datalist id="keysList">${MUSIC_KEYS.map((k) => `<option value="${k}">`).join("")}</datalist>`;
 
@@ -2639,7 +2720,7 @@ function createSetlistEditor(host, initial) {
     $$("[data-remove]", host).forEach((b) => b.addEventListener("click", () => { items.splice(+b.dataset.remove, 1); render(); }));
     $$("[data-key]", host).forEach((inp) => inp.addEventListener("input", () => (items[+inp.dataset.key].key = inp.value.trim())));
     $$("[data-bpm]", host).forEach((inp) => inp.addEventListener("input", () => (items[+inp.dataset.bpm].bpm = inp.value ? Number(inp.value) : null)));
-    $("[data-new-song]", host)?.addEventListener("click", () => newSong({ title: capitalize($("[data-search]", host).value.trim()) }));
+    $("[data-new-song]", host)?.addEventListener("click", () => newSong({ title: "" }));
     // Música avulsa -> cadastra no repertório e liga o item da escala a ela
     $$("[data-register]", host).forEach((b) => b.addEventListener("click", () => {
       const i = +b.dataset.register, it = items[i];
@@ -2650,46 +2731,15 @@ function createSetlistEditor(host, initial) {
       } });
     }));
 
-    const search = $("[data-search]", host);
-    const results = $("[data-results]", host);
-    const showResults = () => {
-      const q = norm(search.value);
-      const used = new Set(items.map((x) => x.songId).filter(Boolean));
-      const found = state.songs.filter((s) => !used.has(s.id) && (!q || norm(`${s.title} ${s.artist} ${(s.tags || []).join(" ")}`).includes(q))).slice(0, 30);
-      results.innerHTML = found.map((s) => `
-        <button type="button" data-add="${s.id}" class="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-700">
-          <span class="min-w-0 flex-1"><span class="block truncate text-sm font-semibold">${esc(s.title)}</span><span class="block truncate text-xs text-slate-500">${esc(s.artist || "")}</span></span>
-          ${keyBadge(s.key)}${bpmBadge(s.bpm)}
-        </button>`).join("")
-        + (q && can.createSong() ? `<button type="button" data-create class="flex w-full items-center gap-3 rounded-xl ${found.length ? "mt-1 border-t border-slate-100 dark:border-slate-700" : ""} px-3 py-2.5 text-left hover:bg-brand-50 dark:hover:bg-brand-500/10">
-            <span class="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-brand-600 text-white shadow-sm">${icon("plus", "h-4 w-4")}</span>
-            <span class="min-w-0 flex-1"><span class="block truncate text-sm font-bold text-brand-700 dark:text-brand-200">Cadastrar “${esc(search.value.trim())}” no repertório</span><span class="block text-xs text-slate-500">Abre o cadastro aqui mesmo e já coloca na escala</span></span>
-          </button>` : "")
-        + (q ? `<button type="button" data-add-free class="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-500 hover:bg-slate-50 dark:text-slate-400 dark:hover:bg-slate-700">${icon("plus", "h-3.5 w-3.5")} Só nesta escala, sem cadastrar (música avulsa)</button>` : "")
-        + (!found.length && !q ? `<p class="px-3 py-2 text-xs text-slate-400">Repertório vazio.</p>` : "");
-      results.classList.remove("hidden");
-      $$("[data-add]", results).forEach((b) => b.addEventListener("mousedown", (e) => {
-        e.preventDefault();
-        items.push(songItem(songById(b.dataset.add)));
-        render(true);
-      }));
-      $("[data-create]", results)?.addEventListener("mousedown", (e) => {
-        e.preventDefault();
-        const title = search.value.trim();
-        results.classList.add("hidden");
-        search.blur();
-        newSong({ title: capitalize(title) });
-      });
-      $("[data-add-free]", results)?.addEventListener("mousedown", (e) => {
-        e.preventDefault();
-        items.push({ songId: null, title: search.value.trim(), artist: "", key: "", bpm: null, cifraUrl: "" });
-        render(true);
-      });
-    };
-    search.addEventListener("focus", showResults);
-    search.addEventListener("input", showResults);
-    search.addEventListener("blur", () => setTimeout(() => results.classList.add("hidden"), 120));
-    if (focusSearch) search.focus();
+    $("[data-open-picker]", host).addEventListener("click", () => openSongPicker({
+      has: (id) => items.some((x) => x.songId === id),
+      add: (song) => items.push(songItem(song)),
+      remove: (id) => { items = items.filter((x) => x.songId !== id); },
+      count: () => items.length,
+      onCreate: can.createSong() ? (title) => newSong({ title: capitalize(title) }) : null,
+      onFree: (title) => items.push({ songId: null, title, artist: "", key: "", bpm: null, cifraUrl: "" }),
+      onClose: () => render()
+    }));
   }
   render();
   return {
