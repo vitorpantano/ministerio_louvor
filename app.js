@@ -9,8 +9,8 @@ import {
   signOut, sendPasswordResetEmail, updateProfile
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
-  collection, doc, getDoc, getDocs, onSnapshot, addDoc, setDoc, updateDoc, deleteDoc,
-  runTransaction, serverTimestamp, writeBatch, query, orderBy, limitToLast, increment, deleteField
+  collection, doc, getDoc, getDocs, onSnapshot, addDoc as fsAddDoc, setDoc as fsSetDoc, updateDoc as fsUpdateDoc, deleteDoc as fsDeleteDoc,
+  runTransaction, serverTimestamp, writeBatch as fsWriteBatch, query, orderBy, limitToLast, increment, deleteField, where, Timestamp
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-functions.js";
 import { Metronome, MetronomePanel } from "./metronome.js";
@@ -19,9 +19,9 @@ import { pushStatus, enablePush, disablePush, refreshPush, forgetDevice } from "
 // ---------------------------------------------------------------------
 // Constantes
 // ---------------------------------------------------------------------
-const APP_NAME = "Louvor BDN Sorocaba";
+const APP_NAME = "Escala Sim";
 // Ícone do sistema (também usado como favicon/ícone do app em index.html)
-const LOGO_SRC = "assets/icon-192.png";
+const LOGO_SRC = "assets/logo.png"; // logo padrão do Escala Sim
 // Modo demonstração (dados fictícios, ver pasta demo/): "admin" | "ministro" | "user" | ""
 const DEMO = window.__LOUVOR_DEMO || "";
 // Versão de teste (pasta dev/): sempre em modo demonstração
@@ -98,6 +98,9 @@ function todayISOInit() { const d = new Date(); return `${d.getFullYear()}-${Str
 // ---------------------------------------------------------------------
 const state = {
   authUser: null,
+  // Multi-igreja: igreja aberta, conta e "minhas igrejas"
+  igrejaId: null, igreja: null, conta: null, minhasIgrejas: [],
+  accountUnsubs: [], igrejaUnsub: null, invitesChecked: false,
   profile: null,
   users: [],
   songs: [],
@@ -166,9 +169,10 @@ const avatarColor = (seed) => { let h = 0; for (const c of String(seed)) h = (h 
 const avatar = (user, size = "h-9 w-9 text-xs") =>
   `<span class="${size} ${avatarColor(user?.id || user?.uid || user?.name)} inline-flex shrink-0 items-center justify-center rounded-full font-bold text-white ring-2 ring-white dark:ring-slate-900">${esc(initials(user?.name))}</span>`;
 
-// Ícone do sistema (microfone) – imagem com fundo transparente nos cantos
-const logoMark = (box = "h-10 w-10") =>
-  `<img src="${LOGO_SRC}" alt="Louvor BDN" class="${box} shrink-0 object-contain" width="192" height="192">`;
+// Logo: o padrão do Escala Sim, ou a logo que a igreja enviou
+const logoMark = (box = "h-10 w-10", src = LOGO_SRC) =>
+  `<img src="${esc(src)}" alt="Logo" class="${box} shrink-0 ${src === LOGO_SRC ? "object-contain" : "rounded-xl object-cover"}" width="192" height="192">`;
+const igrejaLogo = (ig = state.igreja) => ig?.logo || LOGO_SRC;
 
 const phoneDigits = (p) => String(p || "").replace(/\D/g, "");
 const waLink = (phone, text = "") => {
@@ -193,6 +197,37 @@ const debounce = (fn, ms = 200) => { let t; return (...a) => { clearTimeout(t); 
 // Permissões (RBAC) - espelham o firestore.rules
 // ---------------------------------------------------------------------
 const myId = () => state.authUser?.uid;
+// Caminhos dentro da igreja aberta: igrejas/{igrejaId}/...
+const igCol = (...segs) => collection(db, "igrejas", state.igrejaId, ...segs);
+const igDoc = (...segs) => doc(db, "igrejas", state.igrejaId, ...segs);
+
+// Ministério em "somente leitura": nenhuma gravação dentro dele, exceto o
+// Admin ajustando a equipe (desativar membros para voltar ao limite).
+// (As regras do Firestore repetem essa trava no servidor.)
+function assertWritable(ref) {
+  if (!ref?.path || !state.igrejaId || !igrejaReadOnly()) return;
+  const pre = `igrejas/${state.igrejaId}/`;
+  if (!ref.path.startsWith(pre)) return;
+  if (isAdmin() && ref.path.startsWith(pre + "membros/")) return;
+  throw Object.assign(new Error(readOnlyMsg()), { code: "escalasim/read-only" });
+}
+const guarded = (ref, fn) => { try { assertWritable(ref); } catch (e) { return Promise.reject(e); } return fn(); };
+const setDoc = (ref, ...a) => guarded(ref, () => fsSetDoc(ref, ...a));
+const addDoc = (ref, ...a) => guarded(ref, () => fsAddDoc(ref, ...a));
+const updateDoc = (ref, ...a) => guarded(ref, () => fsUpdateDoc(ref, ...a));
+const deleteDoc = (ref, ...a) => guarded(ref, () => fsDeleteDoc(ref, ...a));
+function writeBatch(dbi) {
+  const b = fsWriteBatch(dbi);
+  let blocked = null;
+  const chk = (ref) => { try { assertWritable(ref); } catch (e) { blocked ||= e; } };
+  const w = {
+    set: (ref, ...a) => (chk(ref), b.set(ref, ...a), w),
+    update: (ref, ...a) => (chk(ref), b.update(ref, ...a), w),
+    delete: (ref) => (chk(ref), b.delete(ref), w),
+    commit: () => (blocked ? Promise.reject(blocked) : b.commit())
+  };
+  return w;
+}
 const myRole = () => state.profile?.role || "user";
 const isAdmin = () => myRole() === "admin";
 const isMinistro = () => myRole() === "ministro";
@@ -369,6 +404,7 @@ async function withBusy(button, fn) {
 
 function firebaseErrorMessage(err) {
   const code = err?.code || "";
+  if (code === "escalasim/read-only") return err.message;
   const map = {
     "auth/invalid-email": "E-mail inválido.",
     "auth/user-disabled": "Este usuário foi desativado.",
@@ -583,78 +619,259 @@ function bindCalendarNav(root, getYm, setYm, rerender) {
 // ---------------------------------------------------------------------
 // Autenticação e bootstrap do perfil
 // ---------------------------------------------------------------------
-/**
- * Garante que o usuário autenticado tenha um documento em /users.
- * REGRA DO PRIMEIRO ADMIN: numa transação, se meta/bootstrap ainda não
- * existe, o perfil é criado como "admin" e meta/bootstrap é gravado com o
- * uid dele. A partir daí, todo novo cadastro entra como "user".
- * O firestore.rules valida exatamente essa condição (existsAfter/getAfter).
- */
-async function ensureProfile(user) {
-  if (state.ensuring) return state.ensuring;
-  const extra = state.pendingProfile || {};
-  state.ensuring = (async () => {
-    const userRef = doc(db, "users", user.uid);
-    const bootRef = doc(db, "meta", "bootstrap");
-    const isFirst = await runTransaction(db, async (tx) => {
-      const existing = await tx.get(userRef);
-      if (existing.exists()) return false;
-      const boot = await tx.get(bootRef);
-      const first = !boot.exists();
-      const data = {
-        name: extra.name || user.displayName || user.email.split("@")[0],
-        email: user.email,
-        phone: extra.phone || "",
-        birthday: extra.birthday || "",
-        functions: extra.functions || [],
-        role: first ? "admin" : "user",
-        active: true,
-        // O primeiro usuário (Admin) entra direto; os demais aguardam aprovação
-        status: first ? "approved" : "pending",
-        createdAt: serverTimestamp()
-      };
-      tx.set(userRef, data);
-      if (first) tx.set(bootRef, { adminUid: user.uid, createdAt: serverTimestamp() });
-      return first;
-    });
-    if (isFirst) toast("Bem-vindo! Você é o primeiro usuário e recebeu o perfil Admin. 👑", "success", 6000);
-  })();
-  try { await state.ensuring; }
-  catch (err) { console.error(err); toast("Não foi possível criar seu perfil: " + firebaseErrorMessage(err), "error", 6000); }
-  finally { state.ensuring = null; state.pendingProfile = null; }
+// ---------------------------------------------------------------------
+// CONTA E IGREJA (multi-igreja)
+//
+//  contas/{uid}                  { email, nome, perfil: {name, phone, birthday} }
+//  contas/{uid}/igrejas/{igId}   { nome, cidade }  "minhas igrejas" (índice)
+//  igrejas/{igId}                dados da igreja (nome, código, plano…)
+//  igrejas/{igId}/membros/{uid}  cadastro da pessoa NAQUELA igreja (papel,
+//                                funções, aprovação). É ele que dá acesso.
+//  codigos/{CODIGO}              { igrejaId, nome } para entrar por código
+//  convites/{igId}_{email}       Admin cadastrou um e-mail que já tinha login
+// ---------------------------------------------------------------------
+const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const TRIAL_DAYS = 15;
+const newCode = () => Array.from({ length: 6 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join("");
+const cleanCode = (s) => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12);
+const lastIgKey = () => `escalasim:igreja:${myId()}`;
+const igStore = DEMO ? sessionStorage : localStorage; // demonstração não deixa rastro
+const joinLink = (code) => `${location.origin}${location.pathname}?igreja=${encodeURIComponent(code)}`;
+
+// Parâmetros do endereço: ?igreja=CODIGO (link de convite) e ?ig=ID (notificação)
+const START_PARAMS = (() => {
+  const p = new URLSearchParams(location.search);
+  const out = { join: cleanCode(p.get("igreja")), ig: p.get("ig") || "" };
+  if (out.join) sessionStorage.setItem("escalasim:join", out.join);
+  if (p.has("igreja") || p.has("ig")) {
+    p.delete("igreja"); p.delete("ig");
+    const q = p.toString();
+    history.replaceState(null, "", location.pathname + (q ? "?" + q : "") + location.hash);
+  }
+  return out;
+})();
+
+function stopAccount() {
+  state.accountUnsubs.forEach((u) => u());
+  state.accountUnsubs = [];
+}
+
+/** Depois do login: acompanha "minhas igrejas" e decide qual abrir. */
+function startAccount(user) {
+  let first = true;
+  state.accountUnsubs.push(onSnapshot(doc(db, "contas", user.uid), (snap) => {
+    state.conta = snap.exists() ? snap.data() : null;
+  }, () => {}));
+  state.accountUnsubs.push(onSnapshot(collection(db, "contas", user.uid, "igrejas"), async (snap) => {
+    state.minhasIgrejas = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => String(a.nome || "").localeCompare(String(b.nome || ""), "pt-BR"));
+    if (first) { first = false; await chooseIgreja(user); }
+    else if (state.shellRendered) renderShell(), router();
+  }, (err) => {
+    console.error("contas", err);
+    toast(firebaseErrorMessage(err), "error");
+    renderWelcome(user);
+  }));
+}
+
+/** Escolhe a igreja a abrir: link de convite > notificação > última usada > primeira. */
+async function chooseIgreja(user) {
+  const join = sessionStorage.getItem("escalasim:join");
+  if (join) return renderJoin(user, join);
+  const accepted = await acceptInvites(user);
+  for (const a of accepted) if (!state.minhasIgrejas.some((x) => x.id === a.id)) state.minhasIgrejas.push(a);
+  const ids = state.minhasIgrejas.map((x) => x.id);
+  if (!ids.length) return renderWelcome(user);
+  const wanted = [START_PARAMS.ig, igStore.getItem(lastIgKey())].find((id) => id && ids.includes(id));
+  START_PARAMS.ig = "";
+  openIgreja(user, wanted || ids[0]);
+}
+
+/** Abre uma igreja: zera os dados da anterior e começa a ouvir os desta. */
+function openIgreja(user, igId) {
+  stopSubscriptions();
+  resetState();
+  state.igrejaId = igId;
+  igStore.setItem(lastIgKey(), igId);
+  $("#app").innerHTML = `<div class="flex min-h-screen items-center justify-center">${loadingBlock()}</div>`;
+  state.igrejaUnsub = onSnapshot(doc(db, "igrejas", igId), (snap) => {
+    const prev = state.igreja;
+    state.igreja = snap.exists() ? { id: snap.id, ...snap.data() } : null;
+    if (state.shellRendered && (prev?.nome !== state.igreja?.nome || prev?.cidade !== state.igreja?.cidade || prev?.logo !== state.igreja?.logo || igrejaReadOnly(prev) !== igrejaReadOnly())) { renderShell(); router(); }
+  }, (err) => console.warn("igreja", err));
+  listenProfile(user);
+}
+
+/** Sai da igreja aberta (ex.: foi removido) e volta para a escolha. */
+async function leaveIgreja(user, igId, msg) {
+  if (msg) toast(msg, "warning", 7000);
+  stopSubscriptions();
+  resetState();
+  state.igrejaId = null;
+  igStore.removeItem(lastIgKey());
+  await deleteDoc(doc(db, "contas", user.uid, "igrejas", igId)).catch(() => {});
+  // o snapshot de "minhas igrejas" é atualizado; escolhe de novo
+  state.minhasIgrejas = state.minhasIgrejas.filter((x) => x.id !== igId);
+  chooseIgreja(user);
+}
+
+function switchIgreja(igId) {
+  if (!igId || igId === state.igrejaId) return;
+  location.hash = "#/dashboard";
+  openIgreja(state.authUser, igId);
+}
+
+// Situação do plano do ministério:
+//  teste (15 dias, sem limite) -> carência (2 dias para assinar) -> grátis (até 5)
+//  ativa (assinada) | bloqueada (suspensa)
+const CARENCIA_DIAS = 2;
+function igrejaPlano(ig = state.igreja) {
+  const p = ig?.plano || {};
+  if (p.status === "ativa") return { status: "ativa", dias: null };
+  if (p.status === "bloqueada") return { status: "bloqueada", dias: null };
+  const ate = p.testeAte?.toMillis ? p.testeAte.toMillis() : (p.testeAte ? Date.parse(p.testeAte) : 0);
+  if (!ate) return { status: "teste", dias: null };
+  const now = Date.now();
+  if (now < ate) return { status: "teste", dias: Math.ceil((ate - now) / 864e5), ate };
+  const fim = ate + CARENCIA_DIAS * 864e5;
+  if (now < fim) return { status: "carencia", dias: Math.ceil((fim - now) / 864e5), ate: fim };
+  return { status: "gratis", dias: null };
+}
+/** Somente leitura: suspenso, ou plano grátis com mais usuários que o limite (após a carência). */
+function igrejaReadOnly(ig = state.igreja) {
+  if (!ig) return false;
+  const st = igrejaPlano(ig).status;
+  if (st === "bloqueada") return true;
+  return st === "gratis" && ig === state.igreja && state.loaded.users && usuariosAtivos() > FAIXAS[0].ate;
+}
+function readOnlyMsg() {
+  if (igrejaPlano().status === "bloqueada") return "O acesso a este ministério está suspenso: dá para consultar, mas não alterar.";
+  return isAdmin()
+    ? `Somente leitura: o ministério tem ${usuariosAtivos()} usuários e o plano grátis cobre até ${FAIXAS[0].ate}. Assine em Plano (ou desative membros) para voltar a editar.`
+    : "Somente leitura por enquanto: o plano do ministério precisa ser regularizado. Fale com a liderança.";
+}
+
+// ---------------------------------------------------------------------
+// Planos por número de usuários ativos (aprovados e não desativados).
+// Teste grátis: sem limite. Depois: até 5 grátis; acima disso, a igreja
+// assina a faixa. Quem passa do limite continua usando, mas novas
+// aprovações ficam pausadas até assinar a faixa certa.
+// Ativação manual (por enquanto): igrejas/{id}.plano = { status: "ativa", limite: 15 | 25 | null }
+// ---------------------------------------------------------------------
+const FAIXAS = [
+  { ate: 5, preco: 0 },
+  { ate: 15, preco: 9.9 },
+  { ate: 25, preco: 19.9 },
+  { ate: Infinity, preco: 24.9 }
+];
+const brl = (v) => (v ? v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) : "Grátis");
+const faixaPara = (n) => FAIXAS.find((f) => n <= f.ate);
+const faixaLabel = (f, i = FAIXAS.indexOf(f)) => (i === 0 ? `Até ${f.ate} usuários` : f.ate === Infinity ? `${FAIXAS[i - 1].ate + 1} ou mais usuários` : `${FAIXAS[i - 1].ate + 1} a ${f.ate} usuários`);
+const usuariosAtivos = () => state.users.filter((u) => isApproved(u) && u.active !== false).length;
+const convitesReservados = () => (isAdmin() ? state.invites.length : 0);
+function limiteUsuarios(ig = state.igreja) {
+  const pl = igrejaPlano(ig);
+  if (pl.status === "teste") return Infinity;
+  if (pl.status === "ativa") return ig?.plano?.limite || Infinity;
+  return FAIXAS[0].ate; // carência e grátis
+}
+const limiteTexto = (l = limiteUsuarios()) => (l === Infinity ? "sem limite" : `até ${l} usuários`);
+
+/** Antes de aprovar/cadastrar/reativar: cabe no plano? Se não, explica e leva ao Plano. */
+async function checkLimite(qtd = 1) {
+  const lim = limiteUsuarios();
+  const usados = usuariosAtivos() + convitesReservados();
+  if (usados + qtd <= lim) return true;
+  const prox = faixaPara(usados + qtd);
+  const ok = await confirmDialog(`Seu ministério já tem <b>${usados} usuário${usados === 1 ? "" : "s"}</b> e o plano atual cobre <b>${limiteTexto(lim)}</b>.<br><br>
+    Para incluir mais pessoas, assine a faixa <b>${faixaLabel(prox)}</b> por <b>${brl(prox.preco)}/mês</b>. Enquanto isso, quem já está na equipe continua usando normalmente.`,
+    { title: "Limite do plano", confirmText: "Ver planos" });
+  if (ok) location.hash = "#/plano";
+  return false;
+}
+
+/** Dados pessoais guardados na conta, para não pedir de novo em outra igreja. */
+async function saveContaPerfil(user, perfil) {
+  await setDoc(doc(db, "contas", user.uid), {
+    email: user.email, nome: perfil.name || user.displayName || "",
+    perfil: { name: perfil.name || "", phone: perfil.phone || "", birthday: perfil.birthday || "" },
+    updatedAt: serverTimestamp()
+  }, { merge: true });
+}
+
+function memberData(user, perfil, extra = {}) {
+  return {
+    name: perfil.name || user.displayName || user.email.split("@")[0],
+    email: user.email,
+    phone: perfil.phone || "",
+    birthday: perfil.birthday || "",
+    functions: perfil.functions || [],
+    active: true,
+    createdAt: serverTimestamp(),
+    ...extra
+  };
+}
+
+/** Cadastrar minha igreja: igreja + eu como Admin + código + índice, de uma vez. */
+async function createIgreja(user, { nome, cidade, uf }, perfil) {
+  const igRef = doc(collection(db, "igrejas"));
+  let code = newCode();
+  for (let i = 0; i < 5 && (await getDoc(doc(db, "codigos", code))).exists(); i++) code = newCode();
+  const batch = writeBatch(db);
+  batch.set(igRef, {
+    nome, cidade, uf, codigo: code,
+    criadoPor: user.uid, criadoPorNome: perfil.name, criadoEm: serverTimestamp(),
+    plano: { status: "teste", testeAte: Timestamp.fromMillis(Date.now() + TRIAL_DAYS * 864e5) },
+    modulos: { audio: true }
+  });
+  batch.set(doc(db, "igrejas", igRef.id, "membros", user.uid), memberData(user, perfil, { role: "admin", status: "approved" }));
+  batch.set(doc(db, "codigos", code), { igrejaId: igRef.id, nome });
+  batch.set(doc(db, "contas", user.uid, "igrejas", igRef.id), { nome, cidade, entrouEm: serverTimestamp() });
+  await batch.commit();
+  await saveContaPerfil(user, perfil).catch(() => {});
+  igStore.setItem(lastIgKey(), igRef.id);
+  return igRef.id;
+}
+
+/** Entrar numa igreja pelo código: fica pendente até o Admin aprovar. */
+async function joinIgreja(user, code, perfil) {
+  const snap = await getDoc(doc(db, "codigos", code));
+  if (!snap.exists()) throw Object.assign(new Error("Código não encontrado. Confira com quem te convidou."), { code: "not-found" });
+  const { igrejaId, nome } = snap.data();
+  const mine = await getDoc(doc(db, "igrejas", igrejaId, "membros", user.uid)).catch(() => null);
+  const batch = writeBatch(db);
+  if (!mine?.exists()) batch.set(doc(db, "igrejas", igrejaId, "membros", user.uid), memberData(user, perfil, { role: "user", status: "pending" }));
+  batch.set(doc(db, "contas", user.uid, "igrejas", igrejaId), { nome, entrouEm: serverTimestamp() });
+  await batch.commit();
+  await saveContaPerfil(user, perfil).catch(() => {});
+  igStore.setItem(lastIgKey(), igrejaId);
+  return igrejaId;
 }
 
 /**
- * Membro excluído e recadastrado pelo Admin: o login (Firebase Auth) dele
- * continuou existindo, então o Admin grava um convite em invites/{email}.
- * No primeiro acesso o cadastro é recriado com os dados do convite.
+ * Convites: um Admin cadastrou o e-mail desta pessoa numa igreja, mas o
+ * e-mail já tinha login. No primeiro acesso, entra direto (aprovado).
  */
-async function acceptInvite(user) {
-  if (!user.email) return false;
-  const ref = doc(db, "invites", user.email.toLowerCase());
+async function acceptInvites(user) {
+  if (!user.email || state.invitesChecked) return [];
+  state.invitesChecked = true;
+  const accepted = [];
   try {
-    const snap = await getDoc(ref);
-    if (!snap.exists()) return false;
-    const inv = snap.data();
-    await setDoc(doc(db, "users", user.uid), {
-      name: inv.name || user.displayName || user.email.split("@")[0],
-      email: user.email,
-      phone: inv.phone || "",
-      birthday: inv.birthday || "",
-      functions: inv.functions || [],
-      role: inv.role || "user",
-      active: true,
-      status: "approved",
-      createdAt: serverTimestamp(),
-      createdBy: inv.createdBy || null
-    });
-    await deleteDoc(ref).catch(() => {});
-    toast("Bem-vindo(a) de volta ao ministério! 🙌", "success", 5000);
-    return true;
+    const snap = await getDocs(query(collection(db, "convites"), where("email", "==", user.email.toLowerCase())));
+    for (const d of snap.docs) {
+      const inv = d.data();
+      const batch = writeBatch(db);
+      batch.set(doc(db, "igrejas", inv.igrejaId, "membros", user.uid), memberData(user, inv, { role: inv.role || "user", status: "approved", createdBy: inv.createdBy || null }));
+      batch.set(doc(db, "contas", user.uid, "igrejas", inv.igrejaId), { nome: inv.igrejaNome || "", entrouEm: serverTimestamp() });
+      batch.delete(d.ref);
+      await batch.commit();
+      igStore.setItem(lastIgKey(), inv.igrejaId);
+      accepted.push({ id: inv.igrejaId, nome: inv.igrejaNome || "" });
+      toast(`Bem-vindo(a)! Você agora faz parte de ${inv.igrejaNome || "um novo ministério"}. 🙌`, "success", 5000);
+    }
   } catch (err) {
-    console.error("acceptInvite", err);
-    return false;
+    console.error("acceptInvites", err);
   }
+  return accepted;
 }
 
 function stopSubscriptions() {
@@ -662,36 +879,31 @@ function stopSubscriptions() {
   state.unsubs = [];
   state.profileUnsub?.();
   state.profileUnsub = null;
+  state.igrejaUnsub?.();
+  state.igrejaUnsub = null;
   stopAudio();
 }
 
 function resetState() {
   state.profile = null;
-  state.users = []; state.songs = []; state.schedules = []; state.unavail = []; state.events = [];
+  state.igreja = null;
+  state.users = []; state.songs = []; state.schedules = []; state.unavail = []; state.events = []; state.invites = [];
   state.loaded = { users: false, songs: false, schedules: false, unavail: false, events: false };
   state.audio = []; state.audioConfig = null; state.audioPrivate = {}; state.audioLoaded = false; state.audioAccess = "";
   state.shellRendered = false;
 }
 
+const igrejaNome = () => state.igreja?.nome || state.minhasIgrejas.find((x) => x.id === state.igrejaId)?.nome || "ministério";
+const UFS = ["AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO"];
+
 function listenProfile(user) {
-  state.profileUnsub = onSnapshot(doc(db, "users", user.uid), async (snap) => {
+  const igId = state.igrejaId;
+  state.profileUnsub = onSnapshot(igDoc("membros", user.uid), async (snap) => {
+    if (state.igrejaId !== igId) return;
     if (!snap.exists()) {
-      // 1) Cadastro excluído pelo Admin enquanto o membro estava logado -> sai
-      if (state.profile) {
-        toast("Seu cadastro foi removido do ministério. Para voltar, faça um novo cadastro.", "warning", 7000);
-        stopSubscriptions();
-        await signOut(auth);
-        return;
-      }
-      // 2) Cadastro em andamento (tela "Criar conta")
-      if (state.pendingProfile) { await ensureProfile(user); return; }
-      // 3) Admin recadastrou este e-mail (convite) -> ativa o cadastro sozinho
-      if (await acceptInvite(user)) return;
-      // 4) Login existe mas não há cadastro (ex.: membro excluído que voltou)
-      renderCompleteProfile(user);
-      return;
+      // Removido pelo Admin (ou índice antigo): sai desta igreja
+      return leaveIgreja(user, igId, state.profile ? `Seu cadastro em ${igrejaNome()} foi removido.` : "");
     }
-    state.pendingProfile = null;
     const prev = state.profile;
     state.profile = { id: snap.id, ...snap.data() };
     if (state.profile.active === false || !isApproved(state.profile)) {
@@ -702,7 +914,7 @@ function listenProfile(user) {
       else renderAwaitingApproval(state.profile);
       return;
     }
-    if (prev && !isApproved(prev)) toast("Seu cadastro foi aprovado! Bem-vindo(a) ao ministério. 🙌", "success", 6000);
+    if (prev && !isApproved(prev)) toast(`Seu cadastro foi aprovado! Bem-vindo(a) a ${igrejaNome()}. 🙌`, "success", 6000);
     if (!state.shellRendered) {
       renderShell();
       subscribeData();
@@ -716,12 +928,152 @@ function listenProfile(user) {
       router();
       if (prev && prev.role !== state.profile.role) toast(`Seu perfil foi alterado para ${ROLES[state.profile.role]?.label}.`, "info");
     }
-  }, (err) => { console.error(err); toast(firebaseErrorMessage(err), "error"); });
+  }, (err) => {
+    console.error(err);
+    if (err?.code === "permission-denied") return leaveIgreja(user, igId, "Você não tem mais acesso a este ministério.");
+    toast(firebaseErrorMessage(err), "error");
+  });
+}
+
+// Campos pessoais + funções (usados ao entrar ou cadastrar uma igreja)
+function personFieldsHTML(user, perfil = {}) {
+  return `
+    <div><label class="${UI.label}">Seu nome completo *</label><input name="name" required autocomplete="name" class="${UI.input}" value="${esc(perfil.name || user.displayName || "")}" placeholder="Seu nome"></div>
+    <div class="grid grid-cols-2 gap-3">
+      <div><label class="${UI.label}">Telefone (WhatsApp)</label><input name="phone" type="tel" autocomplete="tel" class="${UI.input}" value="${esc(perfil.phone || "")}" placeholder="(15) 99999-9999"></div>
+      <div><label class="${UI.label}">Aniversário *</label><input name="birthday" type="date" required max="${todayISO()}" class="${UI.input}" value="${esc(perfil.birthday || "")}"></div>
+    </div>
+    <div><label class="${UI.label}">Suas funções no ministério * <span class="normal-case font-normal">(selecione ao menos uma)</span></label>${functionChipsHTML(perfil.functions || [])}</div>`;
+}
+function readPerson(f) {
+  const perfil = { name: f.name.value.trim(), phone: f.phone.value.trim(), birthday: f.birthday.value || "", functions: $$("input[name=functions]:checked", f).map((i) => i.value) };
+  if (!perfil.name) return { error: "Informe seu nome." };
+  const invalid = validateMemberData(perfil, true);
+  return invalid ? { error: invalid } : { perfil };
+}
+const knownPerfil = () => ({ ...(state.conta?.perfil || {}), ...(state.pendingProfile || {}) });
+
+const backToIgrejaHTML = () => state.minhasIgrejas.length
+  ? `<button type="button" data-back-igreja class="w-full text-center text-sm font-medium text-slate-500 hover:underline">← Voltar para ${esc(state.minhasIgrejas.find((x) => x.id === igStore.getItem(lastIgKey()))?.nome || state.minhasIgrejas[0].nome)}</button>`
+  : `<button type="button" data-action="logout-now" class="w-full text-center text-sm font-medium text-slate-500 hover:underline">Sair</button>`;
+function bindBack(user) {
+  $("[data-back-igreja]")?.addEventListener("click", () => {
+    sessionStorage.removeItem("escalasim:join");
+    const ids = state.minhasIgrejas.map((x) => x.id);
+    const last = igStore.getItem(lastIgKey());
+    openIgreja(user, ids.includes(last) ? last : ids[0]);
+  });
+}
+
+/** Sem igreja ainda (ou "entrar/cadastrar outra igreja"). */
+function renderWelcome(user) {
+  state.shellRendered = false;
+  $("#app").innerHTML = authLayout(`
+    <h2 class="text-xl font-extrabold text-slate-900 dark:text-white">Olá${user.displayName ? `, ${esc(firstName(user.displayName))}` : ""}! 👋</h2>
+    <p class="mt-1 text-sm text-slate-500">${state.minhasIgrejas.length ? "Entre em outro ministério ou cadastre um novo." : "Para começar, entre no seu ministério ou cadastre o seu."}</p>
+
+    <form id="codeForm" class="mt-5 rounded-2xl border border-slate-200 p-4 dark:border-slate-700" novalidate>
+      <p class="flex items-center gap-2 font-bold text-slate-900 dark:text-white">🔑 Tenho um código de convite</p>
+      <p class="mt-0.5 text-xs text-slate-500">Peça o código (ou o link) para a liderança do ministério.</p>
+      <div class="mt-3 flex gap-2">
+        <input name="code" autocomplete="off" autocapitalize="characters" maxlength="12" class="${UI.input} text-center font-mono text-lg font-bold uppercase tracking-[0.25em]" placeholder="EX: K7M2QX">
+        <button type="submit" class="${UI.primary} shrink-0">Entrar</button>
+      </div>
+    </form>
+
+    <div class="mt-3 rounded-2xl border-2 border-brand-200 bg-brand-50/60 p-4 dark:border-brand-500/30 dark:bg-brand-500/10">
+      <p class="flex items-center gap-2 font-bold text-slate-900 dark:text-white">⛪ Sou líder e quero usar no meu ministério</p>
+      <p class="mt-0.5 text-xs text-slate-500">Cadastre seu ministério e teste grátis por ${TRIAL_DAYS} dias. Você vira o Admin e convida a equipe.</p>
+      <button type="button" data-create-igreja class="${UI.primary} mt-3 w-full">Cadastrar meu ministério</button>
+    </div>
+    <div class="mt-5">${backToIgrejaHTML()}</div>`);
+  $("#codeForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const code = cleanCode(e.target.code.value);
+    if (code.length < 4) return toast("Digite o código de convite.", "warning");
+    sessionStorage.setItem("escalasim:join", code);
+    renderJoin(user, code);
+  });
+  $("[data-create-igreja]").addEventListener("click", () => renderCreateIgreja(user));
+  bindBack(user);
+}
+
+/** Entrar numa igreja pelo código (ou link de convite). */
+async function renderJoin(user, code) {
+  state.shellRendered = false;
+  $("#app").innerHTML = authLayout(loadingBlock());
+  let info = null;
+  try { const s = await getDoc(doc(db, "codigos", code)); info = s.exists() ? s.data() : null; } catch (err) { console.error(err); }
+  if (!info) {
+    sessionStorage.removeItem("escalasim:join");
+    toast(`Código "${code}" não encontrado. Confira com quem te convidou.`, "warning", 6000);
+    return renderWelcome(user);
+  }
+  if (state.minhasIgrejas.some((x) => x.id === info.igrejaId)) {
+    sessionStorage.removeItem("escalasim:join");
+    return openIgreja(user, info.igrejaId);
+  }
+  $("#app").innerHTML = authLayout(`
+    <p class="text-xs font-bold uppercase tracking-wider text-brand-600">Convite</p>
+    <h2 class="mt-1 text-xl font-extrabold text-slate-900 dark:text-white">${esc(info.nome)}</h2>
+    <p class="mt-1 text-sm text-slate-500">Confira seus dados. Depois de enviar, a liderança aprova sua entrada.</p>
+    <form id="joinForm" class="mt-5 space-y-4" novalidate>
+      ${personFieldsHTML(user, knownPerfil())}
+      <button type="submit" class="${UI.primary} w-full py-3">Pedir para entrar</button>
+      ${backToIgrejaHTML()}
+    </form>`);
+  bindBack(user);
+  $("#joinForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const r = readPerson(e.target);
+    if (r.error) return toast(r.error, "warning");
+    try {
+      const igId = await withBusy(e.target.querySelector("button[type=submit]"), () => joinIgreja(user, code, r.perfil));
+      sessionStorage.removeItem("escalasim:join");
+      if (!state.minhasIgrejas.some((x) => x.id === igId)) state.minhasIgrejas.push({ id: igId, nome: info.nome });
+      openIgreja(user, igId);
+    } catch (err) { console.error(err); toast(err.code === "not-found" ? err.message : firebaseErrorMessage(err), "error"); }
+  });
+}
+
+/** Cadastrar minha igreja: começa o teste grátis. */
+function renderCreateIgreja(user) {
+  state.shellRendered = false;
+  $("#app").innerHTML = authLayout(`
+    <p class="text-xs font-bold uppercase tracking-wider text-brand-600">Teste grátis · ${TRIAL_DAYS} dias</p>
+    <h2 class="mt-1 text-xl font-extrabold text-slate-900 dark:text-white">Cadastrar meu ministério</h2>
+    <p class="mt-1 text-sm text-slate-500">Você será o <b>Admin</b>: aprova a equipe, monta as escalas e convida quem quiser.</p>
+    <form id="igForm" class="mt-5 space-y-4" novalidate>
+      <div><label class="${UI.label}">Nome do ministério *</label><input name="igNome" required maxlength="80" class="${UI.input}" placeholder="Ex: Louvor Vida Nova - Centro"></div>
+      <div class="grid grid-cols-[1fr_6rem] gap-3">
+        <div><label class="${UI.label}">Cidade *</label><input name="cidade" required maxlength="60" class="${UI.input}" placeholder="Ex: Sorocaba"></div>
+        <div><label class="${UI.label}">UF *</label><select name="uf" required class="${UI.input}"><option value="">—</option>${UFS.map((u) => `<option>${u}</option>`).join("")}</select></div>
+      </div>
+      <div class="border-t border-slate-100 pt-4 dark:border-slate-800"></div>
+      ${personFieldsHTML(user, knownPerfil())}
+      <button type="submit" class="${UI.primary} w-full py-3">Criar ministério e começar</button>
+      <button type="button" data-welcome class="w-full text-center text-sm font-medium text-slate-500 hover:underline">← Voltar</button>
+    </form>`);
+  $("[data-welcome]").addEventListener("click", () => renderWelcome(user));
+  $("#igForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const ig = { nome: f.igNome.value.trim(), cidade: f.cidade.value.trim(), uf: f.uf.value };
+    if (!ig.nome || !ig.cidade || !ig.uf) return toast("Informe o nome do ministério, a cidade e a UF.", "warning");
+    const r = readPerson(f);
+    if (r.error) return toast(r.error, "warning");
+    try {
+      const igId = await withBusy(f.querySelector("button[type=submit]"), () => createIgreja(user, ig, r.perfil));
+      if (!state.minhasIgrejas.some((x) => x.id === igId)) state.minhasIgrejas.push({ id: igId, nome: ig.nome });
+      toast(`Ministério criado! Você tem ${TRIAL_DAYS} dias grátis. Agora convide a equipe em Membros. 🎉`, "success", 7000);
+      openIgreja(user, igId);
+    } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
+  });
 }
 
 function subscribeData() {
   const sub = (name, key, mapFn = (x) => x) => {
-    state.unsubs.push(onSnapshot(collection(db, name), (snap) => {
+    state.unsubs.push(onSnapshot(igCol(name), (snap) => {
       state[key] = mapFn(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
       state.loaded[key] = true;
       scheduleRefresh();
@@ -737,14 +1089,14 @@ function subscribeData() {
       toast(msg, "error", 10000);
     }));
   };
-  sub("users", "users", (a) => a.sort(byName));
+  sub("membros", "users", (a) => a.sort(byName));
   sub("songs", "songs", (a) => a.sort((x, y) => String(x.title).localeCompare(String(y.title), "pt-BR")));
   sub("schedules", "schedules", (a) => a.sort(bySchedAsc));
   sub("unavailability", "unavail", (a) => a.sort((x, y) => String(x.start).localeCompare(String(y.start))));
   sub("events", "events", (a) => a.sort((x, y) => `${x.date} ${x.time || ""}`.localeCompare(`${y.date} ${y.time || ""}`)));
   // Convites pendentes (e-mails que já tinham login e aguardam o 1º acesso)
   if (state.profile?.role === "admin") {
-    state.unsubs.push(onSnapshot(collection(db, "invites"), (snap) => {
+    state.unsubs.push(onSnapshot(query(collection(db, "convites"), where("igrejaId", "==", state.igrejaId)), (snap) => {
       state.invites = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort(byName);
       scheduleRefresh();
     }, (err) => { console.warn("invites", err); state.invites = []; }));
@@ -764,6 +1116,7 @@ function scheduleRefresh() {
     updateConflictBadge();
     updateChatBadge();
     updateAudioBadge();
+    updatePlanBanner();
   });
 }
 
@@ -778,8 +1131,8 @@ function authLayout(inner) {
     <div class="relative w-full max-w-md">
       <div class="mb-6 text-center text-white">
         <div class="mb-3 flex justify-center">${logoMark("h-24 w-24 rounded-full bg-white/10 p-1.5 ring-1 ring-white/25")}</div>
-        <h1 class="text-2xl font-extrabold tracking-tight">Ministério de Louvor</h1>
-        <p class="text-sm text-white/80">Bola de Neve · Sorocaba</p>
+        <h1 class="text-2xl font-extrabold tracking-tight">Escala Sim</h1>
+        <p class="text-sm text-white/80">Escalas e repertório do seu ministério</p>
       </div>
       <div class="rounded-3xl bg-white p-6 shadow-2xl dark:bg-slate-900 sm:p-8">${inner}</div>
       <p class="mt-6 text-center text-xs text-white/70">"Tudo o que tem fôlego louve ao Senhor." · Sl 150:6</p>
@@ -812,8 +1165,7 @@ function renderLogin(mode = "login") {
         <div class="grid grid-cols-2 gap-3">
           <div><label class="${UI.label}">Telefone (WhatsApp)</label><input name="phone" type="tel" autocomplete="tel" class="${UI.input}" placeholder="(15) 99999-9999"></div>
           <div><label class="${UI.label}">Aniversário *</label><input name="birthday" type="date" required max="${todayISO()}" autocomplete="bday" class="${UI.input}"></div>
-        </div>
-        <div><label class="${UI.label}">Funções no ministério * <span class="normal-case font-normal">(selecione ao menos uma)</span></label>${functionChipsHTML()}</div>` : ""}
+        </div>` : ""}
       <div><label class="${UI.label}">E-mail</label><input name="email" type="email" required autocomplete="email" class="${UI.input}" placeholder="voce@email.com"></div>
       <div>
         <label class="${UI.label}">Senha</label>
@@ -824,7 +1176,7 @@ function renderLogin(mode = "login") {
       </div>
       <button type="submit" class="${UI.primary} w-full py-3">${isLogin ? "Entrar" : "Criar minha conta"}</button>
       ${isLogin ? `<button type="button" data-forgot class="w-full text-center text-sm font-medium text-brand-600 hover:underline dark:text-brand-400">Esqueci minha senha</button>`
-                : `<p class="text-center text-xs text-slate-500">O <b>primeiro</b> cadastro do sistema recebe automaticamente o perfil <b>Admin</b>. Os demais entram como <b>User</b>.</p>`}
+                : `<p class="text-center text-xs text-slate-500">Depois de criar a conta, você entra no seu ministério com o <b>código de convite</b> ou cadastra o seu.</p>`}
     </form>
     <div class="mt-6 border-t border-slate-200 pt-5 text-center dark:border-slate-700">
       <button type="button" data-demo class="${UI.secondary} w-full py-3">👀 Conhecer o app (demonstração)</button>
@@ -844,11 +1196,10 @@ function renderLogin(mode = "login") {
       extra = {
         name: f.name.value.trim(),
         phone: f.phone.value.trim(),
-        birthday: f.birthday.value || "",
-        functions: $$("input[name=functions]:checked", f).map((i) => i.value)
+        birthday: f.birthday.value || ""
       };
       if (!extra.name) return toast("Informe seu nome.", "warning");
-      const invalid = validateMemberData(extra, true);
+      const invalid = validateMemberData({ ...extra, functions: ["-"] }, true);
       if (invalid) return toast(invalid, "warning");
     }
     if (!email || password.length < 6) return toast("Informe e-mail e senha (mínimo 6 caracteres).", "warning");
@@ -869,11 +1220,11 @@ function renderLogin(mode = "login") {
         // ministério). Se a senha confere, o cadastro é refeito com os novos dados.
         try {
           await withBusy(btn, () => signInWithEmailAndPassword(auth, email, password));
-          toast("Bem-vindo(a) de volta! Seu cadastro foi refeito.", "success", 5000);
+          toast("Você já tinha uma conta: entramos com ela. 🙌", "success", 5000);
           return;
         } catch {
           state.pendingProfile = null;
-          toast("Este e-mail já tem um login. Se você já fez parte do ministério, use \"Esqueci minha senha\" na aba Entrar, redefina a senha e entre: o sistema vai pedir para completar seu cadastro.", "warning", 9000);
+          toast("Este e-mail já tem uma conta no Escala Sim. Use a aba Entrar (ou \"Esqueci minha senha\").", "warning", 9000);
           return;
         }
       }
@@ -922,33 +1273,6 @@ function demoBannerHTML() {
     </div>`;
 }
 
-/** Tela exibida quando o login existe mas o cadastro foi excluído (ou nunca foi criado). */
-function renderCompleteProfile(user) {
-  $("#app").innerHTML = authLayout(`
-    <h2 class="text-lg font-bold text-slate-900 dark:text-white">Complete seu cadastro</h2>
-    <p class="mt-1 text-sm text-slate-500">Não encontramos seu cadastro no ministério (${esc(user.email)}). Preencha os dados abaixo para se cadastrar novamente.</p>
-    <form id="completeForm" class="mt-5 space-y-4" novalidate>
-      <div><label class="${UI.label}">Nome completo *</label><input name="name" required class="${UI.input}" value="${esc(user.displayName || "")}"></div>
-      <div class="grid grid-cols-2 gap-3">
-        <div><label class="${UI.label}">Telefone (WhatsApp)</label><input name="phone" type="tel" class="${UI.input}" placeholder="(15) 99999-9999"></div>
-        <div><label class="${UI.label}">Aniversário *</label><input name="birthday" type="date" required max="${todayISO()}" class="${UI.input}"></div>
-      </div>
-      <div><label class="${UI.label}">Funções no ministério * <span class="normal-case font-normal">(selecione ao menos uma)</span></label>${functionChipsHTML()}</div>
-      <button type="submit" class="${UI.primary} w-full py-3">Concluir cadastro</button>
-      <button type="button" data-action="logout-now" class="w-full text-center text-sm font-medium text-slate-500 hover:underline">Sair</button>
-    </form>`);
-  $("#completeForm").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const f = e.target;
-    const extra = { name: f.name.value.trim(), phone: f.phone.value.trim(), birthday: f.birthday.value || "", functions: $$("input[name=functions]:checked", f).map((i) => i.value) };
-    if (!extra.name) return toast("Informe seu nome.", "warning");
-    const invalid = validateMemberData(extra, true);
-    if (invalid) return toast(invalid, "warning");
-    state.pendingProfile = extra;
-    await withBusy(f.querySelector("button[type=submit]"), () => ensureProfile(user));
-  });
-}
-
 function openForgotPassword(prefill = "") {
   const m = openModal({
     title: "Recuperar senha",
@@ -975,9 +1299,10 @@ function renderAwaitingApproval(p) {
       <h2 class="mt-3 text-lg font-bold text-slate-900 dark:text-white">${rejected ? "Cadastro não aprovado" : "Cadastro em análise"}</h2>
       <p class="mt-2 text-sm text-slate-600 dark:text-slate-300">${rejected
         ? "Seu cadastro não foi aprovado pela liderança do ministério. Se achar que é um engano, fale com um administrador."
-        : `Olá, <b>${esc(firstName(p.name))}</b>! Seu cadastro foi recebido e está aguardando a aprovação de um administrador do ministério.`}</p>
+        : `Olá, <b>${esc(firstName(p.name))}</b>! Seu pedido para entrar em <b>${esc(igrejaNome())}</b> foi recebido e está aguardando a aprovação de um administrador.`}</p>
       ${rejected ? "" : `<p class="mt-3 text-xs text-slate-400">Esta tela atualiza sozinha assim que o acesso for liberado.</p>`}
-      <button class="${UI.secondary} mt-6 w-full" data-action="logout-now">Sair</button>
+      <button class="${UI.secondary} mt-6 w-full" data-action="igrejas">⛪ Meus ministérios</button>
+      <button class="mt-3 w-full text-center text-sm font-medium text-slate-500 hover:underline" data-action="logout-now">Sair</button>
     </div>`);
 }
 
@@ -986,8 +1311,9 @@ function renderBlocked() {
     <div class="text-center">
       <div class="text-4xl">🔒</div>
       <h2 class="mt-3 text-lg font-bold text-slate-900 dark:text-white">Acesso desativado</h2>
-      <p class="mt-2 text-sm text-slate-600 dark:text-slate-300">Seu acesso ao sistema está desativado. Fale com um administrador do ministério.</p>
-      <button class="${UI.secondary} mt-6 w-full" data-action="logout">Sair</button>
+      <p class="mt-2 text-sm text-slate-600 dark:text-slate-300">Seu acesso a <b>${esc(igrejaNome())}</b> está desativado. Fale com um administrador do ministério.</p>
+      <button class="${UI.secondary} mt-6 w-full" data-action="igrejas">⛪ Meus ministérios</button>
+      <button class="mt-3 w-full text-center text-sm font-medium text-slate-500 hover:underline" data-action="logout">Sair</button>
     </div>`);
 }
 
@@ -1005,6 +1331,7 @@ function navItems() {
     { route: "indisponibilidade", label: "Indisponibilidade", icon: "block" },
     { route: "membros", label: "Membros", icon: "users" },
     can.viewReports() && { route: "relatorios", label: "Relatórios", icon: "chart" },
+    isAdmin() && { route: "plano", label: "Plano", icon: "check" },
     { route: "perfil", label: "Meu perfil", icon: "user" }
   ].filter(Boolean);
 }
@@ -1030,10 +1357,11 @@ function renderShell() {
   $("#app").innerHTML = `
   <div class="min-h-screen">
     <aside class="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-slate-200/70 bg-white px-4 py-5 dark:border-slate-800 dark:bg-slate-900 lg:flex">
-      <a href="#/dashboard" class="mb-6 flex items-center gap-3 px-2">
-        ${logoMark("h-11 w-11")}
-        <span class="leading-tight"><span class="block text-sm font-extrabold text-slate-900 dark:text-white">Louvor BDN</span><span class="block text-xs text-slate-500">Sorocaba</span></span>
-      </a>
+      <button data-action="igrejas" class="mb-6 flex w-full items-center gap-3 rounded-xl px-2 py-1 text-left hover:bg-slate-50 dark:hover:bg-slate-800" title="Trocar de ministério">
+        ${logoMark("h-11 w-11", igrejaLogo())}
+        <span class="min-w-0 flex-1 leading-tight"><span class="block truncate text-sm font-extrabold text-slate-900 dark:text-white">${esc(igrejaNome())}</span><span class="block truncate text-xs text-slate-500">${esc([state.igreja?.cidade, state.igreja?.uf].filter(Boolean).join(" - ") || "Escala Sim")}</span></span>
+        ${icon("chevron", "h-4 w-4 shrink-0 rotate-90 text-slate-400")}
+      </button>
       <nav class="thin-scroll flex-1 space-y-1 overflow-y-auto">${side}</nav>
       <div class="mt-4 space-y-1 border-t border-slate-100 pt-4 dark:border-slate-800">
         <button data-action="theme" class="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"><span data-theme-icon>${icon(isDark() ? "sun" : "moon")}</span><span data-theme-label>${isDark() ? "Modo claro" : "Modo escuro"}</span></button>
@@ -1047,16 +1375,18 @@ function renderShell() {
 
     <div class="lg:pl-64">
       <header class="sticky top-0 z-20 flex items-center justify-between border-b border-slate-200/70 bg-white/85 px-4 py-3 backdrop-blur dark:border-slate-800 dark:bg-slate-900/85 lg:hidden">
-        <a href="#/dashboard" class="flex items-center gap-2">
-          ${logoMark("h-9 w-9")}
-          <span class="text-sm font-extrabold text-slate-900 dark:text-white">Louvor BDN</span>
-        </a>
+        <button data-action="igrejas" class="flex min-w-0 items-center gap-2 text-left" title="Trocar de ministério">
+          ${logoMark("h-9 w-9", igrejaLogo())}
+          <span class="truncate text-sm font-extrabold text-slate-900 dark:text-white">${esc(igrejaNome())}</span>
+          ${icon("chevron", "h-4 w-4 shrink-0 rotate-90 text-slate-400")}
+        </button>
         <div class="flex items-center gap-1">
           <button data-action="theme" class="${UI.iconBtn}" aria-label="Alternar tema"><span data-theme-icon>${icon(isDark() ? "sun" : "moon")}</span></button>
           <a href="#/perfil" aria-label="Meu perfil">${avatar(p, "h-9 w-9 text-xs")}</a>
         </div>
       </header>
       ${demoBannerHTML()}
+      ${planBannerHTML()}
       <main id="view" class="pb-safe-nav mx-auto max-w-5xl px-4 pt-5 sm:px-6 lg:pt-8"></main>
     </div>
 
@@ -1094,6 +1424,7 @@ function openMoreMenu() {
     { route: "indisponibilidade", label: "Datas indisponíveis", icon: "block", desc: "Bloqueie sua agenda" },
     { route: "membros", label: "Membros", icon: "users", desc: "Equipe do ministério" },
     can.viewReports() && { route: "relatorios", label: "Relatórios", icon: "chart", desc: "Músicas mais tocadas" },
+    isAdmin() && { route: "plano", label: "Plano", icon: "check", desc: "Usuários e assinatura do ministério" },
     { route: "perfil", label: "Meu perfil", icon: "user", desc: "Seus dados e funções" }
   ].filter(Boolean);
   const m = openModal({
@@ -1109,6 +1440,11 @@ function openMoreMenu() {
             ${i.route === "audio" ? `<span data-audio-badge class="hidden rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}
             ${icon("chevron", "h-4 w-4 text-slate-400")}
           </a>`).join("")}
+        <button data-go data-action="igrejas" class="flex w-full items-center gap-3 rounded-2xl p-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800">
+          <span class="grid h-10 w-10 place-items-center rounded-xl bg-brand-50 text-lg dark:bg-brand-500/10">⛪</span>
+          <span class="flex-1"><span class="block text-sm font-semibold text-slate-800 dark:text-slate-100">Meus ministérios</span><span class="block text-xs text-slate-500">Trocar, entrar ou cadastrar outra</span></span>
+          ${icon("chevron", "h-4 w-4 text-slate-400")}
+        </button>
         <button data-go data-action="theme" class="flex w-full items-center gap-3 rounded-2xl p-3 hover:bg-slate-50 dark:hover:bg-slate-800">
           <span class="grid h-10 w-10 place-items-center rounded-xl bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300" data-theme-icon>${icon(isDark() ? "sun" : "moon")}</span>
           <span class="text-sm font-semibold" data-theme-label>${isDark() ? "Modo claro" : "Modo escuro"}</span>
@@ -1124,15 +1460,257 @@ function openMoreMenu() {
   updateAudioBadge();
 }
 
+/** Convite para a equipe: código e link (Admin vê no topo de Membros). */
+function inviteCardHTML() {
+  const code = state.igreja?.codigo;
+  if (!code || !can.manageMembers()) return "";
+  const link = joinLink(code);
+  const msg = `Oi! Entre na equipe de ${igrejaNome()} no Escala Sim: ${link}\n(ou use o código ${code})`;
+  return `
+    <div class="mb-5 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <div class="min-w-0 flex-1">
+        <p class="text-sm font-bold text-slate-900 dark:text-white">📨 Convide sua equipe</p>
+        <p class="mt-0.5 text-xs text-slate-500">Quem entrar pelo link ou código fica aguardando sua aprovação aqui.</p>
+        ${state.loaded.users ? `<a href="#/plano" class="mt-1 inline-block text-xs font-semibold text-brand-600 hover:underline dark:text-brand-400">👥 ${usuariosAtivos()} usuário${usuariosAtivos() === 1 ? "" : "s"} ativo${usuariosAtivos() === 1 ? "" : "s"} · plano ${limiteTexto()}</a>` : ""}
+      </div>
+      <button data-action="copy-invite" data-what="code" class="rounded-xl bg-slate-100 px-3 py-2 font-mono text-lg font-extrabold tracking-[0.2em] text-slate-900 hover:bg-slate-200 dark:bg-slate-800 dark:text-white" title="Copiar código">${esc(code)}</button>
+      <div class="flex gap-2">
+        <button data-action="copy-invite" data-what="link" class="${UI.secondary} px-3 py-2 text-xs">Copiar link</button>
+        <a href="https://wa.me/?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener" class="${UI.primary} px-3 py-2 text-xs">WhatsApp</a>
+      </div>
+    </div>`;
+}
+
+/** Aviso do plano: teste grátis, limite de usuários (Admin) ou acesso suspenso. */
+const planBannerHTML = () => `<div data-plan-banner>${planBannerInner()}</div>`;
+function planBannerInner() {
+  if (!state.igreja) return "";
+  const pl = igrejaPlano();
+  const link = `<a href="#/plano" class="ml-1 underline underline-offset-2">Ver planos</a>`;
+  const diasTxt = (d) => (d <= 1 ? "1 dia" : `${d} dias`);
+  if (igrejaReadOnly()) return `
+    <div class="border-b border-rose-200 bg-rose-50 px-4 py-2 text-center text-xs font-semibold text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
+      🔒 ${esc(readOnlyMsg())} ${pl.status === "bloqueada" ? (isAdmin() ? "contato@escalasim.com.br" : "") : isAdmin() ? link : ""}
+    </div>`;
+  if (!isAdmin()) return "";
+  const n = state.loaded.users ? usuariosAtivos() : 0;
+  const faixa = faixaPara(Math.max(n, 1));
+  if (pl.status === "teste" && pl.dias !== null) {
+    if (pl.dias <= 3 && n > FAIXAS[0].ate) return `
+    <div class="border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-center text-xs font-semibold text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
+      ⏳ Seu teste termina em ${diasTxt(pl.dias)}. Você tem ${n} usuários: faixa de ${brl(faixa.preco)}/mês. ${link}
+    </div>`;
+    return `
+    <div class="border-b border-brand-200 bg-brand-50 px-4 py-1.5 text-center text-xs font-semibold text-brand-800 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-brand-200">
+      ✨ Teste grátis sem limite de usuários: ${pl.dias <= 1 ? "termina em 1 dia" : `${pl.dias} dias restantes`} ${link}
+    </div>`;
+  }
+  if (!state.loaded.users) return "";
+  if (pl.status === "carencia" && n > FAIXAS[0].ate) return `
+    <div class="border-b border-amber-300 bg-amber-100 px-4 py-2 text-center text-xs font-semibold text-amber-950 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-50">
+      ⏳ O teste grátis acabou. Assine até <b>${new Date(pl.ate).toLocaleDateString("pt-BR")}</b> para seguir com ${n} usuários (${brl(faixa.preco)}/mês). Depois disso, o ministério fica somente leitura. ${link}
+    </div>`;
+  const lim = limiteUsuarios();
+  if (n > lim) return `
+    <div class="border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-center text-xs font-semibold text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
+      ⚠️ ${n} usuários ativos e o plano cobre ${limiteTexto(lim)}. Novas aprovações estão pausadas. ${link}
+    </div>`;
+  if (n === lim) return `
+    <div class="border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-center text-xs font-semibold text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
+      👥 Limite do plano atingido (${lim} usuários). ${link}
+    </div>`;
+  return "";
+}
+function updatePlanBanner() {
+  const el = $("[data-plan-banner]");
+  if (el) el.innerHTML = planBannerInner();
+}
+
+const planoRoute = {
+  render(el) {
+    const pl = igrejaPlano();
+    const n = usuariosAtivos(), lim = limiteUsuarios();
+    const atual = faixaPara(Math.max(n, 1));
+    // No limite (ou acima): oferece a faixa que libera a próxima pessoa
+    const alvo = lim !== Infinity && n >= lim ? faixaPara(n + 1) : atual;
+    const pago = pl.status === "ativa" ? (state.igreja?.plano?.limite ? faixaPara(state.igreja.plano.limite) : null) : null;
+    const precisa = alvo.preco && !(pago && pago.ate >= (alvo === atual ? n : n + 1));
+    const statusTxt = pl.status === "teste" ? `Teste grátis · ${pl.dias <= 0 ? "termina hoje" : `${pl.dias} dia${pl.dias === 1 ? "" : "s"} restante${pl.dias === 1 ? "" : "s"}`} · sem limite de usuários`
+      : pl.status === "ativa" ? (pago ? `Plano ativo · ${faixaLabel(pago)} · ${brl(pago.preco)}/mês` : "Plano ativo · sem limite de usuários")
+      : pl.status === "bloqueada" ? "Acesso suspenso"
+      : pl.status === "carencia" ? `Teste encerrado · ${pl.dias <= 1 ? "1 dia" : `${pl.dias} dias`} para assinar (até ${new Date(pl.ate).toLocaleDateString("pt-BR")})`
+      : igrejaReadOnly() ? `Somente leitura · plano grátis cobre até ${FAIXAS[0].ate} usuários`
+      : `Plano grátis · até ${FAIXAS[0].ate} usuários`;
+    const pct = lim === Infinity ? 0 : Math.min(100, (n / lim) * 100);
+    const over = n > lim;
+    const msg = `Olá! Quero assinar o Escala Sim.\nMinistério: ${igrejaNome()} (${[state.igreja?.cidade, state.igreja?.uf].filter(Boolean).join("/")})\nCódigo: ${state.igreja?.codigo || ""}\nUsuários ativos: ${n}\nFaixa: ${faixaLabel(alvo)} · ${brl(alvo.preco)}/mês`;
+    el.innerHTML = `
+      ${pageHeader("Plano", `Assinatura · ${esc(igrejaNome())}`)}
+      <div class="grid gap-5 lg:grid-cols-5">
+        <section class="${UI.card} p-5 lg:col-span-2">
+          <p class="text-xs font-bold uppercase tracking-wider text-slate-400">Situação</p>
+          <p class="mt-1 text-base font-bold text-slate-900 dark:text-white">${esc(statusTxt)}</p>
+          <div class="mt-5 flex items-end justify-between">
+            <p class="text-sm text-slate-500">Usuários ativos</p>
+            <p class="text-2xl font-extrabold ${over ? "text-amber-600" : "text-slate-900 dark:text-white"}">${n}<span class="text-sm font-semibold text-slate-400"> / ${lim === Infinity ? "∞" : lim}</span></p>
+          </div>
+          <div class="mt-2 h-2.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800"><div class="h-full rounded-full ${over ? "bg-amber-500" : "bg-brand-600"}" style="width:${pct}%"></div></div>
+          <p class="mt-3 text-xs text-slate-500">Contam só membros <b>aprovados e ativos</b>. Pedidos em análise, recusados e desativados não contam.${convitesReservados() ? ` Convites aguardando primeiro acesso: ${convitesReservados()}.` : ""}</p>
+          ${over ? `<p class="mt-3 rounded-xl bg-amber-50 p-3 text-xs font-semibold text-amber-900 dark:bg-amber-500/10 dark:text-amber-100">${
+            igrejaReadOnly() ? `O ministério está <b>somente leitura</b>. Para voltar a editar, assine a faixa ao lado ou desative membros até ficar com ${FAIXAS[0].ate}. Nenhum dado é perdido.`
+            : pl.status === "carencia" ? `Assine até ${new Date(pl.ate).toLocaleDateString("pt-BR")}. Depois disso, com mais de ${FAIXAS[0].ate} usuários, o ministério fica <b>somente leitura</b> até assinar.`
+            : "Novas aprovações estão pausadas. Quem já está na equipe continua usando normalmente."}</p>` : ""}
+          ${pl.status === "teste" ? `<p class="mt-3 rounded-xl bg-brand-50 p-3 text-xs text-brand-800 dark:bg-brand-500/10 dark:text-brand-200">Depois do teste, ministérios com até ${FAIXAS[0].ate} usuários continuam <b>grátis para sempre</b>. Com mais gente, há ${CARENCIA_DIAS} dias para assinar a faixa; depois disso, o ministério fica somente leitura até assinar.</p>` : ""}
+        </section>
+        <section class="${UI.card} p-5 lg:col-span-3">
+          <p class="text-xs font-bold uppercase tracking-wider text-slate-400">Faixas</p>
+          <ul class="mt-3 space-y-2">${FAIXAS.map((f, i) => {
+            const isAtual = f === atual, isPago = pago && f === pago;
+            return `
+            <li class="flex items-center gap-3 rounded-2xl border p-3 ${isAtual ? "border-brand-400 bg-brand-50 dark:border-brand-500/50 dark:bg-brand-500/10" : "border-slate-200 dark:border-slate-700"}">
+              <span class="min-w-0 flex-1">
+                <span class="block text-sm font-bold text-slate-900 dark:text-white">${faixaLabel(f, i)}</span>
+                ${isAtual ? `<span class="block text-xs font-semibold text-brand-700 dark:text-brand-300">Faixa do seu ministério hoje (${n} usuário${n === 1 ? "" : "s"})</span>` : ""}
+                ${isPago && !isAtual ? `<span class="block text-xs text-slate-500">Faixa assinada</span>` : ""}
+              </span>
+              <span class="text-right"><span class="block text-base font-extrabold text-slate-900 dark:text-white">${brl(f.preco)}</span>${f.preco ? `<span class="block text-[11px] text-slate-500">por mês</span>` : ""}</span>
+            </li>`;
+          }).join("")}</ul>
+          ${precisa ? `
+            <div class="mt-5 rounded-2xl bg-slate-50 p-4 dark:bg-slate-800/60">
+              <p class="text-sm font-bold text-slate-900 dark:text-white">Assinar ${faixaLabel(alvo)} · ${brl(alvo.preco)}/mês</p>
+              ${alvo !== atual ? `<p class="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">Necessário para aprovar mais pessoas.</p>` : ""}
+              <p class="mt-1 text-xs text-slate-500">O pagamento é por Pix. Envie seu pedido: respondemos com os dados do Pix e ativamos seu ministério assim que o pagamento for confirmado.</p>
+              <div class="mt-3 flex flex-wrap gap-2">
+                <a class="${UI.primary}" href="mailto:contato@escalasim.com.br?subject=${encodeURIComponent(`Assinatura Escala Sim - ${igrejaNome()}`)}&body=${encodeURIComponent(msg)}">✉️ Pedir assinatura por e-mail</a>
+              </div>
+            </div>` : ""}
+          <p class="mt-4 text-xs text-slate-400">Se a equipe crescer ou diminuir, o novo valor vale a partir da próxima cobrança.</p>
+        </section>
+      </div>`;
+  },
+  refresh(el) { this.render(el); }
+};
+
+/** Reduz a imagem escolhida para um quadrado pequeno (cabe no documento da igreja). */
+function resizeLogo(file, size = 256) {
+  return new Promise((resolve, reject) => {
+    if (!/^image\//.test(file.type)) return reject(new Error("Escolha um arquivo de imagem (PNG ou JPG)."));
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const side = Math.min(img.naturalWidth, img.naturalHeight);
+      const c = document.createElement("canvas");
+      c.width = c.height = size;
+      const ctx = c.getContext("2d");
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, size, size);
+      let out = c.toDataURL("image/webp", 0.85);
+      if (!out.startsWith("data:image/webp")) out = c.toDataURL("image/png");
+      if (out.length > 300000) out = c.toDataURL("image/jpeg", 0.8);
+      resolve(out);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Não foi possível ler esta imagem.")); };
+    img.src = url;
+  });
+}
+
+/** Admin: nome, cidade e logo da igreja. */
+function openIgrejaForm() {
+  if (!isAdmin() || !state.igreja) return;
+  const ig = state.igreja;
+  let logo = ig.logo || "";
+  const m = openModal({
+    title: "Dados do ministério",
+    body: `
+      <form id="igEditForm" class="space-y-4" novalidate>
+        <div class="flex items-center gap-4">
+          <span data-logo-prev>${logoMark("h-20 w-20", logo || LOGO_SRC)}</span>
+          <div class="flex flex-col gap-2">
+            <label class="${UI.secondary} cursor-pointer text-center">📷 ${logo ? "Trocar logo" : "Enviar logo"}<input type="file" accept="image/*" data-logo-file class="hidden"></label>
+            <button type="button" data-logo-rm class="text-left text-xs font-semibold text-rose-600 hover:underline ${logo ? "" : "hidden"}">Remover logo (voltar ao padrão)</button>
+          </div>
+        </div>
+        <p class="-mt-2 text-xs text-slate-500">Aparece no topo do app para toda a equipe. Use uma imagem quadrada; ela é recortada no centro.</p>
+        <div><label class="${UI.label}">Nome do ministério *</label><input name="igNome" required maxlength="80" class="${UI.input}" value="${esc(ig.nome || "")}"></div>
+        <div class="grid grid-cols-[1fr_6rem] gap-3">
+          <div><label class="${UI.label}">Cidade *</label><input name="cidade" required maxlength="60" class="${UI.input}" value="${esc(ig.cidade || "")}"></div>
+          <div><label class="${UI.label}">UF *</label><select name="uf" required class="${UI.input}"><option value="">—</option>${UFS.map((u) => `<option ${u === ig.uf ? "selected" : ""}>${u}</option>`).join("")}</select></div>
+        </div>
+      </form>`,
+    footer: `<button class="${UI.secondary}" data-cancel>Cancelar</button><button class="${UI.primary}" data-save>${icon("check", "h-4 w-4")} Salvar</button>`
+  });
+  const f = $("#igEditForm", m.el);
+  const showLogo = () => {
+    $("[data-logo-prev]", m.el).innerHTML = logoMark("h-20 w-20", logo || LOGO_SRC);
+    $("[data-logo-rm]", m.el).classList.toggle("hidden", !logo);
+  };
+  $("[data-logo-file]", m.el).addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try { logo = await resizeLogo(file); showLogo(); }
+    catch (err) { toast(err.message, "warning"); }
+    e.target.value = "";
+  });
+  $("[data-logo-rm]", m.el).addEventListener("click", () => { logo = ""; showLogo(); });
+  $("[data-cancel]", m.el).addEventListener("click", m.close);
+  $("[data-save]", m.el).addEventListener("click", async (e) => {
+    const data = { nome: f.igNome.value.trim(), cidade: f.cidade.value.trim(), uf: f.uf.value };
+    if (!data.nome || !data.cidade || !data.uf) return toast("Informe o nome do ministério, a cidade e a UF.", "warning");
+    try {
+      await withBusy(e.currentTarget, async () => {
+        const batch = writeBatch(db);
+        batch.update(doc(db, "igrejas", state.igrejaId), { ...data, logo: logo || deleteField(), atualizadoEm: serverTimestamp() });
+        batch.set(doc(db, "contas", myId(), "igrejas", state.igrejaId), { nome: data.nome, cidade: data.cidade }, { merge: true });
+        if (ig.codigo) batch.set(doc(db, "codigos", ig.codigo), { igrejaId: state.igrejaId, nome: data.nome });
+        await batch.commit();
+      });
+      m.close();
+      toast("Dados do ministério salvos!");
+    } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
+  });
+}
+
+/** Minhas igrejas: trocar, entrar em outra ou cadastrar uma nova. */
+function openIgrejasMenu() {
+  const user = state.authUser;
+  const m = openModal({
+    title: "Meus ministérios",
+    size: "sm",
+    body: `
+      <div class="space-y-2">
+        ${state.minhasIgrejas.map((ig) => {
+          const cur = ig.id === state.igrejaId;
+          return `
+          <button data-ig="${esc(ig.id)}" class="flex w-full items-center gap-3 rounded-2xl border p-3 text-left transition ${cur ? "border-brand-400 bg-brand-50 dark:border-brand-500/50 dark:bg-brand-500/10" : "border-slate-200 hover:border-brand-300 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"}">
+            ${cur && state.igreja?.logo ? logoMark("h-10 w-10", state.igreja.logo) : `<span class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-slate-100 text-lg dark:bg-slate-800">⛪</span>`}
+            <span class="min-w-0 flex-1"><span class="block truncate text-sm font-bold text-slate-900 dark:text-white">${esc(cur ? igrejaNome() : ig.nome || "Ministério")}</span>${ig.cidade ? `<span class="block truncate text-xs text-slate-500">${esc(ig.cidade)}</span>` : ""}</span>
+            ${cur ? `<span class="rounded-full bg-brand-600 px-2 py-0.5 text-[11px] font-bold text-white">Aberta</span>` : icon("chevron", "h-4 w-4 text-slate-400")}
+          </button>`;
+        }).join("")}
+        <button data-other class="flex w-full items-center gap-3 rounded-2xl border border-dashed border-slate-300 p-3 text-left text-sm font-semibold text-slate-600 hover:border-brand-400 hover:text-brand-700 dark:border-slate-600 dark:text-slate-300">
+          <span class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-slate-50 dark:bg-slate-800">${icon("plus", "h-5 w-5")}</span>
+          Entrar ou cadastrar outro ministério
+        </button>
+        ${isAdmin() && state.profile && isApproved(state.profile) ? `<button data-edit-ig class="${UI.secondary} mt-2 w-full">⚙️ Logo e dados do ministério</button>` : ""}
+      </div>`
+  });
+  $("[data-edit-ig]", m.el)?.addEventListener("click", () => { m.close(); openIgrejaForm(); });
+  $$("[data-ig]", m.el).forEach((b) => b.addEventListener("click", () => { m.close(); switchIgreja(b.dataset.ig); }));
+  $("[data-other]", m.el).addEventListener("click", () => { m.close(); stopSubscriptions(); resetState(); renderWelcome(user); });
+}
+
 // ---------------------------------------------------------------------
 // Roteador (hash)
 // ---------------------------------------------------------------------
-const routes = {};
+const routes = { plano: planoRoute };
 function router() {
   if (!state.shellRendered) return;
   const [, route = "dashboard", param] = (location.hash || "#/dashboard").split("/");
   const view = routes[route] || routes.dashboard;
   if (route === "relatorios" && !can.viewReports()) { location.hash = "#/dashboard"; return; }
+  if (route === "plano" && !isAdmin()) { location.hash = "#/dashboard"; return; }
   state.currentView?.leave?.();
   state.currentView = { ...view, param };
   const el = $("#view");
@@ -1615,7 +2193,7 @@ const chat = {
     this.allowed = canSeeChat(scheduleById(sid));
     if (!this.allowed) return;
     this.el = $("[data-chat]", root);
-    const q = query(collection(db, "schedules", sid, "messages"), orderBy("createdAt"), limitToLast(300));
+    const q = query(igCol("schedules", sid, "messages"), orderBy("createdAt"), limitToLast(300));
     this.unsub = onSnapshot(q, (snap) => {
       this.loaded = true;
       this.messages = snap.docs.map((d) => {
@@ -1707,10 +2285,10 @@ const chat = {
       input.value = ""; grow(); input.focus();
       try {
         const batch = writeBatch(db);
-        batch.set(doc(collection(db, "schedules", sid, "messages")), {
+        batch.set(doc(igCol("schedules", sid, "messages")), {
           text, uid: myId(), name: p.name, createdAt: serverTimestamp(), clientAt: now
         });
-        batch.update(doc(db, "schedules", sid), {
+        batch.update(igDoc("schedules", sid), {
           messageCount: increment(1), lastMessageAt: now, lastMessageBy: myId(), lastMessageName: p.name
         });
         await batch.commit();
@@ -1728,8 +2306,8 @@ const chat = {
     if (!(await confirmDialog("Apagar esta mensagem para todos?", { title: "Apagar mensagem", confirmText: "Apagar", danger: true }))) return;
     try {
       const batch = writeBatch(db);
-      batch.delete(doc(db, "schedules", sid, "messages", mid));
-      batch.update(doc(db, "schedules", sid), { messageCount: increment(-1) });
+      batch.delete(igDoc("schedules", sid, "messages", mid));
+      batch.update(igDoc("schedules", sid), { messageCount: increment(-1) });
       await batch.commit();
     } catch (err) { toast(firebaseErrorMessage(err), "error"); }
   }
@@ -2189,10 +2767,10 @@ function openScheduleForm(existing = null, prefill = {}) {
     try {
       await withBusy(e.currentTarget, async () => {
         if (existing) {
-          await updateDoc(doc(db, "schedules", existing.id), data);
+          await updateDoc(igDoc("schedules", existing.id), data);
           toast("Escala atualizada!");
         } else {
-          const ref = await addDoc(collection(db, "schedules"), { ...data, createdBy: myId(), createdByName: state.profile.name, createdAt: serverTimestamp() });
+          const ref = await addDoc(igCol("schedules"), { ...data, createdBy: myId(), createdByName: state.profile.name, createdAt: serverTimestamp() });
           toast("Escala criada com sucesso! 🎉");
           location.hash = `#/escala/${ref.id}`;
         }
@@ -2213,7 +2791,7 @@ function openSetlistEditor(s) {
   $("[data-cancel]", m.el).addEventListener("click", m.close);
   $("[data-save]", m.el).addEventListener("click", async (e) => {
     try {
-      await withBusy(e.currentTarget, () => updateDoc(doc(db, "schedules", s.id), {
+      await withBusy(e.currentTarget, () => updateDoc(igDoc("schedules", s.id), {
         songs: editor.get(), updatedAt: serverTimestamp(), updatedBy: myId(), updatedByName: state.profile.name
       }));
       toast("Músicas atualizadas!"); m.close();
@@ -2237,7 +2815,7 @@ function openRoteiroEditor(s) {
   $("[data-cancel]", m.el).addEventListener("click", m.close);
   $("[data-save]", m.el).addEventListener("click", async (e) => {
     try {
-      await withBusy(e.currentTarget, () => updateDoc(doc(db, "schedules", s.id), {
+      await withBusy(e.currentTarget, () => updateDoc(igDoc("schedules", s.id), {
         roteiro: ta.value.trim(), updatedAt: serverTimestamp(), updatedBy: myId(), updatedByName: state.profile.name
       }));
       toast("Comentários salvos!"); m.close();
@@ -2411,13 +2989,13 @@ function openEventForm(existing = null, date = null) {
     try {
       await withBusy(ev.currentTarget, async () => {
         if (existing) {
-          await updateDoc(doc(db, "events", existing.id), data);
+          await updateDoc(igDoc("events", existing.id), data);
         } else {
           const times = Math.max(1, Number(form.repeat.value) || 1);
           const batch = writeBatch(db);
           const seriesId = times > 1 ? `s${Date.now()}` : null;
           for (let i = 0; i < times; i++) {
-            batch.set(doc(collection(db, "events")), {
+            batch.set(doc(igCol("events")), {
               ...data, date: addDays(data.date, i * 7), seriesId,
               createdBy: myId(), createdByName: state.profile.name, createdAt: serverTimestamp()
             });
@@ -2447,7 +3025,7 @@ function deleteEvent(e) {
   const run = async (list) => {
     try {
       const batch = writeBatch(db);
-      list.forEach((x) => batch.delete(doc(db, "events", x.id)));
+      list.forEach((x) => batch.delete(igDoc("events", x.id)));
       await batch.commit();
       toast(list.length > 1 ? `${list.length} eventos excluídos.` : "Evento excluído.");
       m.close();
@@ -2607,8 +3185,8 @@ function openSongForm(existing = null, opts = {}) {
     try {
       let newId = null;
       await withBusy(e.currentTarget, async () => {
-        if (existing) await updateDoc(doc(db, "songs", existing.id), data);
-        else newId = (await addDoc(collection(db, "songs"), { ...data, createdBy: myId(), createdByName: state.profile.name, createdAt: serverTimestamp() })).id;
+        if (existing) await updateDoc(igDoc("songs", existing.id), data);
+        else newId = (await addDoc(igCol("songs"), { ...data, createdBy: myId(), createdByName: state.profile.name, createdAt: serverTimestamp() })).id;
       });
       toast(existing ? "Música atualizada!" : opts.onSaved ? "Música cadastrada e adicionada à escala! 🎶" : "Música adicionada ao repertório! 🎶");
       m.close();
@@ -2624,7 +3202,8 @@ routes.membros = {
   render(el) {
     const f = state.filters.membros;
     el.innerHTML = `
-      ${pageHeader("Membros", "Equipe do Ministério de Louvor", can.manageMembers() ? `<button data-action="new-member" class="${UI.primary}">${icon("plus", "h-4 w-4")} Novo membro</button>` : "")}
+      ${pageHeader("Membros", `Equipe · ${esc(igrejaNome())}`, can.manageMembers() ? `<button data-action="new-member" class="${UI.primary}">${icon("plus", "h-4 w-4")} Novo membro</button>` : "")}
+      ${inviteCardHTML()}
       <div class="relative mb-3">
         <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400">${icon("search", "h-4 w-4")}</span>
         <input data-q type="search" value="${esc(f.q)}" placeholder="Buscar membro…" class="${UI.input} pl-10">
@@ -2682,7 +3261,7 @@ routes.membros = {
     const invitesHTML = invites.length ? `
       <div class="mb-5 rounded-2xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-500/30 dark:bg-amber-500/10">
         <p class="text-sm font-bold text-amber-800 dark:text-amber-300">⏳ Aguardando primeiro acesso (${invites.length})</p>
-        <p class="mt-0.5 text-xs text-amber-700/80 dark:text-amber-300/80">E-mails recadastrados que já tinham login. O cadastro é ativado quando a pessoa entrar no sistema.</p>
+        <p class="mt-0.5 text-xs text-amber-700/80 dark:text-amber-300/80">E-mails que já tinham conta no Escala Sim. O cadastro é ativado quando a pessoa entrar.</p>
         <ul class="mt-3 space-y-2">${invites.map((i) => `
           <li class="flex items-center gap-3 rounded-xl bg-white/80 p-2.5 dark:bg-slate-900/60">
             ${avatar({ id: i.email, name: i.name }, "h-9 w-9 text-xs")}
@@ -2820,7 +3399,7 @@ function openMemberForm(existing = null) {
     try {
       await withBusy(e.currentTarget, async () => {
         if (existing) {
-          await updateDoc(doc(db, "users", existing.id), { ...data, role, updatedAt: serverTimestamp() });
+          await updateDoc(igDoc("membros", existing.id), { ...data, role, updatedAt: serverTimestamp() });
         } else {
           const email = form.email.value.trim().toLowerCase();
           const password = form.password.value;
@@ -2830,25 +3409,25 @@ function openMemberForm(existing = null) {
           }
           try {
             const uid = await createAuthAccount(email, password);
-            await setDoc(doc(db, "users", uid), { ...data, email, role, active: true, status: "approved", createdAt: serverTimestamp(), createdBy: myId() });
+            const batch = writeBatch(db);
+            batch.set(igDoc("membros", uid), { ...data, email, role, active: true, status: "approved", createdAt: serverTimestamp(), createdBy: myId() });
+            batch.set(doc(db, "contas", uid, "igrejas", state.igrejaId), { nome: igrejaNome(), cidade: state.igreja?.cidade || "", entrouEm: serverTimestamp() });
+            await batch.commit();
           } catch (err) {
             if (err?.code !== "auth/email-already-in-use") throw err;
-            // O e-mail ainda tem login no Firebase Auth (membro excluído antes).
-            // O navegador não consegue apagar esse login, então o cadastro fica
-            // pré-aprovado (convite) e é ativado no primeiro acesso do membro.
-            await setDoc(doc(db, "invites", email), { ...data, email, role, createdAt: serverTimestamp(), createdBy: myId(), createdByName: state.profile.name });
-            let sent = true;
-            try { await sendPasswordResetEmail(auth, email); } catch (e2) { console.warn(e2); sent = false; }
-            reinvited = { email, sent };
+            // O e-mail já tem conta no Escala Sim (outra igreja ou cadastro
+            // antigo). O cadastro fica pré-aprovado (convite) e é ativado
+            // quando a pessoa entrar com a conta que já tem.
+            await setDoc(doc(db, "convites", `${state.igrejaId}_${email}`), { ...data, email, role, igrejaId: state.igrejaId, igrejaNome: igrejaNome(), createdAt: serverTimestamp(), createdBy: myId(), createdByName: state.profile.name });
+            reinvited = { email };
           }
         }
       });
       m.close();
       if (reinvited) {
-        await confirmDialog(`O e-mail <b>${esc(reinvited.email)}</b> já tinha um login de acesso (de um cadastro anterior), por isso a senha inicial não foi aplicada.<br><br>
-            ${reinvited.sent ? "Enviamos para esse e-mail um <b>link para criar uma nova senha</b>." : "Peça para o membro usar <b>\"Esqueci minha senha\"</b> na tela de login."}
-            Assim que ele(a) entrar, o cadastro é ativado automaticamente com os dados que você informou.`,
-          { title: "Membro recadastrado", confirmText: "Entendi", hideCancel: true });
+        await confirmDialog(`O e-mail <b>${esc(reinvited.email)}</b> já tem uma conta no Escala Sim (de outro ministério ou de um cadastro anterior), por isso a senha inicial não foi aplicada.<br><br>
+            Peça para a pessoa <b>entrar com a senha que já usa</b> (ou usar "Esqueci minha senha"). Assim que ela entrar, o cadastro em ${esc(igrejaNome())} é ativado com os dados que você informou.`,
+          { title: "Convite enviado", confirmText: "Entendi", hideCancel: true });
       } else toast(existing ? "Membro atualizado!" : "Membro cadastrado! 🙌");
     } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
   });
@@ -2905,13 +3484,13 @@ async function toggleBlock(uid, date) {
     if (existing) {
       const end = existing.end || existing.start;
       if (existing.start === end) {
-        await deleteDoc(doc(db, "unavailability", existing.id));
+        await deleteDoc(igDoc("unavailability", existing.id));
       } else {
         const batch = writeBatch(db);
         const base = { userId: existing.userId, userName: existing.userName || user?.name || "", createdBy: myId(), createdAt: serverTimestamp() };
-        batch.delete(doc(db, "unavailability", existing.id));
-        if (existing.start < date) batch.set(doc(collection(db, "unavailability")), { ...base, start: existing.start, end: addDays(date, -1) });
-        if (end > date) batch.set(doc(collection(db, "unavailability")), { ...base, start: addDays(date, 1), end });
+        batch.delete(igDoc("unavailability", existing.id));
+        if (existing.start < date) batch.set(doc(igCol("unavailability")), { ...base, start: existing.start, end: addDays(date, -1) });
+        if (end > date) batch.set(doc(igCol("unavailability")), { ...base, start: addDays(date, 1), end });
         await batch.commit();
       }
       toast(`${fmtDate(date)} liberado.`, "info", 1800);
@@ -2923,7 +3502,7 @@ async function toggleBlock(uid, date) {
           { title: "Conflito com escala", confirmText: "Bloquear mesmo assim", danger: true });
         if (!ok) return;
       }
-      await addDoc(collection(db, "unavailability"), {
+      await addDoc(igCol("unavailability"), {
         userId: uid, userName: user?.name || "", start: date, end: date, createdBy: myId(), createdAt: serverTimestamp()
       });
       toast(scheduled.length ? "Data bloqueada. A liderança foi avisada do conflito." : `${fmtDate(date)} bloqueado.`, scheduled.length ? "warning" : "success", scheduled.length ? 4500 : 1800);
@@ -3235,6 +3814,8 @@ routes.perfil = {
           <p class="text-sm text-slate-500">${esc(p.email)}</p>
           <div class="mt-2 flex flex-wrap justify-center gap-1.5">${roleBadge(p.role)}</div>
           <div class="mt-4 space-y-2">
+            <button data-action="igrejas" class="${UI.secondary} w-full">⛪ Meus ministérios</button>
+            ${isAdmin() ? `<button data-action="edit-igreja" class="${UI.secondary} w-full">⚙️ Logo e dados do ministério</button>` : ""}
             <button data-action="reset-password" class="${UI.secondary} w-full">Redefinir senha por e-mail</button>
             <button data-action="theme" class="${UI.secondary} w-full"><span data-theme-icon>${icon(isDark() ? "sun" : "moon")}</span><span data-theme-label>${isDark() ? "Modo claro" : "Modo escuro"}</span></button>
             <button data-action="logout" class="${UI.danger} w-full">${icon("logout", "h-4 w-4")} Sair</button>
@@ -3253,7 +3834,7 @@ routes.perfil = {
       const invalid = validateMemberData(data);
       if (invalid) return toast(invalid, "warning");
       try {
-        await withBusy(e.currentTarget, () => updateDoc(doc(db, "users", myId()), { ...data, updatedAt: serverTimestamp() }));
+        await withBusy(e.currentTarget, () => updateDoc(igDoc("membros", myId()), { ...data, updatedAt: serverTimestamp() }));
         updateProfile(auth.currentUser, { displayName: data.name }).catch(() => {});
         toast("Perfil atualizado!");
       } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
@@ -3399,23 +3980,23 @@ function subscribeAudio() {
         : "Erro ao carregar a escala do áudio: " + firebaseErrorMessage(err), "error", 8000);
     }
   };
-  state.audioUnsubs.push(onSnapshot(collection(db, "audioSchedules"), (snap) => {
+  state.audioUnsubs.push(onSnapshot(igCol("audioSchedules"), (snap) => {
     state.audio = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     state.audioLoaded = true;
     scheduleRefresh();
     updateAudioBadge();
   }, warn("audioSchedules")));
-  state.audioUnsubs.push(onSnapshot(doc(db, "audioConfig", "notificacoes"), (snap) => {
+  state.audioUnsubs.push(onSnapshot(igDoc("audioConfig", "notificacoes"), (snap) => {
     state.audioConfig = snap.exists() ? snap.data() : null;
     scheduleRefresh();
   }, warn("audioConfig")));
   if (state.audioAccess === "leader") {
-    state.audioUnsubs.push(onSnapshot(collection(db, "audioPrivate"), (snap) => {
+    state.audioUnsubs.push(onSnapshot(igCol("audioPrivate"), (snap) => {
       state.audioPrivate = Object.fromEntries(snap.docs.map((d) => [d.id, d.data()]));
       scheduleRefresh();
     }, warn("audioPrivate")));
   } else {
-    state.audioUnsubs.push(onSnapshot(doc(db, "audioPrivate", myId()), (snap) => {
+    state.audioUnsubs.push(onSnapshot(igDoc("audioPrivate", myId()), (snap) => {
       state.audioPrivate = snap.exists() ? { [myId()]: snap.data() } : {};
       scheduleRefresh();
     }, warn("audioPrivate")));
@@ -3723,7 +4304,7 @@ function openAudioForm(existing = null, prefill = {}) {
   $("[data-cancel]", m.el).addEventListener("click", m.close);
   $("[data-del]", m.el)?.addEventListener("click", async () => {
     if (!(await confirmDialog(`Excluir a escala de <b>${esc(fmtDate(existing.date))}</b> (${esc(existing.tipo)})?`, { title: "Excluir escala", confirmText: "Excluir", danger: true }))) return;
-    try { await deleteDoc(doc(db, "audioSchedules", existing.id)); m.close(); toast("Escala excluída."); }
+    try { await deleteDoc(igDoc("audioSchedules", existing.id)); m.close(); toast("Escala excluída."); }
     catch (err) { toast(firebaseErrorMessage(err), "error"); }
   });
   $("[data-save]", m.el).addEventListener("click", async (ev) => {
@@ -3742,9 +4323,9 @@ function openAudioForm(existing = null, prefill = {}) {
         if (existing) {
           const changed = (existing.responsavelId || null) !== data.responsavelId || (!data.responsavelId && String(existing.responsavel || "").trim() !== data.responsavel);
           if (changed) Object.assign(data, { confirmado: false, avisadoWhatsEm: null, avisadoEmailEm: null });
-          await updateDoc(doc(db, "audioSchedules", existing.id), data);
+          await updateDoc(igDoc("audioSchedules", existing.id), data);
         } else {
-          await addDoc(collection(db, "audioSchedules"), { ...data, confirmado: false, createdBy: myId(), createdByName: state.profile.name, createdAt: serverTimestamp() });
+          await addDoc(igCol("audioSchedules"), { ...data, confirmado: false, createdBy: myId(), createdByName: state.profile.name, createdAt: serverTimestamp() });
         }
       });
       m.close();
@@ -3760,13 +4341,13 @@ async function audioToggleConfirm(e) {
   const msg = novo ? `Confirmar ${quem} em <b>${esc(fmtDate(e.date))}</b> (${esc(e.tipo)})?` : `Desfazer a confirmação de ${isMyAudio(e) ? "sua presença" : `<b>${esc(audioName(e))}</b>`}?`;
   if (!(await confirmDialog(msg, { title: novo ? "Confirmar presença" : "Desfazer confirmação", confirmText: novo ? "Confirmar" : "Desfazer" }))) return;
   try {
-    await updateDoc(doc(db, "audioSchedules", e.id), { confirmado: novo, confirmadoEm: novo ? serverTimestamp() : null });
+    await updateDoc(igDoc("audioSchedules", e.id), { confirmado: novo, confirmadoEm: novo ? serverTimestamp() : null });
     toast(novo ? "Presença confirmada! ✅" : "Confirmação desfeita.");
   } catch (err) { toast(firebaseErrorMessage(err), "error"); }
 }
 
 async function audioMarkSent(id, campo) {
-  try { await updateDoc(doc(db, "audioSchedules", id), { [campo]: new Date().toISOString() }); } catch (err) { console.warn(err); }
+  try { await updateDoc(igDoc("audioSchedules", id), { [campo]: new Date().toISOString() }); } catch (err) { console.warn(err); }
 }
 
 function audioNotifyWhats(e) {
@@ -3858,7 +4439,7 @@ function openAudioCallmebot(uid) {
       </details>`,
     footer: `${key ? `<button data-clear class="${UI.danger} mr-auto">Remover</button>` : ""}<button data-cancel class="${UI.secondary}">Cancelar</button><button data-save class="${UI.primary}">Salvar</button>`
   });
-  const ref = doc(db, "audioPrivate", uid);
+  const ref = igDoc("audioPrivate", uid);
   $("[data-cancel]", m.el).addEventListener("click", m.close);
   $("[data-clear]", m.el)?.addEventListener("click", async () => {
     try { await deleteDoc(ref); m.close(); toast("WhatsApp automático removido."); } catch (err) { toast(firebaseErrorMessage(err), "error"); }
@@ -3936,7 +4517,7 @@ function openAudioConfig() {
     log.classList.remove("hidden");
     log.textContent = "Processando…";
     try {
-      const res = await withBusy(btn, () => httpsCallable(getFunctions(app, "southamerica-east1"), "lembretesAudioAgora")({ simular }));
+      const res = await withBusy(btn, () => httpsCallable(getFunctions(app, "southamerica-east1"), "lembretesAudioAgora")({ simular, igrejaId: state.igrejaId }));
       log.textContent = (res.data?.log || []).join("\n") || "Nada a fazer hoje.";
     } catch (err) {
       console.error(err);
@@ -3972,7 +4553,7 @@ function openAudioConfig() {
     if (bad.length) return toast("E-mail(s) inválido(s): " + bad.join(", "), "warning");
     if (novo.link && !isHttpUrl(novo.link)) return toast("O link precisa começar com http:// ou https://", "warning");
     try {
-      await withBusy(ev.currentTarget, () => setDoc(doc(db, "audioConfig", "notificacoes"), novo, { merge: true }));
+      await withBusy(ev.currentTarget, () => setDoc(igDoc("audioConfig", "notificacoes"), novo, { merge: true }));
       m.close(); toast("Notificações do áudio salvas.");
     } catch (err) { toast(firebaseErrorMessage(err), "error"); }
   });
@@ -4091,7 +4672,7 @@ async function openAudioImport() {
             createdByName: state.profile.name
           };
           for (const [k, v] of Object.entries(e)) if (/^auto(Email|Whats)\d+d$/.test(k)) data[k] = conv(v);
-          ops.push((b) => b.set(doc(db, "audioSchedules", "old-" + e.id), data));
+          ops.push((b) => b.set(igDoc("audioSchedules", "old-" + e.id), data));
         }
         const done = new Set();
         for (const r of list) {
@@ -4102,14 +4683,14 @@ async function openAudioImport() {
           const upd = {};
           if (opt("fn") && !hasAudio(u)) upd.functions = [...new Set([...(u.functions || []), AUDIO_FN])];
           if (opt("phone") && !u.phone && r.member?.telefone) upd.phone = String(r.member.telefone).trim();
-          if (Object.keys(upd).length) ops.push((b) => b.update(doc(db, "users", uid), { ...upd, updatedAt: serverTimestamp() }));
+          if (Object.keys(upd).length) ops.push((b) => b.update(igDoc("membros", uid), { ...upd, updatedAt: serverTimestamp() }));
           const key = String(r.member?.callmebotKey || "").trim();
-          if (opt("key") && key) ops.push((b) => b.set(doc(db, "audioPrivate", uid), { callmebotKey: key, updatedAt: serverTimestamp() }));
+          if (opt("key") && key) ops.push((b) => b.set(igDoc("audioPrivate", uid), { callmebotKey: key, updatedAt: serverTimestamp() }));
         }
         const cfgOld = config.find((c) => c.id === "notificacoes") || {};
         const keep = ["whatsappAtivo", "emailAtivo", "automaticoAtivo", "lembretesDias", "antecedenciaDias", "emailsCopia", "assunto", "mensagem", "emailjsServiceId", "emailjsTemplateId", "emailjsPublicKey"];
         const cfgData = Object.fromEntries(keep.filter((k) => cfgOld[k] !== undefined).map((k) => [k, cfgOld[k]]));
-        ops.push((b) => b.set(doc(db, "audioConfig", "notificacoes"), { ...cfgData, importadoEm: serverTimestamp(), importadoPor: myId(), importadoTotal: escalas.length }, { merge: true }));
+        ops.push((b) => b.set(igDoc("audioConfig", "notificacoes"), { ...cfgData, importadoEm: serverTimestamp(), importadoPor: myId(), importadoTotal: escalas.length }, { merge: true }));
         for (let i = 0; i < ops.length; i += 400) {
           const b = writeBatch(db);
           ops.slice(i, i + 400).forEach((fn) => fn(b));
@@ -4145,6 +4726,13 @@ const isHttpUrl = (v) => { try { return /^https?:$/.test(new URL(v).protocol); }
 
 const actions = {
   theme: toggleTheme,
+  igrejas: () => openIgrejasMenu(),
+  "edit-igreja": () => openIgrejaForm(),
+  "copy-invite": async (d) => {
+    const text = d.what === "code" ? state.igreja?.codigo : joinLink(state.igreja?.codigo);
+    try { await navigator.clipboard.writeText(text); toast(d.what === "code" ? "Código copiado!" : "Link copiado!"); }
+    catch { prompt("Copie:", text); }
+  },
   more: openMoreMenu,
   metronome: () => metroPanel.open({ title: "" }),
   metro: (d) => metroPanel.open({ bpm: Number(d.bpm), title: d.title || "" }),
@@ -4201,7 +4789,7 @@ const actions = {
       // Apaga também as mensagens do chat (subcoleção não é apagada sozinha)
       // (só é possível ler o chat quem está na escala ou é Admin; se não der, a escala é excluída mesmo assim)
       try {
-        const msgs = await getDocs(collection(db, "schedules", s.id, "messages"));
+        const msgs = await getDocs(igCol("schedules", s.id, "messages"));
         const refs = msgs.docs.map((m) => m.ref);
         for (let i = 0; i < refs.length; i += 450) {
           const b = writeBatch(db);
@@ -4209,7 +4797,7 @@ const actions = {
           await b.commit();
         }
       } catch (e2) { console.warn("chat cleanup", e2); }
-      await deleteDoc(doc(db, "schedules", s.id));
+      await deleteDoc(igDoc("schedules", s.id));
       toast("Escala excluída."); location.hash = "#/escalas";
     }
     catch (err) { toast(firebaseErrorMessage(err), "error"); }
@@ -4221,26 +4809,28 @@ const actions = {
     const s = songById(d.id);
     if (!s || !can.deleteSong()) return;
     if (!(await confirmDialog(`Excluir <b>${esc(s.title)}</b> do repertório? As escalas que já usam essa música manterão o registro.`, { title: "Excluir música", confirmText: "Excluir", danger: true }))) return;
-    try { await deleteDoc(doc(db, "songs", s.id)); toast("Música excluída."); }
+    try { await deleteDoc(igDoc("songs", s.id)); toast("Música excluída."); }
     catch (err) { toast(firebaseErrorMessage(err), "error"); }
   },
 
-  "new-member": () => can.manageMembers() && openMemberForm(),
+  "new-member": async () => { if (can.manageMembers() && (await checkLimite())) openMemberForm(); },
   "edit-member": (d) => { const u = userById(d.id); if (u && can.manageMembers()) openMemberForm(u); },
   "toggle-member": async (d) => {
     const u = userById(d.id);
     if (!u || !can.manageMembers()) return;
     const activate = u.active === false;
+    if (activate && isApproved(u) && !(await checkLimite())) return;
     if (!(await confirmDialog(`${activate ? "Reativar" : "Desativar"} o acesso de <b>${esc(u.name)}</b>?`, { confirmText: activate ? "Reativar" : "Desativar", danger: !activate }))) return;
-    try { await updateDoc(doc(db, "users", u.id), { active: activate }); toast(activate ? "Acesso reativado." : "Acesso desativado."); }
+    try { await updateDoc(igDoc("membros", u.id), { active: activate }); toast(activate ? "Acesso reativado." : "Acesso desativado."); }
     catch (err) { toast(firebaseErrorMessage(err), "error"); }
   },
   "approve-member": async (d, btn) => {
     const u = userById(d.id);
     if (!u || !isAdmin()) return;
     const role = $(`[data-approve-role="${d.id}"]`)?.value || u.role || "user";
+    if (u.active !== false && !(await checkLimite())) return;
     try {
-      await withBusy(btn, () => updateDoc(doc(db, "users", u.id), { status: "approved", role, active: true, approvedBy: myId(), approvedByName: state.profile.name, approvedAt: serverTimestamp() }));
+      await withBusy(btn, () => updateDoc(igDoc("membros", u.id), { status: "approved", role, active: true, approvedBy: myId(), approvedByName: state.profile.name, approvedAt: serverTimestamp() }));
       toast(`${firstName(u.name)} foi aprovado(a) como ${ROLES[role]?.label || role}. ✅`);
     } catch (err) { toast(firebaseErrorMessage(err), "error"); }
   },
@@ -4248,7 +4838,7 @@ const actions = {
     const u = userById(d.id);
     if (!u || !isAdmin()) return;
     if (!(await confirmDialog(`Recusar o cadastro de <b>${esc(u.name)}</b> (${esc(u.email || "")})?<br><br><span class="text-xs">A pessoa continua sem acesso. Depois você pode aprovar ou excluir o cadastro.</span>`, { title: "Recusar cadastro", confirmText: "Recusar", danger: true }))) return;
-    try { await updateDoc(doc(db, "users", u.id), { status: "rejected", rejectedBy: myId(), rejectedAt: serverTimestamp() }); toast("Cadastro recusado."); }
+    try { await updateDoc(igDoc("membros", u.id), { status: "rejected", rejectedBy: myId(), rejectedAt: serverTimestamp() }); toast("Cadastro recusado."); }
     catch (err) { toast(firebaseErrorMessage(err), "error"); }
   },
   "resend-invite": async (d) => {
@@ -4257,7 +4847,7 @@ const actions = {
   },
   "cancel-invite": async (d) => {
     if (!(await confirmDialog(`Cancelar o recadastro de <b>${esc(d.email)}</b>?`, { title: "Cancelar recadastro", confirmText: "Cancelar recadastro", danger: true }))) return;
-    try { await deleteDoc(doc(db, "invites", d.email)); toast("Recadastro cancelado."); }
+    try { await deleteDoc(doc(db, "convites", `${state.igrejaId}_${d.email}`)); toast("Convite cancelado."); }
     catch (err) { toast(firebaseErrorMessage(err), "error"); }
   },
   "delete-member": async (d) => {
@@ -4276,11 +4866,11 @@ const actions = {
     if (!(await confirmDialog(msg, { title: "Excluir membro", confirmText: "Excluir", danger: true }))) return;
     try {
       const batch = writeBatch(db);
-      batch.delete(doc(db, "users", u.id));
-      unavs.forEach((x) => batch.delete(doc(db, "unavailability", x.id)));
+      batch.delete(igDoc("membros", u.id));
+      unavs.forEach((x) => batch.delete(igDoc("unavailability", x.id)));
       futureScheds.forEach((x) => {
         const participants = (x.participants || []).filter((p) => p.uid !== u.id);
-        batch.update(doc(db, "schedules", x.id), {
+        batch.update(igDoc("schedules", x.id), {
           participants, participantIds: [...new Set(participants.map((p) => p.uid))],
           updatedAt: serverTimestamp(), updatedBy: myId(), updatedByName: state.profile.name
         });
@@ -4296,7 +4886,7 @@ const actions = {
     const undo = !!d.undo;
     if (undo && !(await confirmDialog(`Desfazer a confirmação de presença em <b>${esc(s.title)}</b> (${fmtDate(s.date)})? Quem criou a escala será avisado.`, { title: "Desfazer confirmação", confirmText: "Desfazer", danger: true }))) return;
     try {
-      await withBusy(btn, () => updateDoc(doc(db, "schedules", s.id), { [`confirmations.${myId()}`]: undo ? deleteField() : serverTimestamp() }));
+      await withBusy(btn, () => updateDoc(igDoc("schedules", s.id), { [`confirmations.${myId()}`]: undo ? deleteField() : serverTimestamp() }));
       toast(undo ? "Confirmação desfeita." : "Presença confirmada! ✅");
     } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
   },
@@ -4308,7 +4898,7 @@ const actions = {
     if (!(await confirmDialog(`Remover <b>${esc(p?.name || "")}</b> da escala <b>${esc(s.title)}</b> (${fmtDate(s.date)})? Depois, abra a escala para escolher um substituto.`, { title: "Ajustar escala", confirmText: "Remover da escala", danger: true }))) return;
     const participants = (s.participants || []).filter((x) => x.uid !== d.uid);
     try {
-      await updateDoc(doc(db, "schedules", s.id), {
+      await updateDoc(igDoc("schedules", s.id), {
         participants, participantIds: [...new Set(participants.map((x) => x.uid))],
         updatedAt: serverTimestamp(), updatedBy: myId(), updatedByName: state.profile.name
       });
@@ -4362,7 +4952,7 @@ const actions = {
     if (!(await confirmDialog(msg, { title: "Remover indisponibilidade", confirmText: "Liberar", danger: true }))) return;
     try {
       const batch = writeBatch(db);
-      items.forEach((u) => batch.delete(doc(db, "unavailability", u.id)));
+      items.forEach((u) => batch.delete(igDoc("unavailability", u.id)));
       await batch.commit();
       toast(many ? "Período liberado." : "Data liberada.");
     } catch (err) { toast(firebaseErrorMessage(err), "error"); }
@@ -4382,17 +4972,20 @@ document.addEventListener("click", (e) => {
 // Inicialização
 // ---------------------------------------------------------------------
 function init() {
-  document.title = IS_DEV ? `[TESTE] ${APP_NAME}` : APP_NAME;
+  // Oficial: mantém o título do index.html (o app instalado não muda); teste: Escala Sim
+  if (IS_DEV) document.title = `[TESTE] ${APP_NAME}`;
   metroPanel.mount($("#metronome-host"));
   syncThemeColor();
   if (!isConfigured) { renderSetupNeeded(); return; }
   onAuthStateChanged(auth, (user) => {
+    stopAccount();
     stopSubscriptions();
     resetState();
-    state.authUser = user;
+    Object.assign(state, { authUser: user, igrejaId: null, conta: null, minhasIgrejas: [], invitesChecked: false });
     if (!user) { renderLogin("login"); return; }
     $("#app").innerHTML = `<div class="flex min-h-screen items-center justify-center">${loadingBlock()}</div>`;
-    listenProfile(user);
+    if (state.pendingProfile) saveContaPerfil(user, state.pendingProfile).catch(() => {});
+    startAccount(user);
   });
 }
 
