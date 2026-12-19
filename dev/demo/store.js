@@ -7,7 +7,7 @@ import { buildSeed } from "./data.js";
 
 // Mesmas chaves do index.html (separadas por pasta: oficial x dev/)
 const KEY = window.__LOUVOR_DEMO_KEY || "louvorDemo:" + location.pathname.replace(/[^/]*$/, "");
-const DB_KEY = KEY + ":db";
+const DB_KEY = KEY + ":db:v2"; // v2: dados dentro de igrejas/{id}
 
 export const DEMO_PERSONAS = {
   admin: { uid: "demo-admin", name: "Marina Costa", email: "marina@demo.louvor", role: "admin" },
@@ -29,13 +29,54 @@ const replacer = (k, v) => (v instanceof Timestamp ? { __ts: v.toMillis() } : v)
 const reviver = (k, v) => (v && typeof v === "object" && typeof v.__ts === "number" && Object.keys(v).length === 1 ? new Timestamp(v.__ts) : v);
 export const clone = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x, replacer), reviver));
 
+// --- Igrejas de demonstração --------------------------------------------
+// Os dados de exemplo ficam em igrejas/demo-igreja/... (como no app real).
+// Há também uma 2ª igreja (para testar a troca) e uma 3ª só com código
+// (para testar "entrar por código": LUZ123).
+export const DEMO_IGREJA = "demo-igreja";
+function tenantSeed(rows) {
+  const day = 864e5, ago = (d) => Timestamp.fromMillis(Date.now() - d * day);
+  const out = [];
+  for (const [path, data] of rows) {
+    if (path.startsWith("meta/")) continue;
+    const p = path.startsWith("users/") ? path.replace(/^users\//, "membros/") : path;
+    out.push([`igrejas/${DEMO_IGREJA}/${p}`, data]);
+  }
+  const igrejas = [
+    { id: DEMO_IGREJA, nome: "Igreja Monte Sião", cidade: "Sorocaba", uf: "SP", codigo: "DEMO24", plano: { status: "ativa" } },
+    { id: "demo-igreja-2", nome: "Missão Vida Nova", cidade: "Votorantim", uf: "SP", codigo: "VIDA77", plano: { status: "teste", testeAte: Timestamp.fromMillis(Date.now() + 12 * day) } },
+    { id: "demo-igreja-3", nome: "Igreja Luz do Vale", cidade: "Itu", uf: "SP", codigo: "LUZ123", plano: { status: "teste", testeAte: Timestamp.fromMillis(Date.now() + 20 * day) } }
+  ];
+  for (const { id, ...ig } of igrejas) {
+    out.push([`igrejas/${id}`, { ...ig, modulos: { audio: true }, criadoPor: DEMO_PERSONAS.admin.uid, criadoEm: ago(200) }]);
+    out.push([`codigos/${ig.codigo}`, { igrejaId: id, nome: ig.nome }]);
+  }
+  // "Minhas igrejas" de cada pessoa da igreja principal
+  const main = igrejas[0];
+  for (const [path, m] of out.slice()) {
+    const mm = path.match(/^igrejas\/demo-igreja\/membros\/([^/]+)$/);
+    if (!mm) continue;
+    out.push([`contas/${mm[1]}`, { email: m.email, nome: m.name, perfil: { name: m.name, phone: m.phone || "", birthday: m.birthday || "" } }]);
+    out.push([`contas/${mm[1]}/igrejas/${DEMO_IGREJA}`, { nome: main.nome, cidade: main.cidade, entrouEm: ago(120) }]);
+  }
+  // 2ª igreja: a Admin da demonstração também participa (como Ministra)
+  const a = DEMO_PERSONAS.admin;
+  const ig2 = "igrejas/demo-igreja-2";
+  out.push([`${ig2}/membros/${a.uid}`, { name: a.name, email: a.email, phone: "(15) 90000-0001", birthday: "1988-01-10", functions: ["Ministro", "Vocalista"], role: "ministro", active: true, status: "approved", createdAt: ago(60) }]);
+  out.push([`${ig2}/membros/demo-vn-1`, { name: "Otávio Mendes", email: "otavio@demo.louvor", phone: "(15) 90000-0101", birthday: "1980-08-08", functions: ["Ministro", "Violão"], role: "admin", active: true, status: "approved", createdAt: ago(90) }]);
+  out.push([`${ig2}/membros/demo-vn-2`, { name: "Sara Vieira", email: "sara@demo.louvor", phone: "(15) 90000-0102", birthday: "1996-02-21", functions: ["Teclado", "Backing vocal"], role: "user", active: true, status: "approved", createdAt: ago(80) }]);
+  out.push([`${ig2}/songs/vn-song-1`, { title: "Grande é o Senhor", artist: "Exemplo", key: "G", bpm: 72, tags: [], createdAt: ago(50), createdBy: "demo-vn-1" }]);
+  out.push([`contas/${a.uid}/igrejas/demo-igreja-2`, { nome: "Missão Vida Nova", cidade: "Votorantim", entrouEm: ago(60) }]);
+  return out;
+}
+
 // --- Armazenamento ------------------------------------------------------
 function load() {
   try {
     const raw = sessionStorage.getItem(DB_KEY);
     if (raw) return new Map(JSON.parse(raw, reviver));
   } catch {}
-  const seed = new Map(buildSeed(Timestamp, DEMO_PERSONAS).map(([p, d]) => [p, clone(d)]));
+  const seed = new Map(tenantSeed(buildSeed(Timestamp, DEMO_PERSONAS)).map(([p, d]) => [p, clone(d)]));
   return seed;
 }
 
@@ -49,7 +90,10 @@ export function persist() {
 }
 persist();
 
+const clearIgrejaChoice = () => Object.keys(sessionStorage).filter((k) => k.startsWith("escalasim:")).forEach((k) => sessionStorage.removeItem(k));
+
 export function exitDemo() {
+  clearIgrejaChoice();
   sessionStorage.removeItem(KEY);
   sessionStorage.removeItem(DB_KEY);
   location.href = new URL("./", location.href).pathname;
@@ -64,6 +108,7 @@ export function switchPersona(key) {
 }
 
 export function restartDemo() {
+  clearIgrejaChoice();
   sessionStorage.removeItem(DB_KEY);
   location.hash = "#/dashboard";
   location.reload();
