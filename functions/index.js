@@ -59,6 +59,40 @@ const DRY_RUN = process.env.FUNCTIONS_EMULATOR === "true";
 // ---------------------------------------------------------------------
 // Utilitários
 // ---------------------------------------------------------------------
+// ---------------------------------------------------------------------
+// E-mail (Gmail com senha de app, no Secret Manager)
+//   npx firebase-tools functions:secrets:set GMAIL_USER
+//   npx firebase-tools functions:secrets:set GMAIL_APP_PASSWORD
+// Os e-mails saem como contato@escalasim.com.br. Para isso, a conta
+// GMAIL_USER precisa ter esse endereço em "Enviar e-mail como" (Gmail →
+// Configurações → Contas e importação). Se não tiver, o Gmail troca o
+// remetente pelo próprio endereço da conta; nada deixa de ser enviado.
+// ---------------------------------------------------------------------
+const GMAIL_USER = defineSecret("GMAIL_USER");
+const GMAIL_APP_PASSWORD = defineSecret("GMAIL_APP_PASSWORD");
+const EMAIL_FROM = "contato@escalasim.com.br";
+const APP_URL = "https://vitorpantano.github.io/ministerio_louvor/";
+
+function emailConfigurado() {
+  const user = String(GMAIL_USER.value() || "").trim();
+  const pass = String(GMAIL_APP_PASSWORD.value() || "").replace(/\s/g, "");
+  return !!(user && pass && user !== "-" && pass !== "-");
+}
+let transporter = null;
+// nome: nome de quem envia (ex.: "Louvor BDN Sorocaba"); o endereço é sempre EMAIL_FROM
+async function enviarEmail(para, cc, assunto, texto, nome = "Escala Sim") {
+  if (!emailConfigurado()) throw new Error("Gmail não configurado (secrets GMAIL_USER / GMAIL_APP_PASSWORD)");
+  if (!transporter) {
+    const nodemailer = require("nodemailer");
+    transporter = nodemailer.createTransport({
+      service: "gmail",
+      auth: { user: String(GMAIL_USER.value()).trim(), pass: String(GMAIL_APP_PASSWORD.value()).replace(/\s/g, "") }
+    });
+  }
+  const remetente = String(nome || "Escala Sim").replace(/["<>\r\n]/g, "").trim() || "Escala Sim";
+  await transporter.sendMail({ from: { name: remetente, address: EMAIL_FROM }, replyTo: EMAIL_FROM, to: para, cc: cc || undefined, subject: assunto, text: texto });
+}
+
 // Onde ficam os dados: formato antigo (ig = null) ou dentro do ministério
 const base = (ig) => (ig ? `igrejas/${ig}/` : "");
 const membrosCol = (ig) => (ig ? `igrejas/${ig}/membros` : "users");
@@ -194,8 +228,44 @@ exports.notificarChatMinisterio = onDocumentCreated("igrejas/{ig}/schedules/{sid
 // ---------------------------------------------------------------------
 // 2) Lembretes: 7, 3 e 1 dia antes da escala (todo dia às 9h)
 // ---------------------------------------------------------------------
-async function lembretesDe(ig, today) {
+// Quem recebe o lembrete por e-mail: ativo, aprovado, com e-mail e sem ter
+// desligado (emailLembretes: false no cadastro)
+async function destinatariosEmail(uids, ig) {
+  const unique = [...new Set((uids || []).filter(Boolean))];
+  if (!unique.length) return [];
+  const snaps = await db.getAll(...unique.map((u) => db.doc(`${membrosCol(ig)}/${u}`)));
+  return snaps
+    .filter((s) => s.exists && s.get("active") !== false && (s.get("status") || "approved") === "approved"
+      && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(s.get("email") || "").trim()) && s.get("emailLembretes") !== false)
+    .map((s) => ({ uid: s.id, name: String(s.get("name") || ""), email: String(s.get("email")).trim() }));
+}
+
+function textoLembreteEscala({ s, sid, ig, days, nome, fns, pendente, ministerio }) {
+  const primeiro = String(nome || "").trim().split(/\s+/)[0] || "";
+  const link = `${APP_URL}${appPath(ig, `#/escala/${sid}`)}`;
+  const musicas = (s.songs || []).map((m, i) => `  ${i + 1}. ${m.title || "Música"}${m.artist ? ` — ${m.artist}` : ""}${m.key ? ` (tom ${m.key})` : ""}`);
+  const linhas = [
+    `Olá${primeiro ? " " + primeiro : ""}! 🎶`,
+    "",
+    days === 1 ? "⏰ Sua escala é AMANHÃ!" : `📅 Faltam ${days} dias para a sua escala.`,
+    "",
+    `🗓️ ${fmtDay(s.date)}${s.time ? ` às ${s.time}` : ""}`,
+    `🎤 ${s.title || "Escala"}`
+  ];
+  if (fns.length) linhas.push(`🎸 Você: ${fns.join(", ")}`);
+  if (musicas.length) linhas.push("", "Músicas:", ...musicas);
+  else linhas.push("", "As músicas ainda não foram definidas.");
+  linhas.push("", pendente
+    ? `⏳ Você ainda não confirmou sua presença. Confirme no app:\n${link}`
+    : `✅ Presença confirmada. Veja a escala completa no app:\n${link}`);
+  linhas.push("", "Deus abençoe! 🙌", `${ministerio || "Escala Sim"}`, "", "—", "Lembrete automático do Escala Sim (escalasim.com.br).");
+  return linhas.join("\n");
+}
+
+async function lembretesDe(ig, today, ministerio = "") {
   const byDate = new Map(REMIND_DAYS.map((n) => [addDays(today, n), n]));
+  const comEmail = emailConfigurado();
+  let emails = 0, falhasEmail = 0;
 
   const snap = await db.collection(`${base(ig)}schedules`).where("date", "in", [...byDate.keys()]).get();
   let total = 0;
@@ -220,14 +290,35 @@ async function lembretesDe(ig, today) {
     }, ig);
     total += result.sent;
     logger.info("Lembrete", { ig, sid: d.id, date: s.date, days, ...result });
+
+    // E-mail para cada pessoa escalada (falha no e-mail não atrapalha o push)
+    if (!comEmail && !DRY_RUN) continue;
+    for (const p of await destinatariosEmail(s.participantIds, ig)) {
+      const fns = fnsOf(p.uid);
+      const pendente = p.uid !== s.createdBy && !(s.confirmations && s.confirmations[p.uid]);
+      const assunto = `${days === 1 ? "⏰ Amanhã" : `📅 Em ${days} dias`}: ${cut(s.title || "Escala", 60)} — ${fmtDay(s.date)}${hour}`;
+      const texto = textoLembreteEscala({ s, sid: d.id, ig, days, nome: p.name, fns, pendente, ministerio });
+      if (DRY_RUN) { logger.info("[DRY_RUN] e-mail", { para: p.email, assunto, texto }); emails++; continue; }
+      try {
+        await enviarEmail(p.email, "", assunto, texto, ministerio || "Escala Sim");
+        emails++;
+      } catch (err) {
+        falhasEmail++;
+        logger.warn("Falha no e-mail do lembrete", { ig, sid: d.id, uid: p.uid, erro: err.message });
+      }
+    }
   }
-  logger.info(`Lembretes de ${today} (${ig || "formato antigo"}): ${snap.size} escala(s), ${total} notificação(ões).`);
+  logger.info(`Lembretes de ${today} (${ig || "formato antigo"}): ${snap.size} escala(s), ${total} notificação(ões), ${emails} e-mail(s)${falhasEmail ? `, ${falhasEmail} falha(s) de e-mail` : ""}${comEmail || DRY_RUN ? "" : " (e-mail não configurado)"}.`);
+  return { notificacoes: total, emails, falhasEmail };
 }
-exports.lembretesEscalas = onSchedule({ schedule: "0 9 * * *", timeZone: TIME_ZONE, retryCount: 0, timeoutSeconds: 300 }, async () => {
+exports.lembretesEscalas = onSchedule({
+  schedule: "0 9 * * *", timeZone: TIME_ZONE, retryCount: 0, timeoutSeconds: 540,
+  secrets: [GMAIL_USER, GMAIL_APP_PASSWORD]
+}, async () => {
   const today = todayISO();
-  if (await legadoAtivo()) await lembretesDe(null, today);
+  if (await legadoAtivo()) await lembretesDe(null, today, "Ministério de Louvor");
   for (const m of await ministerios()) {
-    try { await lembretesDe(m.id, today); } catch (err) { logger.error("Lembretes", m.id, err); }
+    try { await lembretesDe(m.id, today, m.nome || ""); } catch (err) { logger.error("Lembretes", m.id, err); }
   }
 });
 
@@ -289,9 +380,6 @@ exports.notificarConfirmacaoMinisterio = onDocumentUpdated("igrejas/{ig}/schedul
 //    npx firebase-tools functions:secrets:set GMAIL_USER
 //    npx firebase-tools functions:secrets:set GMAIL_APP_PASSWORD
 // =====================================================================
-const GMAIL_USER = defineSecret("GMAIL_USER");
-const GMAIL_APP_PASSWORD = defineSecret("GMAIL_APP_PASSWORD");
-const APP_URL = "https://vitorpantano.github.io/ministerio_louvor/";
 
 const AUDIO_CONFIG_PADRAO = {
   whatsappAtivo: true,
@@ -324,17 +412,6 @@ const cabecalho = (faltam) => faltam === 0 ? "⏰ Sua escala é HOJE!" : faltam 
 const numeroWhats = (tel) => { const d = String(tel || "").replace(/\D/g, ""); return d.length === 10 || d.length === 11 ? "55" + d : d; };
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 
-let transporter = null;
-async function enviarEmail(para, cc, assunto, texto) {
-  const user = GMAIL_USER.value();
-  const pass = String(GMAIL_APP_PASSWORD.value() || "").replace(/\s/g, "");
-  if (!user || !pass || user === "-" || pass === "-") throw new Error("Gmail não configurado (secrets GMAIL_USER / GMAIL_APP_PASSWORD)");
-  if (!transporter) {
-    const nodemailer = require("nodemailer");
-    transporter = nodemailer.createTransport({ service: "gmail", auth: { user, pass } });
-  }
-  await transporter.sendMail({ from: `"Ministério de Áudio" <${user}>`, to: para, cc: cc || undefined, subject: assunto, text: texto });
-}
 
 async function enviarWhats(telefone, apikey, texto) {
   const url = `https://api.callmebot.com/whatsapp.php?phone=${encodeURIComponent("+" + numeroWhats(telefone))}&apikey=${encodeURIComponent(apikey)}&text=${encodeURIComponent(texto)}`;
@@ -350,7 +427,11 @@ async function lembretesAudioDoDia({ simular = false, ig = null } = {}) {
   const say = (t) => { log.push(t); logger.info(ig ? `[${ig}] ${t}` : t); };
   const fake = simular || DRY_RUN;
 
-  const cfgSnap = await db.doc(`${base(ig)}audioConfig/notificacoes`).get();
+  const [cfgSnap, igSnap] = await Promise.all([
+    db.doc(`${base(ig)}audioConfig/notificacoes`).get(),
+    ig ? db.doc(`igrejas/${ig}`).get() : Promise.resolve(null)
+  ]);
+  const remetente = igSnap && igSnap.exists && igSnap.get("nome") ? `Áudio · ${igSnap.get("nome")}` : "Ministério de Áudio";
   const config = { ...AUDIO_CONFIG_PADRAO, ...(cfgSnap.exists ? cfgSnap.data() : {}) };
   const dias = [...new Set((config.lembretesDias || []).map(Number).filter((n) => Number.isInteger(n) && n >= 0))].sort((a, b) => b - a);
   const link = config.link || `${APP_URL}${appPath(ig, "#/audio")}`;
@@ -384,7 +465,7 @@ async function lembretesAudioDoDia({ simular = false, ig = null } = {}) {
 
     const canais = [
       { ativo: config.emailAtivo, campo: `autoEmail${n}d`, nome: "✉️ E-mail", pronto: !!u.email, motivo: "sem e-mail no cadastro",
-        enviar: () => enviarEmail(u.email, cc, assunto, texto) },
+        enviar: () => enviarEmail(u.email, cc, assunto, texto, remetente) },
       { ativo: config.whatsappAtivo, campo: `autoWhats${n}d`, nome: "💬 WhatsApp", pronto: !!(u.phone && key), motivo: u.phone ? "sem WhatsApp automático (chave CallMeBot)" : "sem telefone no cadastro",
         enviar: () => enviarWhats(u.phone, key, texto) },
       { ativo: config.pushAtivo, campo: `autoPush${n}d`, nome: "📱 Celular", pronto: true, motivo: "",

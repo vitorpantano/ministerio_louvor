@@ -39,7 +39,7 @@ Novidades: aviso de "⚠ indisponível" quando o responsável marcou indisponibi
 
 Depois de testar na versão de teste e dizer "pode publicar":
 
-1. **Senhas do Gmail.** Os lembretes por e-mail saem de uma conta Gmail com **senha de app** (a mesma usada no site antigo serve; para criar uma: Conta Google → Segurança → Verificação em duas etapas → Senhas de app). No **Cloud Shell**:
+1. **Senhas do Gmail.** Os lembretes por e-mail (áudio e louvor) saem como **contato@escalasim.com.br**, por uma conta Gmail com **senha de app**. Essa conta precisa ter contato@escalasim.com.br em *Enviar e-mail como* (Gmail → Configurações → Contas e importação); se não tiver, o Gmail usa o endereço da própria conta (a mesma usada no site antigo serve; para criar uma: Conta Google → Segurança → Verificação em duas etapas → Senhas de app). No **Cloud Shell**:
    ```bash
    cd ministerio_louvor && git pull
    ```
