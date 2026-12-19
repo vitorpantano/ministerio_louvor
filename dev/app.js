@@ -21,7 +21,7 @@ import { pushStatus, enablePush, disablePush, refreshPush, forgetDevice } from "
 // ---------------------------------------------------------------------
 const APP_NAME = "Escala Sim";
 // Ícone do sistema (também usado como favicon/ícone do app em index.html)
-const LOGO_SRC = "assets/icon-192.png";
+const LOGO_SRC = "assets/logo.png"; // logo padrão do Escala Sim
 // Modo demonstração (dados fictícios, ver pasta demo/): "admin" | "ministro" | "user" | ""
 const DEMO = window.__LOUVOR_DEMO || "";
 // Versão de teste (pasta dev/): sempre em modo demonstração
@@ -169,9 +169,10 @@ const avatarColor = (seed) => { let h = 0; for (const c of String(seed)) h = (h 
 const avatar = (user, size = "h-9 w-9 text-xs") =>
   `<span class="${size} ${avatarColor(user?.id || user?.uid || user?.name)} inline-flex shrink-0 items-center justify-center rounded-full font-bold text-white ring-2 ring-white dark:ring-slate-900">${esc(initials(user?.name))}</span>`;
 
-// Ícone do sistema (microfone) – imagem com fundo transparente nos cantos
-const logoMark = (box = "h-10 w-10") =>
-  `<img src="${LOGO_SRC}" alt="Louvor BDN" class="${box} shrink-0 object-contain" width="192" height="192">`;
+// Logo: o padrão do Escala Sim, ou a logo que a igreja enviou
+const logoMark = (box = "h-10 w-10", src = LOGO_SRC) =>
+  `<img src="${esc(src)}" alt="Logo" class="${box} shrink-0 ${src === LOGO_SRC ? "object-contain" : "rounded-xl object-cover"}" width="192" height="192">`;
+const igrejaLogo = (ig = state.igreja) => ig?.logo || LOGO_SRC;
 
 const phoneDigits = (p) => String(p || "").replace(/\D/g, "");
 const waLink = (phone, text = "") => {
@@ -601,7 +602,7 @@ function bindCalendarNav(root, getYm, setYm, rerender) {
 //  convites/{igId}_{email}       Admin cadastrou um e-mail que já tinha login
 // ---------------------------------------------------------------------
 const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-const TRIAL_DAYS = 30;
+const TRIAL_DAYS = 15;
 const newCode = () => Array.from({ length: 6 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join("");
 const cleanCode = (s) => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12);
 const lastIgKey = () => `escalasim:igreja:${myId()}`;
@@ -666,7 +667,7 @@ function openIgreja(user, igId) {
   state.igrejaUnsub = onSnapshot(doc(db, "igrejas", igId), (snap) => {
     const prev = state.igreja;
     state.igreja = snap.exists() ? { id: snap.id, ...snap.data() } : null;
-    if (state.shellRendered && (prev?.nome !== state.igreja?.nome || igrejaReadOnly(prev) !== igrejaReadOnly())) { renderShell(); router(); }
+    if (state.shellRendered && (prev?.nome !== state.igreja?.nome || prev?.cidade !== state.igreja?.cidade || prev?.logo !== state.igreja?.logo || igrejaReadOnly(prev) !== igrejaReadOnly())) { renderShell(); router(); }
   }, (err) => console.warn("igreja", err));
   listenProfile(user);
 }
@@ -1268,7 +1269,7 @@ function renderShell() {
   <div class="min-h-screen">
     <aside class="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-slate-200/70 bg-white px-4 py-5 dark:border-slate-800 dark:bg-slate-900 lg:flex">
       <button data-action="igrejas" class="mb-6 flex w-full items-center gap-3 rounded-xl px-2 py-1 text-left hover:bg-slate-50 dark:hover:bg-slate-800" title="Trocar de igreja">
-        ${logoMark("h-11 w-11")}
+        ${logoMark("h-11 w-11", igrejaLogo())}
         <span class="min-w-0 flex-1 leading-tight"><span class="block truncate text-sm font-extrabold text-slate-900 dark:text-white">${esc(igrejaNome())}</span><span class="block truncate text-xs text-slate-500">${esc([state.igreja?.cidade, state.igreja?.uf].filter(Boolean).join(" - ") || "Escala Sim")}</span></span>
         ${icon("chevron", "h-4 w-4 shrink-0 rotate-90 text-slate-400")}
       </button>
@@ -1286,7 +1287,7 @@ function renderShell() {
     <div class="lg:pl-64">
       <header class="sticky top-0 z-20 flex items-center justify-between border-b border-slate-200/70 bg-white/85 px-4 py-3 backdrop-blur dark:border-slate-800 dark:bg-slate-900/85 lg:hidden">
         <button data-action="igrejas" class="flex min-w-0 items-center gap-2 text-left" title="Trocar de igreja">
-          ${logoMark("h-9 w-9")}
+          ${logoMark("h-9 w-9", igrejaLogo())}
           <span class="truncate text-sm font-extrabold text-slate-900 dark:text-white">${esc(igrejaNome())}</span>
           ${icon("chevron", "h-4 w-4 shrink-0 rotate-90 text-slate-400")}
         </button>
@@ -1404,6 +1405,86 @@ function planBannerHTML() {
   return "";
 }
 
+/** Reduz a imagem escolhida para um quadrado pequeno (cabe no documento da igreja). */
+function resizeLogo(file, size = 256) {
+  return new Promise((resolve, reject) => {
+    if (!/^image\//.test(file.type)) return reject(new Error("Escolha um arquivo de imagem (PNG ou JPG)."));
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const side = Math.min(img.naturalWidth, img.naturalHeight);
+      const c = document.createElement("canvas");
+      c.width = c.height = size;
+      const ctx = c.getContext("2d");
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, size, size);
+      let out = c.toDataURL("image/webp", 0.85);
+      if (!out.startsWith("data:image/webp")) out = c.toDataURL("image/png");
+      if (out.length > 300000) out = c.toDataURL("image/jpeg", 0.8);
+      resolve(out);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Não foi possível ler esta imagem.")); };
+    img.src = url;
+  });
+}
+
+/** Admin: nome, cidade e logo da igreja. */
+function openIgrejaForm() {
+  if (!isAdmin() || !state.igreja) return;
+  const ig = state.igreja;
+  let logo = ig.logo || "";
+  const m = openModal({
+    title: "Dados da igreja",
+    body: `
+      <form id="igEditForm" class="space-y-4" novalidate>
+        <div class="flex items-center gap-4">
+          <span data-logo-prev>${logoMark("h-20 w-20", logo || LOGO_SRC)}</span>
+          <div class="flex flex-col gap-2">
+            <label class="${UI.secondary} cursor-pointer text-center">📷 ${logo ? "Trocar logo" : "Enviar logo"}<input type="file" accept="image/*" data-logo-file class="hidden"></label>
+            <button type="button" data-logo-rm class="text-left text-xs font-semibold text-rose-600 hover:underline ${logo ? "" : "hidden"}">Remover logo (voltar ao padrão)</button>
+          </div>
+        </div>
+        <p class="-mt-2 text-xs text-slate-500">Aparece no topo do app para toda a equipe. Use uma imagem quadrada; ela é recortada no centro.</p>
+        <div><label class="${UI.label}">Nome da igreja *</label><input name="igNome" required maxlength="80" class="${UI.input}" value="${esc(ig.nome || "")}"></div>
+        <div class="grid grid-cols-[1fr_6rem] gap-3">
+          <div><label class="${UI.label}">Cidade *</label><input name="cidade" required maxlength="60" class="${UI.input}" value="${esc(ig.cidade || "")}"></div>
+          <div><label class="${UI.label}">UF *</label><select name="uf" required class="${UI.input}"><option value="">—</option>${UFS.map((u) => `<option ${u === ig.uf ? "selected" : ""}>${u}</option>`).join("")}</select></div>
+        </div>
+      </form>`,
+    footer: `<button class="${UI.secondary}" data-cancel>Cancelar</button><button class="${UI.primary}" data-save>${icon("check", "h-4 w-4")} Salvar</button>`
+  });
+  const f = $("#igEditForm", m.el);
+  const showLogo = () => {
+    $("[data-logo-prev]", m.el).innerHTML = logoMark("h-20 w-20", logo || LOGO_SRC);
+    $("[data-logo-rm]", m.el).classList.toggle("hidden", !logo);
+  };
+  $("[data-logo-file]", m.el).addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try { logo = await resizeLogo(file); showLogo(); }
+    catch (err) { toast(err.message, "warning"); }
+    e.target.value = "";
+  });
+  $("[data-logo-rm]", m.el).addEventListener("click", () => { logo = ""; showLogo(); });
+  $("[data-cancel]", m.el).addEventListener("click", m.close);
+  $("[data-save]", m.el).addEventListener("click", async (e) => {
+    const data = { nome: f.igNome.value.trim(), cidade: f.cidade.value.trim(), uf: f.uf.value };
+    if (!data.nome || !data.cidade || !data.uf) return toast("Informe o nome da igreja, a cidade e a UF.", "warning");
+    try {
+      await withBusy(e.currentTarget, async () => {
+        const batch = writeBatch(db);
+        batch.update(doc(db, "igrejas", state.igrejaId), { ...data, logo: logo || deleteField(), atualizadoEm: serverTimestamp() });
+        batch.set(doc(db, "contas", myId(), "igrejas", state.igrejaId), { nome: data.nome, cidade: data.cidade }, { merge: true });
+        if (ig.codigo) batch.set(doc(db, "codigos", ig.codigo), { igrejaId: state.igrejaId, nome: data.nome });
+        await batch.commit();
+      });
+      m.close();
+      toast("Dados da igreja salvos!");
+    } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
+  });
+}
+
 /** Minhas igrejas: trocar, entrar em outra ou cadastrar uma nova. */
 function openIgrejasMenu() {
   const user = state.authUser;
@@ -1416,8 +1497,8 @@ function openIgrejasMenu() {
           const cur = ig.id === state.igrejaId;
           return `
           <button data-ig="${esc(ig.id)}" class="flex w-full items-center gap-3 rounded-2xl border p-3 text-left transition ${cur ? "border-brand-400 bg-brand-50 dark:border-brand-500/50 dark:bg-brand-500/10" : "border-slate-200 hover:border-brand-300 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"}">
-            <span class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-slate-100 text-lg dark:bg-slate-800">⛪</span>
-            <span class="min-w-0 flex-1"><span class="block truncate text-sm font-bold text-slate-900 dark:text-white">${esc(ig.nome || "Igreja")}</span>${ig.cidade ? `<span class="block truncate text-xs text-slate-500">${esc(ig.cidade)}</span>` : ""}</span>
+            ${cur && state.igreja?.logo ? logoMark("h-10 w-10", state.igreja.logo) : `<span class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-slate-100 text-lg dark:bg-slate-800">⛪</span>`}
+            <span class="min-w-0 flex-1"><span class="block truncate text-sm font-bold text-slate-900 dark:text-white">${esc(cur ? igrejaNome() : ig.nome || "Igreja")}</span>${ig.cidade ? `<span class="block truncate text-xs text-slate-500">${esc(ig.cidade)}</span>` : ""}</span>
             ${cur ? `<span class="rounded-full bg-brand-600 px-2 py-0.5 text-[11px] font-bold text-white">Aberta</span>` : icon("chevron", "h-4 w-4 text-slate-400")}
           </button>`;
         }).join("")}
@@ -1425,8 +1506,10 @@ function openIgrejasMenu() {
           <span class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-slate-50 dark:bg-slate-800">${icon("plus", "h-5 w-5")}</span>
           Entrar ou cadastrar outra igreja
         </button>
+        ${isAdmin() && state.profile && isApproved(state.profile) ? `<button data-edit-ig class="${UI.secondary} mt-2 w-full">⚙️ Logo e dados da ${esc(igrejaNome())}</button>` : ""}
       </div>`
   });
+  $("[data-edit-ig]", m.el)?.addEventListener("click", () => { m.close(); openIgrejaForm(); });
   $$("[data-ig]", m.el).forEach((b) => b.addEventListener("click", () => { m.close(); switchIgreja(b.dataset.ig); }));
   $("[data-other]", m.el).addEventListener("click", () => { m.close(); stopSubscriptions(); resetState(); renderWelcome(user); });
 }
@@ -3544,6 +3627,7 @@ routes.perfil = {
           <div class="mt-2 flex flex-wrap justify-center gap-1.5">${roleBadge(p.role)}</div>
           <div class="mt-4 space-y-2">
             <button data-action="igrejas" class="${UI.secondary} w-full">⛪ Minhas igrejas</button>
+            ${isAdmin() ? `<button data-action="edit-igreja" class="${UI.secondary} w-full">⚙️ Logo e dados da igreja</button>` : ""}
             <button data-action="reset-password" class="${UI.secondary} w-full">Redefinir senha por e-mail</button>
             <button data-action="theme" class="${UI.secondary} w-full"><span data-theme-icon>${icon(isDark() ? "sun" : "moon")}</span><span data-theme-label>${isDark() ? "Modo claro" : "Modo escuro"}</span></button>
             <button data-action="logout" class="${UI.danger} w-full">${icon("logout", "h-4 w-4")} Sair</button>
@@ -4455,6 +4539,7 @@ const isHttpUrl = (v) => { try { return /^https?:$/.test(new URL(v).protocol); }
 const actions = {
   theme: toggleTheme,
   igrejas: () => openIgrejasMenu(),
+  "edit-igreja": () => openIgrejaForm(),
   "copy-invite": async (d) => {
     const text = d.what === "code" ? state.igreja?.codigo : joinLink(state.igreja?.codigo);
     try { await navigator.clipboard.writeText(text); toast(d.what === "code" ? "Código copiado!" : "Link copiado!"); }

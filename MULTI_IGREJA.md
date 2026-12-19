@@ -8,7 +8,7 @@ Decisões tomadas:
 | Pergunta | Decisão |
 |---|---|
 | Quem é o cliente | A **igreja**. Dentro dela ficam os ministérios (Louvor; Áudio como módulo). |
-| Como a igreja começa | **Sozinha**: "Cadastrar minha igreja" cria a igreja, quem cadastrou vira Admin e ganha **30 dias grátis**. |
+| Como a igreja começa | **Sozinha**: "Cadastrar minha igreja" cria a igreja, quem cadastrou vira Admin e ganha **15 dias grátis**. |
 | Pessoa em várias igrejas | **Sim**: um login só, com troca de igreja no menu. O papel (Admin, Ministro, Membro) é por igreja. |
 | Onde ficam os dados | **Mesmo projeto Firebase** (`ministerio-louvor-11289`). O nome interno não aparece para ninguém. |
 
@@ -53,7 +53,7 @@ de cada igreja é quem a cadastrou.
   existe).
 - **Trocar de igreja**: "Minhas igrejas" (nome da igreja no topo, menu Mais
   e Perfil) lista `contas/{eu}/igrejas`; a última escolha fica no aparelho.
-- **Teste grátis**: 30 dias. Acabou o teste e a igreja não está "ativa": o
+- **Teste grátis**: 15 dias. Acabou o teste e a igreja não está "ativa": o
   app fica **só leitura** (regras bloqueiam gravações) com aviso para falar
   com o Escala Sim. A BDN entra como "ativa".
 

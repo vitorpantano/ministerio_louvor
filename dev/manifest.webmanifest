@@ -1,6 +1,6 @@
 {
-  "name": "Louvor BDN (TESTE)",
-  "short_name": "Louvor TESTE",
+  "name": "Escala Sim (TESTE)",
+  "short_name": "Escala TESTE",
   "start_url": "./#/dashboard",
   "scope": "./",
   "display": "standalone",
