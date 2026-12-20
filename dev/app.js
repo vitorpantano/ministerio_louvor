@@ -1693,7 +1693,8 @@ function assinaturaHTML({ precisa, alvo, n, msg }) {
         <a class="${UI.primary}" href="${esc(a.faturaUrl)}" target="_blank" rel="noopener">Continuar pagamento</a>
         <button class="${UI.secondary}" data-action="assinatura-nova" data-limite="${faixaLimite(faixaA)}">Mudar dados ou faixa</button>
       </div>`, "bg-amber-50 dark:bg-amber-500/10");
-  if (!precisa && !cancelada) return "";
+  // O dono vê a opção mesmo sem precisar (para testar com um ministério pequeno)
+  if (!precisa && !cancelada && !(state.dono && pl.status !== "ativa")) return "";
   const f = precisa ? alvo : faixaPara(Math.max(n, FAIXAS[0].ate + 1));
   if (!cartaoLiberado()) return box(`
       <p class="text-sm font-bold text-slate-900 dark:text-white">Assinar ${faixaLabel(f)} · ${brl(f.preco)}/mês</p>
