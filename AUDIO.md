@@ -76,3 +76,17 @@ Na aba Áudio → **Notificações** → **Simular hoje** mostra o que seria env
 ## Custos
 
 Tudo dentro da cota gratuita do Plano Blaze: uma execução por dia e poucos documentos. O Secret Manager cobra a partir de 6 senhas; usamos 2.
+
+## Envio pela Brevo (e-mails assinados pelo domínio)
+
+Pelo Gmail, os e-mails falham no SPF/DKIM do escalasim.com.br e podem cair no
+spam. Pela Brevo (grátis até 300 e-mails/dia) eles saem assinados pelo domínio.
+
+1. Brevo: crie a conta, autentique o domínio escalasim.com.br (registros DKIM
+   e "brevo-code" no DNS do registro.br) e gere uma chave SMTP em
+   "SMTP & API". Não crie um segundo registro SPF.
+2. Cloud Shell (cada comando pede o valor; cole só lá):
+   npx firebase-tools functions:secrets:set GMAIL_USER          -> login SMTP (…@smtp-brevo.com)
+   npx firebase-tools functions:secrets:set GMAIL_APP_PASSWORD  -> chave SMTP da Brevo
+   npx firebase-tools deploy --only functions
+Para voltar ao Gmail: grave de novo o Gmail e a senha de app e publique.

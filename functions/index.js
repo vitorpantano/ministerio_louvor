@@ -63,7 +63,10 @@ const DRY_RUN = process.env.FUNCTIONS_EMULATOR === "true";
 // E-mail (Gmail com senha de app, no Secret Manager)
 //   npx firebase-tools functions:secrets:set GMAIL_USER
 //   npx firebase-tools functions:secrets:set GMAIL_APP_PASSWORD
-// Os e-mails saem como contato@escalasim.com.br. Para isso, a conta
+// Envio pela Brevo (recomendado): GMAIL_USER = login SMTP da Brevo
+// (termina em @smtp-brevo.com) e GMAIL_APP_PASSWORD = chave SMTP da Brevo.
+// Assim os e-mails saem assinados pelo domínio (SPF/DKIM/DMARC ok).
+// Envio pelo Gmail (antigo): os e-mails saem como contato@escalasim.com.br. Para isso, a conta
 // GMAIL_USER precisa ter esse endereço em "Enviar e-mail como" (Gmail →
 // Configurações → Contas e importação). Se não tiver, o Gmail troca o
 // remetente pelo próprio endereço da conta; nada deixa de ser enviado.
@@ -84,10 +87,13 @@ async function enviarEmail(para, cc, assunto, texto, nome = "Escala Sim") {
   if (!emailConfigurado()) throw new Error("Gmail não configurado (secrets GMAIL_USER / GMAIL_APP_PASSWORD)");
   if (!transporter) {
     const nodemailer = require("nodemailer");
-    transporter = nodemailer.createTransport({
-      service: "gmail",
-      auth: { user: String(GMAIL_USER.value()).trim(), pass: String(GMAIL_APP_PASSWORD.value()).replace(/\s/g, "") }
-    });
+    const user = String(GMAIL_USER.value()).trim();
+    const pass = String(GMAIL_APP_PASSWORD.value()).replace(/\s/g, "");
+    // Brevo (envio assinado pelo domínio escalasim.com.br): o login do SMTP
+    // da Brevo termina em @smtp-brevo.com. Qualquer outro login = Gmail.
+    transporter = /@smtp-brevo\.com$/i.test(user)
+      ? nodemailer.createTransport({ host: "smtp-relay.brevo.com", port: 587, secure: false, auth: { user, pass } })
+      : nodemailer.createTransport({ service: "gmail", auth: { user, pass } });
   }
   const remetente = String(nome || "Escala Sim").replace(/["<>\r\n]/g, "").trim() || "Escala Sim";
   await transporter.sendMail({ from: { name: remetente, address: EMAIL_FROM }, replyTo: EMAIL_FROM, to: para, cc: cc || undefined, subject: assunto, text: texto });
