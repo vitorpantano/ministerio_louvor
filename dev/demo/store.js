@@ -7,7 +7,7 @@ import { buildSeed } from "./data.js";
 
 // Mesmas chaves do index.html (separadas por pasta: oficial x dev/)
 const KEY = window.__LOUVOR_DEMO_KEY || "louvorDemo:" + location.pathname.replace(/[^/]*$/, "");
-const DB_KEY = KEY + ":db:v3"; // v2: dados dentro de igrejas/{id}; v3: painel do dono
+const DB_KEY = KEY + ":db:v4"; // v2: dados dentro de igrejas/{id}; v3: painel do dono; v4: assinatura no cartão
 
 export const DEMO_PERSONAS = {
   admin: { uid: "demo-admin", name: "Marina Costa", email: "marina@demo.louvor", role: "admin" },
@@ -43,7 +43,10 @@ function tenantSeed(rows) {
     out.push([`igrejas/${DEMO_IGREJA}/${p}`, data]);
   }
   const igrejas = [
-    { id: DEMO_IGREJA, nome: "Louvor Monte Sião", cidade: "Sorocaba", uf: "SP", codigo: "DEMO24", plano: { status: "ativa", limite: 25 } },
+    // Assinatura no cartão (como o Asaas deixaria): faixa 16 a 25, próxima cobrança em 18 dias
+    { id: DEMO_IGREJA, nome: "Louvor Monte Sião", cidade: "Sorocaba", uf: "SP", codigo: "DEMO24",
+      plano: { status: "ativa", limite: 25, ativaAte: Timestamp.fromMillis(Date.now() + 23 * day) },
+      assinatura: { status: "ativa", limite: 25, valor: 19.9, proximoVencimento: new Date(Date.now() + 18 * day).toISOString().slice(0, 10), ultimoPagamento: new Date(Date.now() - 12 * day).toISOString().slice(0, 10) } },
     { id: "demo-igreja-2", nome: "Ministério Vida Nova", cidade: "Votorantim", uf: "SP", codigo: "VIDA77", plano: { status: "teste", testeAte: Timestamp.fromMillis(Date.now() - 3 * day) } },
     { id: "demo-igreja-3", nome: "Louvor Luz do Vale", cidade: "Itu", uf: "SP", codigo: "LUZ123", plano: { status: "teste", testeAte: Timestamp.fromMillis(Date.now() + 20 * day) } }
   ];
