@@ -30,7 +30,7 @@
 // =====================================================================
 const { onDocumentCreated, onDocumentUpdated, onDocumentWritten } = require("firebase-functions/v2/firestore");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
-const { onCall, HttpsError } = require("firebase-functions/v2/https");
+const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https");
 const { defineSecret } = require("firebase-functions/params");
 const { setGlobalOptions, logger } = require("firebase-functions/v2");
 const admin = require("firebase-admin");
@@ -562,3 +562,247 @@ exports.contarMembros = onDocumentWritten("igrejas/{ig}/membros/{uid}", async (e
   if (event.data && !event.data.after.exists) await db.doc(`contas/${uid}/igrejas/${ig}`).delete().catch(() => {});
   logger.info("Contagem", { ig, ativos });
 });
+
+// =====================================================================
+// 7) Assinatura por cartão de crédito (Asaas)
+//    Secrets (Secret Manager):
+//      ASAAS_API_KEY        chave da API ($aact_hmlg_... = Sandbox, $aact_prod_... = real)
+//      ASAAS_WEBHOOK_TOKEN  senha que o Asaas manda no cabeçalho asaas-access-token
+//    Fluxo: o Admin escolhe a faixa -> assinaturaCriar cria cliente e assinatura
+//    mensal no Asaas e devolve o link da 1ª fatura (o cartão fica salvo lá para
+//    as próximas). O Asaas avisa o asaasWebhook a cada pagamento, e ele mantém
+//    igrejas/{ig}.plano = { status: "ativa", limite, ativaAte }.
+//    ativaAte = próximo vencimento + folga: se o pagamento não vier, o plano
+//    volta sozinho para o grátis (até 5) depois dessa data.
+//    Dados do pagador (CPF/CNPJ, ids do Asaas) ficam em pagamentos/{ig},
+//    que ninguém lê pelo app (só o servidor).
+// =====================================================================
+const ASAAS_API_KEY = defineSecret("ASAAS_API_KEY");
+const ASAAS_WEBHOOK_TOKEN = defineSecret("ASAAS_WEBHOOK_TOKEN");
+// Mesmas faixas do app (limite de usuários -> valor mensal). 0 = sem limite.
+const FAIXAS_PAGAS = { 15: 9.9, 25: 19.9, 0: 24.9 };
+const FOLGA_DIAS = 5; // depois do vencimento, antes de voltar para o grátis
+const asaasBase = (key) => (/^\$?aact_prod_/.test(key) ? "https://api.asaas.com/v3" : "https://api-sandbox.asaas.com/v3");
+
+async function asaas(method, path, body) {
+  const key = String(ASAAS_API_KEY.value() || "").trim();
+  if (!key) throw new HttpsError("failed-precondition", "Pagamento ainda não configurado.");
+  const res = await fetch(asaasBase(key) + path, {
+    method,
+    headers: { "Content-Type": "application/json", "User-Agent": "EscalaSim/1.0", access_token: key },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = (json.errors || []).map((e) => e.description).join(" ") || `HTTP ${res.status}`;
+    logger.warn("Asaas erro", { method, path, status: res.status, msg });
+    throw new HttpsError(res.status === 400 ? "invalid-argument" : "unavailable", `Asaas: ${msg}`);
+  }
+  return json;
+}
+
+function cpfCnpjValido(v) {
+  const d = String(v || "").replace(/\D/g, "");
+  const dig = (s, pesos) => { const r = s.split("").reduce((a, c, i) => a + c * pesos[i], 0) % 11; return r < 2 ? 0 : 11 - r; };
+  if (d.length === 11) {
+    if (/^(\d)\1+$/.test(d)) return false;
+    return dig(d.slice(0, 9), [10, 9, 8, 7, 6, 5, 4, 3, 2]) === +d[9] && dig(d.slice(0, 10), [11, 10, 9, 8, 7, 6, 5, 4, 3, 2]) === +d[10];
+  }
+  if (d.length === 14) {
+    if (/^(\d)\1+$/.test(d)) return false;
+    return dig(d.slice(0, 12), [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]) === +d[12] && dig(d.slice(0, 13), [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]) === +d[13];
+  }
+  return false;
+}
+// Data (YYYY-MM-DD) + n meses, sem passar do fim do mês
+function addMonths(iso, n) {
+  const [y, m, d] = iso.split("-").map(Number);
+  const alvo = new Date(Date.UTC(y, m - 1 + n, 1));
+  const fimMes = new Date(Date.UTC(alvo.getUTCFullYear(), alvo.getUTCMonth() + 1, 0)).getUTCDate();
+  alvo.setUTCDate(Math.min(d, fimMes));
+  return alvo.toISOString().slice(0, 10);
+}
+const tsDoDia = (iso, extraDias = 0) => admin.firestore.Timestamp.fromDate(new Date(`${addDays(iso, extraDias)}T23:59:59-03:00`));
+
+// Só o Admin (aprovado e ativo) do ministério mexe na assinatura
+async function exigirAdmin(req) {
+  const uid = req.auth?.uid;
+  const ig = String(req.data?.igrejaId || "");
+  if (!uid) throw new HttpsError("unauthenticated", "Entre no app primeiro.");
+  if (!/^[\w-]{1,80}$/.test(ig)) throw new HttpsError("invalid-argument", "Ministério inválido.");
+  const me = await db.doc(`igrejas/${ig}/membros/${uid}`).get();
+  const p = me.exists ? me.data() : {};
+  if (!(p.role === "admin" && p.active !== false && (p.status || "approved") === "approved")) {
+    throw new HttpsError("permission-denied", "Só o Admin do ministério pode cuidar da assinatura.");
+  }
+  const igSnap = await db.doc(`igrejas/${ig}`).get();
+  if (!igSnap.exists) throw new HttpsError("not-found", "Ministério não encontrado.");
+  return { uid, ig, igreja: igSnap.data() };
+}
+function faixaEscolhida(v, ativos) {
+  const limite = Number(v);
+  if (!(String(limite) in FAIXAS_PAGAS)) throw new HttpsError("invalid-argument", "Faixa inválida.");
+  if (limite && ativos > limite) throw new HttpsError("failed-precondition", `O ministério tem ${ativos} usuários ativos: escolha uma faixa maior.`);
+  return { limite, valor: FAIXAS_PAGAS[limite] };
+}
+const faixaNome = (limite) => (limite === 15 ? "6 a 15 usuários" : limite === 25 ? "16 a 25 usuários" : "26 ou mais usuários");
+
+// Cria a assinatura e devolve o link da primeira fatura (pagamento com cartão)
+exports.assinaturaCriar = onCall({ secrets: [ASAAS_API_KEY] }, async (req) => {
+  const { uid, ig, igreja } = await exigirAdmin(req);
+  // Com a chave do Sandbox (teste), só o dono do Escala Sim assina: ninguém
+  // ganha plano com pagamento de mentira.
+  if (!/^\$?aact_prod_/.test(String(ASAAS_API_KEY.value() || "").trim())) {
+    const cfg = await db.doc("plataforma/config").get();
+    if (!(cfg.get("admins") || []).includes(uid)) throw new HttpsError("failed-precondition", "O pagamento com cartão chega em breve. Por enquanto, fale com a gente: contato@escalasim.com.br");
+  }
+  const ativos = igreja.contagem?.ativos || 0;
+  const { limite, valor } = faixaEscolhida(req.data?.limite, ativos);
+  const nome = cut(req.data?.nome, 100);
+  const email = String(req.data?.email || "").trim().toLowerCase();
+  const cpfCnpj = String(req.data?.cpfCnpj || "").replace(/\D/g, "");
+  if (nome.length < 3) throw new HttpsError("invalid-argument", "Informe o nome de quem paga.");
+  if (!cpfCnpjValido(cpfCnpj)) throw new HttpsError("invalid-argument", "CPF ou CNPJ inválido.");
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpsError("invalid-argument", "E-mail inválido.");
+
+  const pagRef = db.doc(`pagamentos/${ig}`);
+  const pag = (await pagRef.get()).data() || {};
+  const st = igreja.assinatura?.status;
+  if (pag.assinaturaId && (st === "ativa" || st === "atrasada")) {
+    throw new HttpsError("already-exists", "O ministério já tem assinatura. Use Trocar faixa ou Cancelar.");
+  }
+  // Assinatura começada e não paga: troca por uma nova
+  if (pag.assinaturaId) await asaas("DELETE", `/subscriptions/${pag.assinaturaId}`).catch(() => {});
+
+  // Cliente no Asaas (reaproveita se o CPF/CNPJ for o mesmo)
+  let clienteId = pag.clienteId && pag.cpfCnpj === cpfCnpj ? pag.clienteId : null;
+  const dadosCliente = { name: nome, cpfCnpj, email, externalReference: ig, notificationDisabled: false };
+  if (clienteId) await asaas("POST", `/customers/${clienteId}`, dadosCliente);
+  else clienteId = (await asaas("POST", "/customers", dadosCliente)).id;
+
+  const hoje = todayISO();
+  const sub = await asaas("POST", "/subscriptions", {
+    customer: clienteId, billingType: "CREDIT_CARD", cycle: "MONTHLY", value: valor, nextDueDate: hoje,
+    description: `Escala Sim · ${cut(igreja.nome, 60)} · ${faixaNome(limite)}`, externalReference: ig
+  });
+  const pays = await asaas("GET", `/subscriptions/${sub.id}/payments`);
+  const url = pays.data?.[0]?.invoiceUrl;
+  if (!url) throw new HttpsError("unavailable", "O Asaas não devolveu o link de pagamento. Tente de novo.");
+
+  const agora = admin.firestore.FieldValue.serverTimestamp();
+  await pagRef.set({ igrejaId: ig, clienteId, cpfCnpj, nome, email, assinaturaId: sub.id, limite, valor, criadaPor: uid, criadaEm: agora }, { merge: true });
+  await db.doc(`asaasAssinaturas/${sub.id}`).set({ igrejaId: ig, criadaEm: agora });
+  await db.doc(`igrejas/${ig}`).update({ assinatura: { status: "pendente", limite, valor, faturaUrl: url, atualizadaEm: agora } });
+  logger.info("Assinatura criada", { ig, sub: sub.id, limite });
+  return { url };
+});
+
+// Troca de faixa: vale a partir da próxima cobrança; o limite muda na hora
+exports.assinaturaAlterar = onCall({ secrets: [ASAAS_API_KEY] }, async (req) => {
+  const { ig, igreja } = await exigirAdmin(req);
+  const { limite, valor } = faixaEscolhida(req.data?.limite, igreja.contagem?.ativos || 0);
+  const pag = (await db.doc(`pagamentos/${ig}`).get()).data() || {};
+  if (!pag.assinaturaId || !["ativa", "atrasada"].includes(igreja.assinatura?.status)) {
+    throw new HttpsError("failed-precondition", "O ministério não tem assinatura ativa.");
+  }
+  await asaas("POST", `/subscriptions/${pag.assinaturaId}`, {
+    value: valor, updatePendingPayments: true, description: `Escala Sim · ${cut(igreja.nome, 60)} · ${faixaNome(limite)}`
+  });
+  await db.doc(`pagamentos/${ig}`).set({ limite, valor }, { merge: true });
+  const upd = { "assinatura.limite": limite, "assinatura.valor": valor, "assinatura.atualizadaEm": admin.firestore.FieldValue.serverTimestamp() };
+  if (igreja.plano?.status === "ativa") upd["plano.limite"] = limite || admin.firestore.FieldValue.delete();
+  await db.doc(`igrejas/${ig}`).update(upd);
+  logger.info("Faixa alterada", { ig, limite });
+  return { ok: true };
+});
+
+// Cancelamento: não cobra mais; o mês já pago continua valendo
+exports.assinaturaCancelar = onCall({ secrets: [ASAAS_API_KEY] }, async (req) => {
+  const { ig } = await exigirAdmin(req);
+  const pag = (await db.doc(`pagamentos/${ig}`).get()).data() || {};
+  if (pag.assinaturaId) await asaas("DELETE", `/subscriptions/${pag.assinaturaId}`);
+  await marcarCancelada(ig);
+  logger.info("Assinatura cancelada pelo Admin", { ig });
+  return { ok: true };
+});
+
+async function marcarCancelada(ig) {
+  const ref = db.doc(`igrejas/${ig}`);
+  const snap = await ref.get();
+  if (!snap.exists) return;
+  // O plano não muda: o período já pago vale até plano.ativaAte
+  const upd = {
+    "assinatura.status": "cancelada", "assinatura.faturaUrl": admin.firestore.FieldValue.delete(),
+    "assinatura.atualizadaEm": admin.firestore.FieldValue.serverTimestamp()
+  };
+  await ref.update(upd);
+}
+
+// Avisos do Asaas (configurar em Integrações > Webhooks, com a senha ASAAS_WEBHOOK_TOKEN)
+exports.asaasWebhook = onRequest({ secrets: [ASAAS_WEBHOOK_TOKEN], invoker: "public" }, async (req, res) => {
+  const token = String(ASAAS_WEBHOOK_TOKEN.value() || "").trim();
+  if (req.method !== "POST") { res.status(405).send("POST"); return; }
+  if (!token || req.get("asaas-access-token") !== token) { res.status(401).send("token"); return; }
+  try {
+    await tratarAvisoAsaas(req.body || {});
+  } catch (e) {
+    logger.error("Webhook Asaas", { event: req.body?.event, erro: String(e?.message || e) });
+    res.status(500).send("erro"); return; // o Asaas tenta de novo
+  }
+  res.status(200).json({ received: true });
+});
+
+async function igrejaDaAssinatura(subId) {
+  if (!subId) return null;
+  const m = await db.doc(`asaasAssinaturas/${subId}`).get();
+  return m.exists ? m.get("igrejaId") : null;
+}
+
+async function tratarAvisoAsaas(body) {
+  const ev = String(body.event || "");
+  const p = body.payment || null;
+  const subId = p?.subscription || body.subscription?.id || null;
+  const ig = await igrejaDaAssinatura(subId);
+  if (!ig) { logger.info("Aviso Asaas ignorado", { ev, subId }); return; }
+  const ref = db.doc(`igrejas/${ig}`);
+  const agora = admin.firestore.FieldValue.serverTimestamp();
+  const pag = (await db.doc(`pagamentos/${ig}`).get()).data() || {};
+  // Aviso de uma assinatura antiga (já trocada por outra): ignora
+  if (pag.assinaturaId && pag.assinaturaId !== subId) { logger.info("Assinatura antiga", { ig, subId }); return; }
+
+  if (ev === "PAYMENT_CONFIRMED" || ev === "PAYMENT_RECEIVED") {
+    const venc = /^\d{4}-\d{2}-\d{2}$/.test(p?.dueDate || "") ? p.dueDate : todayISO();
+    const ate = tsDoDia(addMonths(venc, 1), FOLGA_DIAS);
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) return;
+      const atual = snap.get("plano") || {};
+      // Avisos repetidos ou fora de ordem: fica a data mais distante
+      const novoAte = atual.status === "ativa" && atual.ativaAte?.toMillis && atual.ativaAte.toMillis() > ate.toMillis() ? atual.ativaAte : ate;
+      const limite = Number(pag.limite ?? snap.get("assinatura.limite") ?? 0);
+      const plano = { status: "ativa", ativaAte: novoAte };
+      if (limite) plano.limite = limite;
+      tx.update(ref, {
+        plano, planoAlteradoEm: agora,
+        assinatura: { status: "ativa", limite, valor: Number(pag.valor ?? p?.value ?? 0), proximoVencimento: addMonths(venc, 1), ultimoPagamento: venc, atualizadaEm: agora }
+      });
+    });
+    logger.info("Pagamento confirmado", { ig, venc });
+  } else if (ev === "PAYMENT_OVERDUE" || ev === "PAYMENT_CREDIT_CARD_CAPTURE_REFUSED" || ev === "PAYMENT_REPROVED_BY_RISK_ANALYSIS") {
+    const snap = await ref.get();
+    if (snap.get("assinatura.status") === "cancelada") return;
+    // Só avisa a falha: o plano segue até ativaAte (vencimento + folga)
+    const st = snap.get("plano.status") === "ativa" ? "atrasada" : "pendente";
+    await ref.update({ "assinatura.status": st, "assinatura.faturaUrl": p?.invoiceUrl || admin.firestore.FieldValue.delete(), "assinatura.atualizadaEm": agora });
+    logger.info("Pagamento com problema", { ig, ev });
+  } else if (ev === "PAYMENT_REFUNDED" || ev === "PAYMENT_CHARGEBACK_REQUESTED") {
+    // Estorno: encerra o período pago na hora (volta para o grátis)
+    await ref.update({ "plano.ativaAte": admin.firestore.Timestamp.now(), "assinatura.status": "cancelada", "assinatura.atualizadaEm": agora });
+    logger.info("Estorno", { ig, ev });
+  } else if (ev === "SUBSCRIPTION_DELETED" || ev === "SUBSCRIPTION_INACTIVATED") {
+    await marcarCancelada(ig);
+    logger.info("Assinatura encerrada no Asaas", { ig, ev });
+  } else {
+    logger.info("Aviso Asaas sem ação", { ig, ev });
+  }
+}

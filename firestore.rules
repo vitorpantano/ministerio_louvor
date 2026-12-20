@@ -456,8 +456,14 @@ service cloud.firestore {
           && testeAte() + duration.value(2, 'd') > request.time;
       }
       function ativos() { return igData().get('contagem', {}).get('ativos', 0); }
-      function limiteUsuarios() {
+      // Assinatura paga (Asaas): vale até plano.ativaAte. Ativada à mão: sem data, vale sempre.
+      function ativaValida() {
         return planoStatus() == 'ativa'
+          && (!('ativaAte' in plano()) || plano().ativaAte > request.time);
+      }
+      function ativaVencida() { return planoStatus() == 'ativa' && !ativaValida(); }
+      function limiteUsuarios() {
+        return ativaValida()
           ? (plano().get('limite', null) == null ? 100000 : plano().limite)
           : (emTeste() ? 100000 : 5);
       }
@@ -465,7 +471,7 @@ service cloud.firestore {
       function cabeMaisUm() { return ativos() < limiteUsuarios(); }
       function somenteLeitura() {
         return planoStatus() == 'bloqueada'
-          || (planoStatus() == 'teste' && !emTeste() && !emCarencia() && ativos() > 5);
+          || (((planoStatus() == 'teste' && !emTeste() && !emCarencia()) || ativaVencida()) && ativos() > 5);
       }
       function canWrite() { return !somenteLeitura(); }
 
