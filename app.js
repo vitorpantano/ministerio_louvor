@@ -698,6 +698,10 @@ function openIgreja(user, igId) {
     const prev = state.igreja;
     state.igreja = snap.exists() ? { id: snap.id, ...snap.data() } : null;
     if (state.shellRendered && (prev?.nome !== state.igreja?.nome || prev?.cidade !== state.igreja?.cidade || prev?.logo !== state.igreja?.logo || igrejaReadOnly(prev) !== igrejaReadOnly())) { renderShell(); router(); }
+    else if (state.shellRendered && JSON.stringify([prev?.plano, prev?.assinatura]) !== JSON.stringify([state.igreja?.plano, state.igreja?.assinatura])) {
+      updatePlanBanner();
+      if (location.hash.startsWith("#/plano")) router();
+    }
   }, (err) => console.warn("igreja", err));
   listenProfile(user);
 }
@@ -727,7 +731,12 @@ function switchIgreja(igId) {
 const CARENCIA_DIAS = 2;
 function igrejaPlano(ig = state.igreja) {
   const p = ig?.plano || {};
-  if (p.status === "ativa") return { status: "ativa", dias: null };
+  if (p.status === "ativa") {
+    // Assinatura paga: vale até ativaAte (vencimento + folga). Ativada à mão: sempre.
+    const fimPago = p.ativaAte?.toMillis ? p.ativaAte.toMillis() : (p.ativaAte ? Date.parse(p.ativaAte) : 0);
+    if (!fimPago || Date.now() < fimPago) return { status: "ativa", dias: null, ate: fimPago || null };
+    return { status: "gratis", dias: null };
+  }
   if (p.status === "bloqueada") return { status: "bloqueada", dias: null };
   const ate = p.testeAte?.toMillis ? p.testeAte.toMillis() : (p.testeAte ? Date.parse(p.testeAte) : 0);
   if (!ate) return { status: "teste", dias: null };
@@ -1639,6 +1648,179 @@ function updatePlanBanner() {
   if (el) el.innerHTML = planBannerInner();
 }
 
+// ---------------------------------------------------------------------
+// Assinatura por cartão (Asaas). O servidor (functions: assinaturaCriar,
+// assinaturaAlterar, assinaturaCancelar e asaasWebhook) mantém
+// igrejas/{id}.assinatura = { status: pendente|ativa|atrasada|cancelada,
+// limite, valor, faturaUrl, proximoVencimento } e o plano.
+// ---------------------------------------------------------------------
+// Enquanto o Asaas está no Sandbox (teste), só o dono vê o botão do cartão.
+// Ao trocar para a chave de produção, mude para true.
+const CARTAO_ABERTO = false;
+const cartaoLiberado = () => CARTAO_ABERTO || state.dono;
+const FAIXAS_PAGAS = () => FAIXAS.filter((f) => f.preco);
+const faixaLimite = (f) => (f.ate === Infinity ? 0 : f.ate);
+const faixaDoLimite = (l) => FAIXAS.find((f) => faixaLimite(f) === (l || 0) && f.preco) || FAIXAS[FAIXAS.length - 1];
+const fmtISO = (iso) => (iso ? iso.split("-").reverse().join("/") : "");
+const callFn = (name, data) => httpsCallable(getFunctions(app, "southamerica-east1"), name)({ igrejaId: state.igrejaId, ...data });
+
+function assinaturaHTML({ precisa, alvo, n, msg }) {
+  if (!isAdmin()) return "";
+  const a = state.igreja?.assinatura || {};
+  const pl = igrejaPlano();
+  const box = (inner, tone = "bg-slate-50 dark:bg-slate-800/60") => `<div class="mt-5 rounded-2xl ${tone} p-4">${inner}</div>`;
+  const faixaA = a.limite !== undefined ? faixaDoLimite(a.limite) : null;
+  if (a.status === "ativa" || a.status === "atrasada") {
+    const atrasada = a.status === "atrasada";
+    return box(`
+      <p class="text-sm font-bold text-slate-900 dark:text-white">💳 Assinatura no cartão · ${faixaLabel(faixaA)} · ${brl(a.valor || faixaA.preco)}/mês</p>
+      ${atrasada
+        ? `<p class="mt-1 text-xs font-semibold text-rose-700 dark:text-rose-300">O último pagamento não foi aprovado. Pague a fatura (pode usar outro cartão) para não perder o plano${pl.ate ? ` depois de ${new Date(pl.ate).toLocaleDateString("pt-BR")}` : ""}.</p>`
+        : `<p class="mt-1 text-xs text-slate-500">${a.proximoVencimento ? `Próxima cobrança em ${fmtISO(a.proximoVencimento)}, no mesmo cartão.` : "Cobrança mensal automática no cartão."}</p>`}
+      ${precisa && faixaA && faixaA.ate < alvo.ate ? `<p class="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">A equipe cresceu: troque para ${faixaLabel(alvo)} para aprovar mais pessoas.</p>` : ""}
+      <div class="mt-3 flex flex-wrap gap-2">
+        ${atrasada && a.faturaUrl ? `<a class="${UI.primary}" href="${esc(a.faturaUrl)}" target="_blank" rel="noopener">Pagar fatura</a>` : ""}
+        <button class="${atrasada ? UI.secondary : UI.primary}" data-action="assinatura-faixa">Trocar faixa</button>
+        <button class="${UI.ghost}" data-action="assinatura-cancelar">Cancelar assinatura</button>
+      </div>`, atrasada ? "bg-rose-50 dark:bg-rose-500/10" : "bg-emerald-50 dark:bg-emerald-500/10");
+  }
+  const cancelada = a.status === "cancelada" && pl.status === "ativa" && pl.ate
+    ? `<p class="mt-1 text-xs text-slate-500">Assinatura cancelada: o plano pago vale até ${new Date(pl.ate).toLocaleDateString("pt-BR")}. Depois disso, volta para o grátis (até ${FAIXAS[0].ate} usuários).</p>` : "";
+  if (a.status === "pendente" && a.faturaUrl) return box(`
+      <p class="text-sm font-bold text-slate-900 dark:text-white">Pagamento não concluído · ${faixaLabel(faixaA)} · ${brl(a.valor || faixaA.preco)}/mês</p>
+      <p class="mt-1 text-xs text-slate-500">A assinatura começa quando o primeiro pagamento for aprovado. Se já pagou, aguarde alguns minutos: esta tela atualiza sozinha.</p>
+      <div class="mt-3 flex flex-wrap gap-2">
+        <a class="${UI.primary}" href="${esc(a.faturaUrl)}" target="_blank" rel="noopener">Continuar pagamento</a>
+        <button class="${UI.secondary}" data-action="assinatura-nova" data-limite="${faixaLimite(faixaA)}">Mudar dados ou faixa</button>
+      </div>`, "bg-amber-50 dark:bg-amber-500/10");
+  if (!precisa && !cancelada) return "";
+  const f = precisa ? alvo : faixaPara(Math.max(n, FAIXAS[0].ate + 1));
+  if (!cartaoLiberado()) return box(`
+      <p class="text-sm font-bold text-slate-900 dark:text-white">Assinar ${faixaLabel(f)} · ${brl(f.preco)}/mês</p>
+      ${precisa && alvo !== faixaPara(Math.max(n, 1)) ? `<p class="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">Necessário para aprovar mais pessoas.</p>` : ""}
+      <p class="mt-1 text-xs text-slate-500">O pagamento é por Pix. Envie seu pedido: respondemos com os dados do Pix e ativamos seu ministério assim que o pagamento for confirmado.</p>
+      <div class="mt-3 flex flex-wrap gap-2">
+        <a class="${UI.primary}" href="mailto:contato@escalasim.com.br?subject=${encodeURIComponent(`Assinatura Escala Sim - ${igrejaNome()}`)}&body=${encodeURIComponent(msg)}">✉️ Pedir assinatura por e-mail</a>
+      </div>`);
+  return box(`
+      <p class="text-sm font-bold text-slate-900 dark:text-white">Assinar ${faixaLabel(f)} · ${brl(f.preco)}/mês</p>
+      ${cancelada}
+      ${precisa && alvo !== faixaPara(Math.max(n, 1)) ? `<p class="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">Necessário para aprovar mais pessoas.</p>` : ""}
+      <p class="mt-1 text-xs text-slate-500">Pagamento mensal no <b>cartão de crédito</b>, cobrado automaticamente. Cancele quando quiser.</p>
+      <div class="mt-3 flex flex-wrap gap-2">
+        <button class="${UI.primary}" data-action="assinatura-nova" data-limite="${faixaLimite(f)}">💳 Assinar com cartão</button>
+        <a class="${UI.ghost}" href="mailto:contato@escalasim.com.br?subject=${encodeURIComponent(`Assinatura Escala Sim - ${igrejaNome()}`)}&body=${encodeURIComponent(msg)}">Prefiro Pix: falar com a gente</a>
+      </div>`);
+}
+
+const faixaOpcoes = (escolhida, n) => FAIXAS_PAGAS().map((f) => {
+  const cabe = f.ate >= n;
+  return `<label class="flex items-center gap-3 rounded-2xl border p-3 ${cabe ? "cursor-pointer border-slate-200 has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50 dark:border-slate-700 dark:has-[:checked]:bg-brand-500/10" : "border-slate-100 opacity-50 dark:border-slate-800"}">
+    <input type="radio" name="limite" value="${faixaLimite(f)}" ${f.ate === escolhida.ate && cabe ? "checked" : ""} ${cabe ? "" : "disabled"} class="h-4 w-4 accent-brand-600">
+    <span class="flex-1 text-sm font-semibold text-slate-800 dark:text-slate-100">${faixaLabel(f)}${cabe ? "" : `<span class="block text-[11px] font-normal text-slate-500">Vocês têm ${n} usuários ativos</span>`}</span>
+    <span class="text-sm font-extrabold text-slate-900 dark:text-white">${brl(f.preco)}<span class="text-[11px] font-normal text-slate-500">/mês</span></span>
+  </label>`;
+}).join("");
+
+function cpfCnpjOk(v) {
+  const d = String(v || "").replace(/\D/g, "");
+  const dig = (s, pesos) => { const r = s.split("").reduce((a, c, i) => a + c * pesos[i], 0) % 11; return r < 2 ? 0 : 11 - r; };
+  if (/^(\d)\1+$/.test(d)) return false;
+  if (d.length === 11) return dig(d.slice(0, 9), [10, 9, 8, 7, 6, 5, 4, 3, 2]) === +d[9] && dig(d.slice(0, 10), [11, 10, 9, 8, 7, 6, 5, 4, 3, 2]) === +d[10];
+  if (d.length === 14) return dig(d.slice(0, 12), [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]) === +d[12] && dig(d.slice(0, 13), [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]) === +d[13];
+  return false;
+}
+
+function openAssinar(limiteSugerido) {
+  const n = usuariosAtivos();
+  const sug = faixaDoLimite(Number(limiteSugerido) || 0);
+  const m = openModal({
+    title: "Assinar com cartão",
+    body: `
+      <form data-form="assinar" class="space-y-4">
+        <div><p class="${UI.label}">Faixa</p><div class="space-y-2">${faixaOpcoes(sug.ate >= n ? sug : faixaPara(n), n)}</div></div>
+        <div><label class="${UI.label}" for="as-nome">Nome de quem paga</label><input id="as-nome" name="nome" class="${UI.input}" maxlength="100" required placeholder="Pessoa ou igreja (como no CPF/CNPJ)"></div>
+        <div><label class="${UI.label}" for="as-doc">CPF ou CNPJ</label><input id="as-doc" name="cpfCnpj" class="${UI.input}" inputmode="numeric" maxlength="18" required placeholder="Só números"></div>
+        <div><label class="${UI.label}" for="as-email">E-mail para os recibos</label><input id="as-email" name="email" type="email" class="${UI.input}" required value="${esc(state.authUser?.email || "")}"></div>
+        <p class="rounded-xl bg-slate-50 p-3 text-xs text-slate-500 dark:bg-slate-800/60">Na próxima tela, do <b>Asaas</b> (nosso parceiro de pagamentos), você coloca os dados do cartão. O Escala Sim não vê nem guarda o número do cartão. A cobrança se repete todo mês no mesmo dia; dá para trocar de faixa ou cancelar aqui no Plano.</p>
+      </form>`,
+    footer: `<button class="${UI.secondary}" data-close>Voltar</button><button class="${UI.primary}" data-go>Continuar para o pagamento</button>`
+  });
+  $("[data-go]", m.el).addEventListener("click", async (e) => {
+    const f = $("[data-form=assinar]", m.el);
+    const dados = { limite: Number(f.limite.value), nome: f.nome.value.trim(), cpfCnpj: f.cpfCnpj.value.replace(/\D/g, ""), email: f.email.value.trim() };
+    if (dados.nome.length < 3) return toast("Informe o nome de quem paga.", "warning");
+    if (!cpfCnpjOk(dados.cpfCnpj)) return toast("CPF ou CNPJ inválido.", "warning");
+    if (!f.email.checkValidity()) return toast("E-mail inválido.", "warning");
+    try {
+      const res = await withBusy(e.currentTarget, () => (DEMO ? demoAssinatura("criar", dados) : callFn("assinaturaCriar", dados)));
+      const url = res?.data?.url;
+      if (!url) { m.close(); return; }
+      $("[data-body]", m.el).innerHTML = `
+        <div class="py-4 text-center">
+          <div class="text-4xl">💳</div>
+          <p class="mt-3 font-bold text-slate-900 dark:text-white">Tudo pronto para o pagamento</p>
+          <p class="mt-1 text-sm text-slate-500">Abra a página do Asaas e coloque os dados do cartão. Quando o pagamento for aprovado, o plano é ativado aqui sozinho.</p>
+          <a class="${UI.primary} mt-5" href="${esc(url)}" target="_blank" rel="noopener">Abrir página de pagamento</a>
+        </div>`;
+      $("[data-footer]", m.el).innerHTML = `<button class="${UI.secondary}" data-close-x>Fechar</button>`;
+      $("[data-close-x]", m.el).addEventListener("click", () => m.close());
+    } catch (err) { console.error(err); toast(err?.message || "Não foi possível iniciar a assinatura.", "error", 6000); }
+  });
+}
+
+function openTrocarFaixa() {
+  const a = state.igreja?.assinatura || {};
+  const n = usuariosAtivos();
+  const atualF = faixaDoLimite(a.limite);
+  const m = openModal({
+    title: "Trocar faixa",
+    size: "sm",
+    body: `<form data-form="faixa" class="space-y-2">${faixaOpcoes(atualF.ate >= n ? atualF : faixaPara(n), n)}</form>
+      <p class="mt-3 text-xs text-slate-500">O novo limite de usuários vale na hora. O novo valor é cobrado a partir da próxima cobrança, no mesmo cartão.</p>`,
+    footer: `<button class="${UI.secondary}" data-close>Voltar</button><button class="${UI.primary}" data-go>Salvar</button>`
+  });
+  $("[data-go]", m.el).addEventListener("click", async (e) => {
+    const limite = Number($("[data-form=faixa]", m.el).limite.value);
+    if (faixaDoLimite(limite) === atualF) return m.close();
+    try {
+      await withBusy(e.currentTarget, () => (DEMO ? demoAssinatura("alterar", { limite }) : callFn("assinaturaAlterar", { limite })));
+      m.close();
+      toast(`Faixa alterada: ${faixaLabel(faixaDoLimite(limite))}.`);
+    } catch (err) { console.error(err); toast(err?.message || "Não foi possível trocar a faixa.", "error", 6000); }
+  });
+}
+
+async function cancelarAssinatura(btn) {
+  const pl = igrejaPlano();
+  const ok = await confirmDialog(`Cancelar a assinatura? Não haverá novas cobranças.${pl.ate ? ` O plano pago vale até <b>${new Date(pl.ate).toLocaleDateString("pt-BR")}</b>;` : ""} depois disso o ministério volta para o plano grátis (até ${FAIXAS[0].ate} usuários). Nenhum dado é apagado.`, { title: "Cancelar assinatura", confirmText: "Cancelar assinatura", danger: true });
+  if (!ok) return;
+  try {
+    await withBusy(btn, () => (DEMO ? demoAssinatura("cancelar") : callFn("assinaturaCancelar", {})));
+    toast("Assinatura cancelada.", "info");
+  } catch (err) { console.error(err); toast(err?.message || "Não foi possível cancelar.", "error", 6000); }
+}
+
+// Demonstração: simula o Asaas (aprova o pagamento na hora)
+async function demoAssinatura(acao, dados = {}) {
+  await new Promise((r) => setTimeout(r, 500));
+  const ref = doc(db, "igrejas", state.igrejaId);
+  const a = state.igreja?.assinatura || {};
+  if (acao === "cancelar") { await fsUpdateDoc(ref, { assinatura: { ...a, status: "cancelada", faturaUrl: null } }); return { data: {} }; }
+  const limite = dados.limite;
+  const valor = faixaDoLimite(limite).preco;
+  const plano = { ...(state.igreja?.plano || {}), status: "ativa" };
+  if (limite) plano.limite = limite; else delete plano.limite;
+  if (acao === "alterar") { await fsUpdateDoc(ref, { plano, assinatura: { ...a, limite, valor } }); return { data: {} }; }
+  const prox = new Date(); prox.setMonth(prox.getMonth() + 1);
+  const proxISO = prox.toISOString().slice(0, 10);
+  plano.ativaAte = Timestamp.fromMillis(prox.getTime() + 5 * 864e5);
+  delete plano.testeAte;
+  await fsUpdateDoc(ref, { plano, assinatura: { status: "ativa", limite, valor, proximoVencimento: proxISO, ultimoPagamento: new Date().toISOString().slice(0, 10) } });
+  toast("🧪 Demonstração: no app de verdade abre a página de pagamento do Asaas. Aqui o pagamento foi aprovado na hora.", "info", 7000);
+  return { data: {} };
+}
+
 const planoRoute = {
   render(el) {
     const pl = igrejaPlano();
@@ -1649,6 +1831,7 @@ const planoRoute = {
     const pago = pl.status === "ativa" ? (state.igreja?.plano?.limite ? faixaPara(state.igreja.plano.limite) : null) : null;
     const precisa = alvo.preco && !(pago && pago.ate >= (alvo === atual ? n : n + 1));
     const statusTxt = pl.status === "teste" ? `Teste grátis · ${pl.dias <= 0 ? "termina hoje" : `${pl.dias} dia${pl.dias === 1 ? "" : "s"} restante${pl.dias === 1 ? "" : "s"}`} · sem limite de usuários`
+      : pl.status === "ativa" && state.igreja?.assinatura?.status === "cancelada" && pl.ate ? `Plano ativo até ${new Date(pl.ate).toLocaleDateString("pt-BR")} · assinatura cancelada`
       : pl.status === "ativa" ? (pago ? `Plano ativo · ${faixaLabel(pago)} · ${brl(pago.preco)}/mês` : "Plano ativo · sem limite de usuários")
       : pl.status === "bloqueada" ? "Acesso suspenso"
       : pl.status === "carencia" ? `Teste encerrado · ${pl.dias <= 1 ? "1 dia" : `${pl.dias} dias`} para assinar (até ${new Date(pl.ate).toLocaleDateString("pt-BR")})`
@@ -1689,15 +1872,7 @@ const planoRoute = {
               <span class="text-right"><span class="block text-base font-extrabold text-slate-900 dark:text-white">${brl(f.preco)}</span>${f.preco ? `<span class="block text-[11px] text-slate-500">por mês</span>` : ""}</span>
             </li>`;
           }).join("")}</ul>
-          ${precisa ? `
-            <div class="mt-5 rounded-2xl bg-slate-50 p-4 dark:bg-slate-800/60">
-              <p class="text-sm font-bold text-slate-900 dark:text-white">Assinar ${faixaLabel(alvo)} · ${brl(alvo.preco)}/mês</p>
-              ${alvo !== atual ? `<p class="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">Necessário para aprovar mais pessoas.</p>` : ""}
-              <p class="mt-1 text-xs text-slate-500">O pagamento é por Pix. Envie seu pedido: respondemos com os dados do Pix e ativamos seu ministério assim que o pagamento for confirmado.</p>
-              <div class="mt-3 flex flex-wrap gap-2">
-                <a class="${UI.primary}" href="mailto:contato@escalasim.com.br?subject=${encodeURIComponent(`Assinatura Escala Sim - ${igrejaNome()}`)}&body=${encodeURIComponent(msg)}">✉️ Pedir assinatura por e-mail</a>
-              </div>
-            </div>` : ""}
+          ${assinaturaHTML({ precisa, alvo, atual, n, msg })}
           <p class="mt-4 text-xs text-slate-400">Se a equipe crescer ou diminuir, o novo valor vale a partir da próxima cobrança.</p>
         </section>
       </div>`;
@@ -1804,7 +1979,10 @@ const plataformaRoute = {
     const pessoas = new Set(P.membros.filter((m) => isApproved(m) && m.active !== false).map((m) => m.uid));
     const semana = Date.now() - 7 * 864e5;
     const cnt = (st) => igs.filter((i) => i.pl.status === st).length;
-    const receita = igs.filter((i) => i.pl.status === "ativa" && i.limite !== Infinity).reduce((s, i) => s + (faixaPara(i.limite)?.preco || 0), 0);
+    // Cartão (Asaas): valor da assinatura. Ativados à mão: preço da faixa (sem os ilimitados).
+    const pagaCartao = (i) => ["ativa", "atrasada"].includes(i.assinatura?.status);
+    const receita = igs.filter((i) => i.pl.status === "ativa" && (pagaCartao(i) || i.limite !== Infinity))
+      .reduce((s, i) => s + (pagaCartao(i) ? Number(i.assinatura.valor) || 0 : faixaPara(i.limite)?.preco || 0), 0);
     const stat = (n, label, sub = "") => `
       <div class="${UI.card} p-4">
         <p class="text-2xl font-extrabold text-slate-900 dark:text-white">${n}</p>
@@ -1818,7 +1996,7 @@ const plataformaRoute = {
         ${stat(cnt("teste"), "Em teste")}
         ${stat(cnt("carencia") + igs.filter((i) => i.acima).length, "Precisam de atenção", "carência ou acima do limite")}
         ${stat(cnt("ativa"), "Ativos", `${cnt("bloqueada")} bloqueado${cnt("bloqueada") === 1 ? "" : "s"}`)}
-        ${stat(brl(receita) === "Grátis" ? "R$ 0" : brl(receita), "Receita/mês", "faixas ativas (sem os ilimitados)")}
+        ${stat(brl(receita) === "Grátis" ? "R$ 0" : brl(receita), "Receita/mês", "cartão + faixas ativadas à mão")}
       </div>
       <div class="mt-6 flex gap-2">
         <button data-plat-tab="ministerios" class="${UI.pill(P.tab === "ministerios")}">⛪ Ministérios</button>
@@ -1914,6 +2092,8 @@ function openPlatIgreja(id) {
     : ig.pl.status === "gratis" ? `Plano grátis (até ${FAIXAS[0].ate} usuários)${ig.acima ? " · somente leitura por estar acima do limite" : ""}`
     : ig.pl.status === "ativa" ? `Ativo · ${ig.limite === Infinity ? "sem limite de usuários" : `${faixaLabel(faixaPara(ig.limite))} · ${brl(faixaPara(ig.limite).preco)}/mês`}`
     : "Bloqueado (somente leitura)";
+  const as = ig.assinatura || {};
+  const cartaoTxt = { ativa: "em dia", atrasada: "pagamento recusado/atrasado", pendente: "começou e não pagou", cancelada: "cancelada" }[as.status];
   const info = (k, v) => `<div><p class="text-[11px] font-semibold uppercase tracking-wide text-slate-400">${k}</p><p class="text-sm font-semibold text-slate-800 dark:text-slate-100">${v}</p></div>`;
   const act = (key, label, cls = UI.secondary) => `<button data-plat-act="${key}" class="${cls} px-3 py-2 text-xs">${label}</button>`;
   const m = openModal({
@@ -1922,6 +2102,7 @@ function openPlatIgreja(id) {
     body: `
       <div class="space-y-5">
         <div class="flex flex-wrap items-center gap-2">${platStatusBadge(ig)}<span class="text-sm text-slate-600 dark:text-slate-300">${esc(statusTxt)}</span></div>
+        ${cartaoTxt ? `<p class="text-sm text-slate-600 dark:text-slate-300">💳 Cartão (Asaas): <b>${cartaoTxt}</b>${as.valor ? ` · ${brl(Number(as.valor))}/mês` : ""}${as.proximoVencimento && as.status === "ativa" ? ` · próxima cobrança ${fmtISO(as.proximoVencimento)}` : ""}${ig.plano?.ativaAte ? ` · plano vale até ${fmtDia(tsMs(ig.plano.ativaAte))}` : ""}</p>` : ""}
         <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
           ${info("Código", `<span class="font-mono">${esc(ig.codigo || "—")}</span>`)}
           ${info("Cidade", esc([ig.cidade, ig.uf].filter(Boolean).join("/") || "—"))}
@@ -5393,6 +5574,9 @@ const actions = {
     refreshPushUI();
   },
   "mudanca-ver": () => openMudanca(),
+  "assinatura-nova": (d) => openAssinar(d.limite),
+  "assinatura-faixa": () => openTrocarFaixa(),
+  "assinatura-cancelar": (d, btn) => cancelarAssinatura(btn),
   "mudanca-fechar": () => {
     if (enderecoAtual === "antigo") sessionStorage.setItem("escalasim:mudancaFechado", "1");
     else localStorage.setItem("escalasim:mudancaFechado", "1");
