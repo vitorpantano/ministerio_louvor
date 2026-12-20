@@ -1613,9 +1613,20 @@ function planBannerInner() {
   const diasTxt = (d) => (d <= 1 ? "1 dia" : `${d} dias`);
   if (igrejaReadOnly()) return `
     <div class="border-b border-rose-200 bg-rose-50 px-4 py-2 text-center text-xs font-semibold text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
-      🔒 ${esc(readOnlyMsg())} ${pl.status === "bloqueada" ? (isAdmin() ? "contato@escalasim.com.br" : "") : isAdmin() ? link : ""}
+      🔒 ${esc(readOnlyMsg())} ${pl.status === "bloqueada" ? (isAdmin() ? "contato@escalasim.com.br" : "") : isAdmin() ? (state.igreja?.assinatura?.status === "atrasada" && state.igreja.assinatura.faturaUrl ? `<a href="${esc(state.igreja.assinatura.faturaUrl)}" target="_blank" rel="noopener" class="ml-1 underline underline-offset-2">Pagar fatura atrasada</a> ·` : "") + link : ""}
     </div>`;
   if (!isAdmin()) return "";
+  // Cartão recusado: avisa os Admins em todas as telas, antes de perder o plano
+  const as = state.igreja?.assinatura || {};
+  if (as.status === "atrasada" && pl.status === "ativa") {
+    const pagar = as.faturaUrl
+      ? `<a href="${esc(as.faturaUrl)}" target="_blank" rel="noopener" class="ml-1 rounded-full bg-rose-600 px-2.5 py-0.5 text-white hover:bg-rose-700">Pagar fatura</a>`
+      : link;
+    return `
+    <div class="border-b border-rose-200 bg-rose-50 px-4 py-2 text-center text-xs font-semibold text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
+      ⚠️ O pagamento do plano não foi aprovado. Pague${pl.ate ? ` até <b>${new Date(pl.ate).toLocaleDateString("pt-BR")}</b>` : ""} para não perder o acesso (depois disso, o ministério volta ao grátis de ${FAIXAS[0].ate} usuários). ${pagar}
+    </div>`;
+  }
   const n = state.loaded.users ? usuariosAtivos() : 0;
   const faixa = faixaPara(Math.max(n, 1));
   if (pl.status === "teste" && pl.dias !== null) {
