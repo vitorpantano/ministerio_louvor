@@ -1156,6 +1156,7 @@ function renderSetupNeeded() {
 function renderLogin(mode = "login") {
   const isLogin = mode === "login";
   $("#app").innerHTML = authLayout(`
+    ${mudancaLoginHTML()}
     <div class="mb-6 grid grid-cols-2 rounded-2xl bg-slate-100 p-1 dark:bg-slate-800">
       <button data-mode="login" class="rounded-xl py-2 text-sm font-semibold transition ${isLogin ? "bg-white text-slate-900 shadow dark:bg-slate-700 dark:text-white" : "text-slate-500"}">Entrar</button>
       <button data-mode="register" class="rounded-xl py-2 text-sm font-semibold transition ${!isLogin ? "bg-white text-slate-900 shadow dark:bg-slate-700 dark:text-white" : "text-slate-500"}">Criar conta</button>
@@ -1254,6 +1255,114 @@ function openDemoPicker() {
   $$("[data-persona]", m.el).forEach((b) => b.addEventListener("click", () => {
     location.href = `${location.pathname}?demo=${b.dataset.persona}#/dashboard`;
   }));
+}
+
+// ---------------------------------------------------------------------
+// MUDANÇA DE ENDEREÇO: vitorpantano.github.io/ministerio_louvor -> app.escalasim.com.br
+//  - No endereço antigo: aviso de que o app vai mudar, com o passo a passo.
+//  - No endereço novo, fora do app instalado: lembrete para instalar de novo.
+//  Na versão de teste dá para simular com ?endereco=antigo ou ?endereco=novo.
+// ---------------------------------------------------------------------
+const NOVO_HOST = "app.escalasim.com.br";
+const NOVO_URL = "https://app.escalasim.com.br/";
+const enderecoAtual = (() => {
+  if (IS_DEV) {
+    const q = new URLSearchParams(location.search).get("endereco");
+    if (q) sessionStorage.setItem("escalasim:endereco", q);
+    const s = sessionStorage.getItem("escalasim:endereco");
+    if (s === "antigo" || s === "novo") return s;
+  }
+  if (location.hostname === NOVO_HOST) return "novo";
+  if (location.hostname.endsWith("github.io")) return "antigo";
+  return "";
+})();
+const isStandalone = () => window.matchMedia?.("(display-mode: standalone)").matches || navigator.standalone === true;
+const isIOSDevice = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const isAndroid = () => /Android/i.test(navigator.userAgent);
+let installPromptEvt = null;
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installPromptEvt = e; });
+window.addEventListener("appinstalled", () => { installPromptEvt = null; localStorage.setItem("escalasim:instalado", "1"); updateMudancaBanner(); });
+
+function mudancaPrecisaAviso() {
+  if (enderecoAtual === "antigo") return !sessionStorage.getItem("escalasim:mudancaFechado");
+  if (enderecoAtual === "novo") return !isStandalone() && !localStorage.getItem("escalasim:instalado") && !localStorage.getItem("escalasim:mudancaFechado");
+  return false;
+}
+const mudancaBannerHTML = () => `<div data-mudanca-banner>${mudancaBannerInner()}</div>`;
+function mudancaBannerInner() {
+  if (!mudancaPrecisaAviso()) return "";
+  const antigo = enderecoAtual === "antigo";
+  return `
+    <div class="border-b border-sky-200 bg-sky-50 px-4 py-2 text-sky-950 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-100">
+      <div class="mx-auto flex max-w-5xl items-center gap-3 text-xs sm:px-2">
+        <span class="text-lg leading-none">${antigo ? "📢" : "📲"}</span>
+        <span class="min-w-0 flex-1">${antigo
+          ? `<b>O app vai mudar de endereço:</b> <span class="whitespace-nowrap font-semibold">${NOVO_HOST}</span>. Você vai instalar de novo, entrar e ativar as notificações. Nada se perde.`
+          : `<b>Novo endereço do app!</b> Instale o app de novo por aqui e ative as notificações.`}</span>
+        <button data-action="mudanca-ver" class="shrink-0 rounded-full bg-sky-700 px-3 py-1 font-semibold text-white hover:bg-sky-800">${antigo ? "Ver o que fazer" : "Como instalar"}</button>
+        <button data-action="mudanca-fechar" class="shrink-0 rounded-lg p-1 opacity-60 hover:bg-sky-100 hover:opacity-100 dark:hover:bg-sky-500/20" aria-label="Fechar aviso">${icon("x", "h-4 w-4")}</button>
+      </div>
+    </div>`;
+}
+function updateMudancaBanner() { const el = $("[data-mudanca-banner]"); if (el) el.innerHTML = mudancaBannerInner(); }
+
+/** Aviso na tela de login (quem chega pelo app antigo cai aqui, ainda sem login). */
+function mudancaLoginHTML() {
+  if (enderecoAtual === "antigo") return `
+    <div class="mb-5 rounded-2xl border border-sky-200 bg-sky-50 p-3 text-xs text-sky-950 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-100">
+      📢 <b>O app vai mudar para ${NOVO_HOST}.</b> Seu login, escalas e músicas continuam os mesmos. <button type="button" data-action="mudanca-ver" class="font-semibold underline">Ver o que fazer</button>
+    </div>`;
+  if (enderecoAtual === "novo" && !isStandalone()) return `
+    <div class="mb-5 rounded-2xl border border-sky-200 bg-sky-50 p-3 text-xs text-sky-950 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-100">
+      👋 <b>Este é o novo endereço do app.</b> Entre com o <b>mesmo e-mail e senha</b> de sempre: está tudo aqui. <button type="button" data-action="mudanca-ver" class="font-semibold underline">Como instalar</button>
+    </div>`;
+  return "";
+}
+
+/** Passo a passo da mudança (instalar de novo, entrar, notificações, apagar o antigo). */
+function openMudanca() {
+  const antigo = enderecoAtual === "antigo";
+  const ios = isIOSDevice(), android = isAndroid();
+  const passo = (n, titulo, texto) => `
+    <li class="flex gap-3">
+      <span class="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-brand-600 text-xs font-extrabold text-white">${n}</span>
+      <span class="min-w-0 flex-1 text-sm"><b class="text-slate-900 dark:text-white">${titulo}</b><span class="mt-0.5 block text-slate-600 dark:text-slate-300">${texto}</span></span>
+    </li>`;
+  const instalar = ios
+    ? `No <b>Safari</b>, toque em <b>Compartilhar</b> (o quadrado com a seta ↑) e depois em <b>Adicionar à Tela de Início</b>.`
+    : android
+      ? `No <b>Chrome</b>, toque no menu <b>⋮</b> e depois em <b>Instalar app</b> (ou <b>Adicionar à tela inicial</b>).`
+      : `No Chrome ou Edge, clique no ícone de instalar na barra de endereço (ou menu ⋮ › <b>Instalar</b>).`;
+  const outros = ios
+    ? `No Android: Chrome › menu ⋮ › Instalar app.`
+    : `No iPhone: Safari › Compartilhar ↑ › Adicionar à Tela de Início.`;
+  const m = openModal({
+    title: antigo ? "O app vai mudar de endereço" : "Novo endereço do app",
+    size: "md",
+    body: `
+      <div class="space-y-4">
+        <p class="text-sm text-slate-600 dark:text-slate-300">${antigo
+          ? `O app vai passar a funcionar em <b>${NOVO_HOST}</b>. Quando a mudança acontecer, o link antigo leva você direto para lá. <b>Suas escalas, músicas e seu login continuam os mesmos.</b> Em cada celular, faça uma vez:`
+          : `O app agora funciona em <b>${NOVO_HOST}</b>. <b>Suas escalas, músicas e seu login continuam os mesmos.</b> Em cada celular, faça uma vez:`}</p>
+        <ol class="space-y-3">
+          ${passo(1, `Abra ${NOVO_HOST}`, antigo ? "Quando a mudança acontecer, abrir o app antigo já leva você para lá." : "Você já está nele. 🙂")}
+          ${passo(2, "Entre com o mesmo e-mail e senha", "Esqueceu a senha? Use “Esqueci minha senha” na tela de entrada.")}
+          ${passo(3, "Instale o app de novo", `${instalar}<span class="mt-1 block text-xs text-slate-400">${outros}</span>`)}
+          ${passo(4, "Ative as notificações", "Abra o app instalado e toque em <b>Ativar</b> no aviso de notificações (ou em Mais › Meu perfil › Notificações).")}
+          ${passo(5, "Apague o app antigo", "Mantenha só o novo, para não ficar com dois ícones iguais.")}
+        </ol>
+        ${!antigo && installPromptEvt ? `<button data-install class="${UI.primary} w-full">📲 Instalar agora</button>` : ""}
+        <p class="text-xs text-slate-400">Dúvidas? Fale com a liderança do seu ministério ou escreva para suporte@escalasim.com.br.</p>
+      </div>`
+  });
+  $("[data-install]", m.el)?.addEventListener("click", async () => {
+    try {
+      installPromptEvt.prompt();
+      const r = await installPromptEvt.userChoice;
+      if (r?.outcome === "accepted") { localStorage.setItem("escalasim:instalado", "1"); m.close(); toast("App instalado! Abra pelo ícone novo e ative as notificações. 🔔", "success", 6000); updateMudancaBanner(); }
+    } catch {}
+    installPromptEvt = null;
+  });
 }
 
 function demoBannerHTML() {
@@ -1388,6 +1497,7 @@ function renderShell() {
         </div>
       </header>
       ${demoBannerHTML()}
+      ${mudancaBannerHTML()}
       ${planBannerHTML()}
       <main id="view" class="pb-safe-nav mx-auto max-w-5xl px-4 pt-5 sm:px-6 lg:pt-8"></main>
     </div>
@@ -5281,6 +5391,12 @@ const actions = {
     await withBusy(btn, () => disablePush(myId()));
     toast("Notificações desativadas neste aparelho.", "info");
     refreshPushUI();
+  },
+  "mudanca-ver": () => openMudanca(),
+  "mudanca-fechar": () => {
+    if (enderecoAtual === "antigo") sessionStorage.setItem("escalasim:mudancaFechado", "1");
+    else localStorage.setItem("escalasim:mudancaFechado", "1");
+    updateMudancaBanner();
   },
   "demo-switch": (d) => { if (d.persona !== DEMO) window.__louvorDemoApi?.switchPersona(d.persona); },
   "demo-restart": async () => {
