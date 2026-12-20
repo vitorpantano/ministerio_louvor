@@ -556,7 +556,8 @@ exports.contarMembros = onDocumentWritten("igrejas/{ig}/membros/{uid}", async (e
   const ativos = snap.docs.filter((d) => d.get("active") !== false && (d.get("status") || "approved") === "approved").length;
   const igRef = db.doc(`igrejas/${ig}`);
   if ((await igRef.get()).exists) {
-    await igRef.update({ "contagem.ativos": ativos, "contagem.atualizadoEm": admin.firestore.FieldValue.serverTimestamp() });
+    // .catch: o ministério pode estar sendo excluído neste instante
+    await igRef.update({ "contagem.ativos": ativos, "contagem.atualizadoEm": admin.firestore.FieldValue.serverTimestamp() }).catch(() => {});
   }
   // Excluído do ministério: some de "meus ministérios" da pessoa
   if (event.data && !event.data.after.exists) await db.doc(`contas/${uid}/igrejas/${ig}`).delete().catch(() => {});
@@ -806,3 +807,134 @@ async function tratarAvisoAsaas(body) {
     logger.info("Aviso Asaas sem ação", { ig, ev });
   }
 }
+
+// =====================================================================
+// 8) Exclusões
+//    excluirMinisterio: dono do Escala Sim ou Admin do ministério (digita o nome)
+//    excluirPessoa:     só o dono do Escala Sim
+//    excluirMinhaConta: a própria pessoa
+//    Escalas antigas guardam o nome de quem participou (participants[].name),
+//    então o histórico continua legível depois que a pessoa sai.
+// =====================================================================
+async function ehDono(uid) {
+  const cfg = await db.doc("plataforma/config").get();
+  return !!uid && (cfg.get("admins") || []).includes(uid);
+}
+const nomeIgual = (a, b) => String(a || "").trim().toLowerCase().replace(/\s+/g, " ") === String(b || "").trim().toLowerCase().replace(/\s+/g, " ");
+
+async function apagarConsulta(q) {
+  const snap = await q.get();
+  for (const part of chunk(snap.docs, 400)) {
+    const b = db.batch();
+    part.forEach((d) => b.delete(d.ref));
+    await b.commit();
+  }
+  return snap.size;
+}
+
+// Apaga o ministério inteiro (tudo dentro de igrejas/{ig}) e o que aponta para ele
+async function apagarMinisterio(ig) {
+  const pag = (await db.doc(`pagamentos/${ig}`).get()).data() || {};
+  if (pag.assinaturaId && String(ASAAS_API_KEY.value() || "").trim()) {
+    await asaas("DELETE", `/subscriptions/${pag.assinaturaId}`).catch((e) => logger.warn("Asaas: não cancelou", { ig, erro: String(e?.message || e) }));
+  }
+  const membros = await db.collection(`igrejas/${ig}/membros`).select().get();
+  for (const part of chunk(membros.docs, 400)) {
+    const b = db.batch();
+    part.forEach((d) => b.delete(db.doc(`contas/${d.id}/igrejas/${ig}`)));
+    await b.commit();
+  }
+  await apagarConsulta(db.collection("codigos").where("igrejaId", "==", ig));
+  await apagarConsulta(db.collection("convites").where("igrejaId", "==", ig));
+  await apagarConsulta(db.collection("asaasAssinaturas").where("igrejaId", "==", ig));
+  await db.doc(`pagamentos/${ig}`).delete();
+  await db.recursiveDelete(db.doc(`igrejas/${ig}`));
+  logger.info("Ministério excluído", { ig, membros: membros.size });
+  return { membros: membros.size };
+}
+
+// Tira a pessoa de todos os ministérios e apaga a conta (login incluído)
+async function apagarPessoa(uid) {
+  const igs = await db.collection("igrejas").select().get();
+  const refs = igs.docs.map((d) => db.doc(`igrejas/${d.id}/membros/${uid}`));
+  const docs = refs.length ? await db.getAll(...refs) : [];
+  let email = null;
+  const saiu = [];
+  for (const d of docs.filter((x) => x.exists)) {
+    const ig = d.ref.parent.parent.id;
+    email = email || d.get("email") || null;
+    await apagarConsulta(db.collection(`igrejas/${ig}/unavailability`).where("userId", "==", uid));
+    await db.doc(`igrejas/${ig}/audioPrivate/${uid}`).delete();
+    await d.ref.delete();
+    saiu.push(ig);
+  }
+  let authUser = null;
+  try { authUser = await admin.auth().getUser(uid); } catch { /* já não existe */ }
+  email = (authUser?.email || email || "").toLowerCase();
+  if (email) await apagarConsulta(db.collection("convites").where("email", "==", email));
+  await apagarConsulta(db.collection("pushTokens").where("uid", "==", uid));
+  // Formato antigo (antes dos ministérios), se ainda existir
+  await db.doc(`users/${uid}`).delete();
+  await db.doc(`audioPrivate/${uid}`).delete();
+  await db.recursiveDelete(db.doc(`contas/${uid}`));
+  if (authUser) await admin.auth().deleteUser(uid);
+  logger.info("Pessoa excluída", { uid, ministerios: saiu.length });
+  return { ministerios: saiu.length };
+}
+
+exports.excluirMinisterio = onCall({ secrets: [ASAAS_API_KEY], timeoutSeconds: 540, memory: "512MiB" }, async (req) => {
+  const uid = req.auth?.uid;
+  const ig = String(req.data?.igrejaId || "");
+  if (!uid) throw new HttpsError("unauthenticated", "Entre no app primeiro.");
+  if (!/^[\w-]{1,80}$/.test(ig)) throw new HttpsError("invalid-argument", "Ministério inválido.");
+  const igSnap = await db.doc(`igrejas/${ig}`).get();
+  if (!igSnap.exists) throw new HttpsError("not-found", "Ministério não encontrado.");
+  const dono = await ehDono(uid);
+  if (!dono) {
+    const me = await db.doc(`igrejas/${ig}/membros/${uid}`).get();
+    const p = me.exists ? me.data() : {};
+    if (!(p.role === "admin" && p.active !== false && (p.status || "approved") === "approved")) {
+      throw new HttpsError("permission-denied", "Só o Admin do ministério pode excluí-lo.");
+    }
+  }
+  if (!nomeIgual(req.data?.confirmacao, igSnap.get("nome"))) throw new HttpsError("invalid-argument", "O nome digitado não confere com o nome do ministério.");
+  logger.info("Excluindo ministério", { ig, por: uid, dono });
+  return await apagarMinisterio(ig);
+});
+
+exports.excluirPessoa = onCall({ timeoutSeconds: 300 }, async (req) => {
+  const uid = req.auth?.uid;
+  const alvo = String(req.data?.uid || "");
+  if (!(await ehDono(uid))) throw new HttpsError("permission-denied", "Só o dono do Escala Sim pode fazer isso.");
+  if (!/^[\w-]{1,128}$/.test(alvo)) throw new HttpsError("invalid-argument", "Pessoa inválida.");
+  if (alvo === uid) throw new HttpsError("failed-precondition", "Você não pode excluir a sua própria conta por aqui.");
+  if (await ehDono(alvo)) throw new HttpsError("failed-precondition", "Essa pessoa também é dona do Escala Sim. Tire-a de plataforma/config antes.");
+  return await apagarPessoa(alvo);
+});
+
+exports.excluirMinhaConta = onCall({ secrets: [ASAAS_API_KEY], timeoutSeconds: 540, memory: "512MiB" }, async (req) => {
+  const uid = req.auth?.uid;
+  if (!uid) throw new HttpsError("unauthenticated", "Entre no app primeiro.");
+  if (await ehDono(uid)) throw new HttpsError("failed-precondition", "A conta do dono do Escala Sim não pode ser excluída pelo app.");
+  // Onde a pessoa é a única Admin ativa: com mais gente, precisa passar a liderança;
+  // sozinha, o ministério é excluído junto.
+  const igs = await db.collection("igrejas").select("nome").get();
+  const minhas = (await Promise.all(igs.docs.map(async (d) => ((await db.doc(`igrejas/${d.id}/membros/${uid}`).get()).exists ? d : null)))).filter(Boolean);
+  const bloqueiam = [], sozinho = [];
+  for (const d of minhas) {
+    const ms = (await db.collection(`igrejas/${d.id}/membros`).get()).docs
+      .filter((m) => m.get("active") !== false && (m.get("status") || "approved") === "approved");
+    const eu = ms.find((m) => m.id === uid);
+    if (!eu || eu.get("role") !== "admin") continue;
+    const outrosAdmins = ms.filter((m) => m.id !== uid && m.get("role") === "admin");
+    const outros = ms.filter((m) => m.id !== uid);
+    if (!outros.length) sozinho.push(d.id);
+    else if (!outrosAdmins.length) bloqueiam.push(d.get("nome") || d.id);
+  }
+  if (bloqueiam.length) {
+    throw new HttpsError("failed-precondition", `Você é a única pessoa Admin de: ${bloqueiam.join(", ")}. Torne outra pessoa Admin (em Membros) ou exclua o ministério antes de excluir sua conta.`);
+  }
+  for (const ig of sozinho) await apagarMinisterio(ig);
+  const r = await apagarPessoa(uid);
+  return { ...r, ministeriosExcluidos: sozinho.length };
+});

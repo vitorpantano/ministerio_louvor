@@ -912,7 +912,8 @@ function listenProfile(user) {
     if (state.igrejaId !== igId) return;
     if (!snap.exists()) {
       // Removido pelo Admin (ou índice antigo): sai desta igreja
-      return leaveIgreja(user, igId, state.profile ? `Seu cadastro em ${igrejaNome()} foi removido.` : "");
+      if (excluindo.conta) return;
+      return leaveIgreja(user, igId, excluindo.igreja === igId ? "" : state.profile ? `Seu cadastro em ${igrejaNome()} foi removido.` : "");
     }
     const prev = state.profile;
     state.profile = { id: snap.id, ...snap.data() };
@@ -2066,13 +2067,20 @@ const plataformaRoute = {
           <div class="min-w-0 flex-1">
             <p class="truncate text-sm font-bold text-slate-900 dark:text-white">${esc(p.name || "(sem nome)")}</p>
             <p class="truncate text-xs text-slate-500">${esc(p.email || "")}${p.phone ? ` · ${esc(p.phone)}` : ""}</p>
-            <div class="mt-1.5 flex flex-wrap gap-1.5">${p.igs.map((m) => `
+            <div class="mt-1.5 flex flex-wrap items-center gap-1.5">${p.uid === myAuthUid() ? "" : `<button data-plat-del="${esc(p.uid)}" class="${UI.chip} bg-rose-50 text-rose-600 hover:bg-rose-100 dark:bg-rose-500/10 dark:text-rose-300">🗑️ Excluir</button>`}${p.igs.map((m) => `
               <button data-plat-ig="${esc(m.igrejaId)}" class="${UI.chip} bg-slate-100 text-slate-700 hover:bg-brand-50 hover:text-brand-700 dark:bg-slate-800 dark:text-slate-200">
                 ${esc(igNome[m.igrejaId] || m.igrejaId)} · ${ROLES[m.role]?.label || "User"}${m.status === "pending" ? " · ⏳ pendente" : m.active === false ? " · desativado" : m.status === "rejected" ? " · recusado" : ""}
               </button>`).join("")}</div>
           </div>
         </div>`).join("") : emptyState("🔎", "Ninguém encontrado");
       $$("[data-plat-ig]", list).forEach((b) => b.addEventListener("click", () => openPlatIgreja(b.dataset.platIg)));
+      $$("[data-plat-del]", list).forEach((b) => b.addEventListener("click", () => {
+        const pessoa = pessoas.find((x) => x.uid === b.dataset.platDel);
+        if (pessoa) openExcluirPessoa(pessoa, igNome, () => {
+          P.membros = P.membros.filter((x) => x.uid !== pessoa.uid);
+          this.drawPessoas(tb);
+        });
+      }));
     };
     $("[data-plat-qp]", tb).addEventListener("input", (e) => { P.buscaPessoa = e.target.value; draw(); });
     draw();
@@ -2136,7 +2144,22 @@ function openPlatIgreja(id) {
               ${p.status === "pending" ? `<span class="${UI.chip} bg-amber-100 text-amber-800">pendente</span>` : p.active === false ? `<span class="${UI.chip} bg-slate-200 text-slate-600">desativado</span>` : p.status === "rejected" ? `<span class="${UI.chip} bg-rose-100 text-rose-700">recusado</span>` : ""}
             </li>`).join("") || `<li class="py-2 text-sm text-slate-500">Sem membros.</li>`}</ul>
         </section>
+
+        <section class="rounded-2xl border border-rose-200 p-4 dark:border-rose-500/30">
+          <p class="text-xs font-bold uppercase tracking-wider text-rose-500">Zona de perigo</p>
+          <p class="mt-1 text-xs text-slate-500">Apaga o ministério e tudo dele, cancela a assinatura no cartão (se houver) e o tira de "meus ministérios" de cada pessoa.</p>
+          <button data-plat-excluir class="${UI.danger} mt-3 px-3 py-2 text-xs">🗑️ Excluir ministério</button>
+        </section>
       </div>`
+  });
+  $("[data-plat-excluir]", m.el).addEventListener("click", () => {
+    m.close();
+    openExcluirMinisterio({ id, nome: ig.nome || "", ativos: ig.ativos, porDono: true, onDone: () => {
+      state.plat.igrejas = state.plat.igrejas.filter((i) => i.id !== id);
+      state.plat.membros = state.plat.membros.filter((x) => x.igrejaId !== id);
+      const view = $("#view");
+      if (view && state.currentView?.render === plataformaRoute.render) plataformaRoute.draw(view);
+    } });
   });
   $$("[data-plat-act]", m.el).forEach((b) => b.addEventListener("click", async () => {
     const a = b.dataset.platAct;
@@ -2205,6 +2228,127 @@ function resizeLogo(file, size = 256) {
   });
 }
 
+// ---------------------------------------------------------------------
+// Exclusões (feitas no servidor: excluirMinisterio, excluirPessoa, excluirMinhaConta)
+// ---------------------------------------------------------------------
+const excluindo = { igreja: null, conta: false };
+const normNome = (v) => String(v || "").trim().toLowerCase().replace(/\s+/g, " ");
+
+/** Confirmação forte: a pessoa digita o nome do ministério. */
+function openExcluirMinisterio({ id, nome, ativos = 0, porDono = false, onDone }) {
+  const m = openModal({
+    title: "Excluir ministério",
+    size: "sm",
+    body: `
+      <div class="space-y-4 text-sm text-slate-600 dark:text-slate-300">
+        <p class="rounded-xl bg-rose-50 p-3 font-semibold text-rose-800 dark:bg-rose-500/10 dark:text-rose-200">⚠️ Isso apaga <b>para sempre</b> o ministério <b>${esc(nome)}</b>: escalas, músicas, chat, agenda, áudio, membros, convites e o código de entrada. Não dá para desfazer.</p>
+        <ul class="list-disc space-y-1 pl-5 text-xs">
+          <li>${ativos ? `As <b>${ativos}</b> pessoas da equipe perdem o acesso a este ministério` : "A equipe perde o acesso a este ministério"} (as contas delas continuam, para usar outros ministérios).</li>
+          <li>Se houver assinatura no cartão, ela é cancelada e não há novas cobranças.</li>
+        </ul>
+        <div><label class="${UI.label}" for="ex-nome">Para confirmar, digite o nome do ministério</label>
+          <input id="ex-nome" class="${UI.input}" autocomplete="off" placeholder="${esc(nome)}"></div>
+      </div>`,
+    footer: `<button class="${UI.secondary}" data-close>Cancelar</button><button class="${UI.btn} bg-rose-600 text-white hover:bg-rose-700" data-go disabled>Excluir para sempre</button>`
+  });
+  const go = $("[data-go]", m.el), inp = $("#ex-nome", m.el);
+  inp.addEventListener("input", () => { go.disabled = normNome(inp.value) !== normNome(nome); });
+  go.addEventListener("click", async () => {
+    if (normNome(inp.value) !== normNome(nome)) return;
+    try {
+      excluindo.igreja = id;
+      const res = await withBusy(go, async () => {
+        if (DEMO) { await new Promise((r) => setTimeout(r, 400)); return { data: { demo: true } }; }
+        return callFn("excluirMinisterio", { igrejaId: id, confirmacao: inp.value });
+      });
+      m.close();
+      if (res?.data?.demo) return toast("🧪 Demonstração: nada foi apagado. No app de verdade, o ministério seria excluído agora.", "info", 7000);
+      toast(`Ministério "${nome}" excluído.`, "success", 6000);
+      onDone?.();
+      // Era o ministério aberto: volta para a escolha de ministérios
+      if (state.igrejaId === id && state.authUser) leaveIgreja(state.authUser, id, "");
+    } catch (err) {
+      excluindo.igreja = null;
+      console.error(err); toast(err?.message || "Não foi possível excluir.", "error", 7000);
+    }
+  });
+}
+
+/** Dono: exclui a conta de uma pessoa (login + todos os ministérios). */
+function openExcluirPessoa(p, igNome, onDone) {
+  const unicaAdmin = p.igs.filter((m) => m.role === "admin").map((m) => igNome[m.igrejaId] || m.igrejaId);
+  const m = openModal({
+    title: "Excluir pessoa",
+    size: "sm",
+    body: `
+      <div class="space-y-3 text-sm text-slate-600 dark:text-slate-300">
+        <p>Excluir <b>${esc(p.name || p.email || "esta pessoa")}</b>${p.email ? ` (${esc(p.email)})` : ""}?</p>
+        <ul class="list-disc space-y-1 pl-5 text-xs">
+          <li>Apaga o <b>login</b> e os dados da conta. Ela não consegue mais entrar (pode criar uma conta nova depois).</li>
+          <li>Sai de <b>${p.igs.length}</b> ministério${p.igs.length === 1 ? "" : "s"}: ${p.igs.map((x) => esc(igNome[x.igrejaId] || x.igrejaId)).join(", ")}.</li>
+          <li>Escalas antigas continuam mostrando o nome dela, para o histórico não quebrar.</li>
+        </ul>
+        ${unicaAdmin.length ? `<p class="rounded-xl bg-amber-50 p-3 text-xs font-semibold text-amber-900 dark:bg-amber-500/10 dark:text-amber-100">Ela é Admin em: ${unicaAdmin.map(esc).join(", ")}. Confira se esses ministérios têm outra pessoa Admin.</p>` : ""}
+        <p class="text-xs font-semibold text-rose-600">Não dá para desfazer.</p>
+      </div>`,
+    footer: `<button class="${UI.secondary}" data-close>Cancelar</button><button class="${UI.btn} bg-rose-600 text-white hover:bg-rose-700" data-go>Excluir pessoa</button>`
+  });
+  $("[data-go]", m.el).addEventListener("click", async (e) => {
+    try {
+      const res = await withBusy(e.currentTarget, async () => {
+        if (DEMO) { await new Promise((r) => setTimeout(r, 400)); return { data: { demo: true } }; }
+        return callFn("excluirPessoa", { uid: p.uid });
+      });
+      m.close();
+      if (res?.data?.demo) return toast("🧪 Demonstração: nada foi apagado. No app de verdade, a conta seria excluída agora.", "info", 7000);
+      toast(`${p.name || "Pessoa"} excluída.`, "success");
+      onDone?.();
+    } catch (err) { console.error(err); toast(err?.message || "Não foi possível excluir.", "error", 7000); }
+  });
+}
+
+/** Qualquer pessoa: excluir a própria conta. */
+function openExcluirConta() {
+  const minhas = state.minhasIgrejas || [];
+  const m = openModal({
+    title: "Excluir minha conta",
+    size: "sm",
+    body: `
+      <div class="space-y-3 text-sm text-slate-600 dark:text-slate-300">
+        <p class="rounded-xl bg-rose-50 p-3 font-semibold text-rose-800 dark:bg-rose-500/10 dark:text-rose-200">⚠️ Sua conta e seus dados pessoais são apagados <b>para sempre</b>. Não dá para desfazer.</p>
+        <ul class="list-disc space-y-1 pl-5 text-xs">
+          <li>Você sai de ${minhas.length > 1 ? `todos os seus <b>${minhas.length}</b> ministérios` : "seu ministério"} e não consegue mais entrar com este e-mail (pode criar uma conta nova depois).</li>
+          <li>Escalas antigas continuam mostrando seu nome, para o histórico da equipe.</li>
+          <li>Se você for a <b>única pessoa Admin</b> de um ministério com mais gente, torne outra pessoa Admin antes (em Membros). Se estiver sozinha num ministério, ele é excluído junto.</li>
+        </ul>
+        <div><label class="${UI.label}" for="ex-conta">Para confirmar, digite EXCLUIR</label>
+          <input id="ex-conta" class="${UI.input}" autocomplete="off" placeholder="EXCLUIR"></div>
+      </div>`,
+    footer: `<button class="${UI.secondary}" data-close>Cancelar</button><button class="${UI.btn} bg-rose-600 text-white hover:bg-rose-700" data-go disabled>Excluir minha conta</button>`
+  });
+  const go = $("[data-go]", m.el), inp = $("#ex-conta", m.el);
+  inp.addEventListener("input", () => { go.disabled = inp.value.trim().toUpperCase() !== "EXCLUIR"; });
+  go.addEventListener("click", async () => {
+    try {
+      excluindo.conta = true;
+      const res = await withBusy(go, async () => {
+        if (DEMO) { await new Promise((r) => setTimeout(r, 400)); return { data: { demo: true } }; }
+        return callFn("excluirMinhaConta", {});
+      });
+      excluindo.conta = !res?.data?.demo;
+      m.close();
+      if (res?.data?.demo) return toast("🧪 Demonstração: nada foi apagado. No app de verdade, sua conta seria excluída e você sairia do app.", "info", 7000);
+      toast("Sua conta foi excluída. Até logo! 👋", "success", 8000);
+      stopSubscriptions();
+      await signOut(auth).catch(() => {});
+    } catch (err) {
+      excluindo.conta = false;
+      console.error(err); toast(err?.message || "Não foi possível excluir a conta.", "error", 9000);
+    }
+  });
+}
+
+const myAuthUid = () => state.authUser?.uid;
 /** Admin: nome, cidade e logo da igreja. */
 function openIgrejaForm() {
   if (!isAdmin() || !state.igreja) return;
@@ -2228,9 +2372,13 @@ function openIgrejaForm() {
           <div><label class="${UI.label}">UF *</label><select name="uf" required class="${UI.input}"><option value="">—</option>${UFS.map((u) => `<option ${u === ig.uf ? "selected" : ""}>${u}</option>`).join("")}</select></div>
         </div>
       </form>`,
-    footer: `<button class="${UI.secondary}" data-cancel>Cancelar</button><button class="${UI.primary}" data-save>${icon("check", "h-4 w-4")} Salvar</button>`
+    footer: `<button type="button" class="${UI.ghost} mr-auto px-3 text-rose-600 dark:text-rose-400" data-excluir>Excluir ministério</button><button class="${UI.secondary}" data-cancel>Cancelar</button><button class="${UI.primary}" data-save>${icon("check", "h-4 w-4")} Salvar</button>`
   });
   const f = $("#igEditForm", m.el);
+  $("[data-excluir]", m.el).addEventListener("click", () => {
+    m.close();
+    openExcluirMinisterio({ id: state.igrejaId, nome: ig.nome || "", ativos: usuariosAtivos() });
+  });
   const showLogo = () => {
     $("[data-logo-prev]", m.el).innerHTML = logoMark("h-20 w-20", logo || LOGO_SRC);
     $("[data-logo-rm]", m.el).classList.toggle("hidden", !logo);
@@ -4459,6 +4607,7 @@ routes.perfil = {
             <button data-action="reset-password" class="${UI.secondary} w-full">Redefinir senha por e-mail</button>
             <button data-action="theme" class="${UI.secondary} w-full"><span data-theme-icon>${icon(isDark() ? "sun" : "moon")}</span><span data-theme-label>${isDark() ? "Modo claro" : "Modo escuro"}</span></button>
             <button data-action="logout" class="${UI.danger} w-full">${icon("logout", "h-4 w-4")} Sair</button>
+            <button data-action="excluir-conta" class="mt-1 w-full text-center text-xs font-semibold text-slate-400 hover:text-rose-600 hover:underline">Excluir minha conta</button>
           </div>
           <div data-push-box class="mt-5 border-t border-slate-100 pt-4 text-left dark:border-slate-800"></div>
         </section>
@@ -5368,6 +5517,7 @@ const actions = {
   theme: toggleTheme,
   igrejas: () => openIgrejasMenu(),
   "edit-igreja": () => openIgrejaForm(),
+  "excluir-conta": () => openExcluirConta(),
   "copy-invite": async (d) => {
     const text = d.what === "code" ? state.igreja?.codigo : joinLink(state.igreja?.codigo);
     try { await navigator.clipboard.writeText(text); toast(d.what === "code" ? "Código copiado!" : "Link copiado!"); }

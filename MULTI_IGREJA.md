@@ -155,3 +155,13 @@ funções antes, sem mudar nada para quem usa o app hoje.
 Testado no emulador: regras antigas (115), regras novas (69), funções antigas
 e novas, e a migração (dados copiados, acesso de cada perfil, código mantido
 ao rodar de novo).
+
+## Exclusões (funções no servidor)
+- `excluirMinisterio`: dono do Escala Sim ou Admin do ministério; precisa digitar o nome do ministério.
+  Apaga `igrejas/{id}` inteiro (escalas, músicas, chat, agenda, áudio, membros), código, convites,
+  `contas/*/igrejas/{id}` e os dados de pagamento; cancela a assinatura no Asaas.
+- `excluirPessoa`: só o dono. Apaga o login, `contas/{uid}`, os cadastros em todos os ministérios,
+  indisponibilidades, dados do áudio, convites e aparelhos (push). Escalas antigas guardam o nome.
+- `excluirMinhaConta`: a própria pessoa (Meu perfil). Se for a única Admin de um ministério com mais
+  gente, é recusado até passar a liderança; se estiver sozinha num ministério, ele é excluído junto.
+  A conta do dono não é excluída pelo app.
