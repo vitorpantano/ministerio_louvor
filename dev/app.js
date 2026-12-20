@@ -1694,8 +1694,9 @@ function assinaturaHTML({ precisa, alvo, n, msg }) {
         <a class="${UI.primary}" href="${esc(a.faturaUrl)}" target="_blank" rel="noopener">Continuar pagamento</a>
         <button class="${UI.secondary}" data-action="assinatura-nova" data-limite="${faixaLimite(faixaA)}">Mudar dados ou faixa</button>
       </div>`, "bg-amber-50 dark:bg-amber-500/10");
-  // O dono vê a opção mesmo sem precisar (para testar com um ministério pequeno)
-  if (!precisa && !cancelada && !(state.dono && pl.status !== "ativa")) return "";
+  if (!cartaoLiberado() && !precisa && !cancelada) return "";
+  // Plano ativado à mão pelo dono (sem assinatura no cartão): quem cuida é o dono
+  if (planoManual()) return "";
   const f = precisa ? alvo : faixaPara(Math.max(n, FAIXAS[0].ate + 1));
   if (!cartaoLiberado()) return box(`
       <p class="text-sm font-bold text-slate-900 dark:text-white">Assinar ${faixaLabel(f)} · ${brl(f.preco)}/mês</p>
@@ -1708,11 +1709,52 @@ function assinaturaHTML({ precisa, alvo, n, msg }) {
       <p class="text-sm font-bold text-slate-900 dark:text-white">Assinar ${faixaLabel(f)} · ${brl(f.preco)}/mês</p>
       ${cancelada}
       ${precisa && alvo !== faixaPara(Math.max(n, 1)) ? `<p class="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">Necessário para aprovar mais pessoas.</p>` : ""}
-      <p class="mt-1 text-xs text-slate-500">Pagamento mensal no <b>cartão de crédito</b>, cobrado automaticamente. Cancele quando quiser.</p>
+      <p class="mt-1 text-xs text-slate-500">Pagamento mensal no <b>cartão de crédito</b>, cobrado automaticamente. Você pode escolher qualquer faixa na lista acima, trocar quando quiser ou voltar ao grátis.</p>
+      ${pl.status === "teste" ? `<p class="mt-1 text-xs text-slate-500">Assinando durante o teste, a primeira cobrança é feita na hora e o plano pago começa no mesmo dia.</p>` : ""}
       <div class="mt-3 flex flex-wrap gap-2">
         <button class="${UI.primary}" data-action="assinatura-nova" data-limite="${faixaLimite(f)}">💳 Assinar com cartão</button>
         <a class="${UI.ghost}" href="mailto:contato@escalasim.com.br?subject=${encodeURIComponent(`Assinatura Escala Sim - ${igrejaNome()}`)}&body=${encodeURIComponent(msg)}">Prefiro Pix: falar com a gente</a>
       </div>`);
+}
+
+// Plano ativo colocado à mão pelo dono (sem cartão e sem data de fim)
+function planoManual() {
+  const ig = state.igreja || {};
+  return igrejaPlano().status === "ativa" && !ig.plano?.ativaAte && !["ativa", "atrasada"].includes(ig.assinatura?.status);
+}
+const temAssinatura = () => ["ativa", "atrasada"].includes(state.igreja?.assinatura?.status);
+
+/** Botão de cada faixa na lista: assinar, mudar para esta ou voltar ao grátis. */
+function faixaAcaoHTML(f, n) {
+  if (!isAdmin() || !cartaoLiberado() || planoManual()) return "";
+  const a = state.igreja?.assinatura || {};
+  const sm = "px-3 py-1.5 text-xs w-full sm:w-auto";
+  if (!f.preco) {
+    if (!temAssinatura()) return "";
+    return n > f.ate
+      ? `<span class="w-full text-[11px] text-slate-500 sm:w-28 sm:text-right">Para voltar ao grátis, fique com até ${f.ate} usuários ativos</span>`
+      : `<button class="${UI.secondary} ${sm}" data-action="assinatura-cancelar">Voltar ao grátis</button>`;
+  }
+  if (f.ate < n) return `<span class="w-full text-[11px] text-slate-400 sm:w-28 sm:text-right">Vocês têm ${n} usuários ativos</span>`;
+  if (temAssinatura()) {
+    return faixaDoLimite(a.limite) === f
+      ? `<span class="${UI.chip} bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">✓ Sua faixa</span>`
+      : `<button class="${UI.secondary} ${sm}" data-action="assinatura-mudar" data-limite="${faixaLimite(f)}">${f.ate > faixaDoLimite(a.limite).ate ? "⬆️ Mudar para esta" : "⬇️ Mudar para esta"}</button>`;
+  }
+  return `<button class="${UI.primary} ${sm}" data-action="assinatura-nova" data-limite="${faixaLimite(f)}">Assinar</button>`;
+}
+
+async function mudarFaixa(limite, btn) {
+  const a = state.igreja?.assinatura || {};
+  const de = faixaDoLimite(a.limite), para = faixaDoLimite(Number(limite) || 0);
+  if (de === para) return;
+  const sobe = para.ate > de.ate;
+  const ok = await confirmDialog(`Mudar de <b>${faixaLabel(de)}</b> (${brl(de.preco)}/mês) para <b>${faixaLabel(para)}</b> (${brl(para.preco)}/mês)?<br><br>${sobe ? "O novo limite de usuários vale <b>na hora</b>." : "O limite menor vale na hora."} O novo valor é cobrado a partir da próxima cobrança${a.proximoVencimento ? ` (${fmtISO(a.proximoVencimento)})` : ""}, no mesmo cartão.`, { title: sobe ? "Fazer upgrade" : "Fazer downgrade", confirmText: "Mudar faixa" });
+  if (!ok) return;
+  try {
+    await withBusy(btn, () => (DEMO ? demoAssinatura("alterar", { limite: faixaLimite(para) }) : callFn("assinaturaAlterar", { limite: faixaLimite(para) })));
+    toast(`Faixa alterada: ${faixaLabel(para)}.`);
+  } catch (err) { console.error(err); toast(err?.message || "Não foi possível trocar a faixa.", "error", 6000); }
 }
 
 const faixaOpcoes = (escolhida, n) => FAIXAS_PAGAS().map((f) => {
@@ -1865,13 +1907,14 @@ const planoRoute = {
           <ul class="mt-3 space-y-2">${FAIXAS.map((f, i) => {
             const isAtual = f === atual, isPago = pago && f === pago;
             return `
-            <li class="flex items-center gap-3 rounded-2xl border p-3 ${isAtual ? "border-brand-400 bg-brand-50 dark:border-brand-500/50 dark:bg-brand-500/10" : "border-slate-200 dark:border-slate-700"}">
+            <li class="flex flex-wrap items-center gap-3 rounded-2xl border p-3 sm:flex-nowrap ${isAtual ? "border-brand-400 bg-brand-50 dark:border-brand-500/50 dark:bg-brand-500/10" : "border-slate-200 dark:border-slate-700"}">
               <span class="min-w-0 flex-1">
                 <span class="block text-sm font-bold text-slate-900 dark:text-white">${faixaLabel(f, i)}</span>
                 ${isAtual ? `<span class="block text-xs font-semibold text-brand-700 dark:text-brand-300">Faixa do seu ministério hoje (${n} usuário${n === 1 ? "" : "s"})</span>` : ""}
-                ${isPago && !isAtual ? `<span class="block text-xs text-slate-500">Faixa assinada</span>` : ""}
+                ${isPago && !isAtual && !temAssinatura() ? `<span class="block text-xs text-slate-500">Faixa assinada</span>` : ""}
               </span>
               <span class="text-right"><span class="block text-base font-extrabold text-slate-900 dark:text-white">${brl(f.preco)}</span>${f.preco ? `<span class="block text-[11px] text-slate-500">por mês</span>` : ""}</span>
+              ${faixaAcaoHTML(f, n)}
             </li>`;
           }).join("")}</ul>
           ${assinaturaHTML({ precisa, alvo, atual, n, msg })}
@@ -5727,6 +5770,7 @@ const actions = {
   "mudanca-ver": () => openMudanca(),
   "assinatura-nova": (d) => openAssinar(d.limite),
   "assinatura-faixa": () => openTrocarFaixa(),
+  "assinatura-mudar": (d, btn) => mudarFaixa(d.limite, btn),
   "assinatura-cancelar": (d, btn) => cancelarAssinatura(btn),
   "mudanca-fechar": () => {
     if (enderecoAtual === "antigo") sessionStorage.setItem("escalasim:mudancaFechado", "1");
