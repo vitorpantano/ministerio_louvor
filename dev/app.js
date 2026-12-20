@@ -1667,8 +1667,8 @@ function updatePlanBanner() {
 // limite, valor, faturaUrl, proximoVencimento } e o plano.
 // ---------------------------------------------------------------------
 // Enquanto o Asaas está no Sandbox (teste), só o dono vê o botão do cartão.
-// Ao trocar para a chave de produção, mude para true.
-const CARTAO_ABERTO = false;
+// Chave de produção salva: cartão liberado para todos os Admins.
+const CARTAO_ABERTO = true;
 const cartaoLiberado = () => CARTAO_ABERTO || state.dono;
 const FAIXAS_PAGAS = () => FAIXAS.filter((f) => f.preco);
 const faixaLimite = (f) => (f.ate === Infinity ? 0 : f.ate);
