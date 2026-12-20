@@ -19,8 +19,8 @@ CODIGO = ["app.js", "styles.css", "metronome.js", "push.js", "index.html"]
 PASTAS = ["demo", "assets"]
 
 # Ícones e logo da versão oficial: NUNCA são copiados entre oficial e dev.
-# Assim o app instalado nos celulares mantém o ícone (e o logo) da BDN,
-# enquanto a versão de teste mostra o logo do Escala Sim.
+# Desde a mudança para app.escalasim.com.br, os dois usam o logo do Escala
+# Sim, mas continuam separados para a versão de teste poder ter o seu.
 PROTEGIDOS = {"assets/icon-192.png", "assets/icon-512.png", "assets/apple-touch-icon.png",
               "assets/favicon-64.png", "assets/logo.png"}
 

@@ -6,7 +6,7 @@
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 
-const APP_NAME = "Louvor BDN Sorocaba";
+const APP_NAME = "Escala Sim";
 const asset = (p) => new URL(p, self.registration.scope).href;
 
 self.addEventListener("push", (event) => {

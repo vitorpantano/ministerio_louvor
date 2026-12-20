@@ -1,6 +1,6 @@
 {
-  "name": "Louvor BDN Sorocaba",
-  "short_name": "Louvor BDN",
+  "name": "Escala Sim",
+  "short_name": "Escala Sim",
   "start_url": "./#/dashboard",
   "scope": "./",
   "display": "standalone",

@@ -74,7 +74,9 @@ const DRY_RUN = process.env.FUNCTIONS_EMULATOR === "true";
 const GMAIL_USER = defineSecret("GMAIL_USER");
 const GMAIL_APP_PASSWORD = defineSecret("GMAIL_APP_PASSWORD");
 const EMAIL_FROM = "contato@escalasim.com.br";
-const APP_URL = "https://vitorpantano.github.io/ministerio_louvor/";
+const APP_URL = "https://app.escalasim.com.br/";
+// Endereço antigo (GitHub Pages): redireciona para o novo.
+const APP_URL_ANTIGO = "https://vitorpantano.github.io/ministerio_louvor/";
 
 function emailConfigurado() {
   const user = String(GMAIL_USER.value() || "").trim();
@@ -142,17 +144,30 @@ async function activeUids(uids, ig = null) {
     .map((s) => s.id);
 }
 
+// Mudança de endereço: aparelhos registrados no endereço antigo abrem o
+// endereço novo ao tocar na notificação. Se a pessoa já ativou as
+// notificações no app novo do MESMO aparelho, o registro antigo é ignorado
+// (senão a notificação chegaria duas vezes).
+function ajustarAparelhos(lista) {
+  const antigo = (t) => typeof t.url === "string" && t.url.startsWith(APP_URL_ANTIGO);
+  const novos = new Set(lista.filter((t) => !antigo(t)).map((t) => `${t.uid}|${t.device || ""}`));
+  return lista
+    .filter((t) => !(antigo(t) && t.device && novos.has(`${t.uid}|${t.device}`)))
+    .map((t) => (antigo(t) ? { ...t, url: APP_URL + t.url.slice(APP_URL_ANTIGO.length) } : t));
+}
+
 // Envia para todos os aparelhos dos usuários.
 // build(uid) devolve { title, body, path, tag } ou null para pular.
 async function sendToUsers(uids, build, ig = null) {
   const targets = await activeUids(uids, ig);
   if (!targets.length) return { sent: 0, failed: 0 };
 
-  const tokens = [];
+  const todos = [];
   for (const part of chunk(targets, 30)) {
     const snap = await db.collection("pushTokens").where("uid", "in", part).get();
-    snap.forEach((d) => tokens.push({ token: d.id, ...d.data() }));
+    snap.forEach((d) => todos.push({ token: d.id, ...d.data() }));
   }
+  const tokens = ajustarAparelhos(todos);
   if (!tokens.length) return { sent: 0, failed: 0 };
 
   const messages = [];
