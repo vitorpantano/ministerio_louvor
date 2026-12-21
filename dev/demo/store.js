@@ -7,7 +7,7 @@ import { buildSeed } from "./data.js";
 
 // Mesmas chaves do index.html (separadas por pasta: oficial x dev/)
 const KEY = window.__LOUVOR_DEMO_KEY || "louvorDemo:" + location.pathname.replace(/[^/]*$/, "");
-const DB_KEY = KEY + ":db:v4"; // v2: dados dentro de igrejas/{id}; v3: painel do dono; v4: assinatura no cartão
+const DB_KEY = KEY + ":db:v5"; // v2: dados dentro de igrejas/{id}; v3: painel do dono; v4: assinatura no cartão; v5: ministérios (2.0)
 
 export const DEMO_PERSONAS = {
   admin: { uid: "demo-admin", name: "Marina Costa", email: "marina@demo.louvor", role: "admin" },
@@ -44,15 +44,18 @@ function tenantSeed(rows) {
   }
   const igrejas = [
     // Assinatura no cartão (como o Asaas deixaria): faixa 16 a 25, próxima cobrança em 18 dias
-    { id: DEMO_IGREJA, nome: "Louvor Monte Sião", cidade: "Sorocaba", uf: "SP", codigo: "DEMO24",
+    { id: DEMO_IGREJA, nome: "Igreja Monte Sião", cidade: "Sorocaba", uf: "SP", codigo: "DEMO24",
       plano: { status: "ativa", limite: 25, ativaAte: Timestamp.fromMillis(Date.now() + 23 * day) },
       assinatura: { status: "ativa", limite: 25, valor: 19.9, proximoVencimento: new Date(Date.now() + 18 * day).toISOString().slice(0, 10), ultimoPagamento: new Date(Date.now() - 12 * day).toISOString().slice(0, 10) } },
     { id: "demo-igreja-2", nome: "Ministério Vida Nova", cidade: "Votorantim", uf: "SP", codigo: "VIDA77", plano: { status: "teste", testeAte: Timestamp.fromMillis(Date.now() - 3 * day) } },
     { id: "demo-igreja-3", nome: "Louvor Luz do Vale", cidade: "Itu", uf: "SP", codigo: "LUZ123", plano: { status: "teste", testeAte: Timestamp.fromMillis(Date.now() + 20 * day) } }
   ];
   for (const { id, ...ig } of igrejas) {
-    out.push([`igrejas/${id}`, { ...ig, modulos: { audio: true }, criadoPor: DEMO_PERSONAS.admin.uid, criadoEm: ago(200) }]);
-    out.push([`codigos/${ig.codigo}`, { igrejaId: id, nome: ig.nome }]);
+    out.push([`igrejas/${id}`, { ...ig, criadoPor: DEMO_PERSONAS.admin.uid, criadoEm: ago(200) }]);
+    const lista = id === DEMO_IGREJA
+      ? [["louvor", "Louvor", "🎤"], ["audio", "Áudio", "🎚️"], ["recepcao", "Recepção", "🤝"], ["infantil", "Infantil", "🧸"]]
+      : [["louvor", "Louvor", "🎤"]];
+    out.push([`codigos/${ig.codigo}`, { igrejaId: id, nome: ig.nome, ministerios: lista.map(([mid, nome, emoji]) => ({ id: mid, nome, emoji })) }]);
   }
   // "Minhas igrejas" de cada pessoa da igreja principal
   const main = igrejas[0];
@@ -87,7 +90,7 @@ function tenantSeed(rows) {
     ];
     for (const [id, nome, cidade, uf, codigo, plano, dias, pessoas] of extras) {
       const uids = pessoas.map((n, i) => `${id}-p${i}`);
-      out.push([`igrejas/${id}`, { nome, cidade, uf, codigo, plano, modulos: { audio: false }, criadoPor: uids[0], criadoEm: ago(dias), contagem: { ativos: pessoas.length } }]);
+      out.push([`igrejas/${id}`, { nome, cidade, uf, codigo, plano, criadoPor: uids[0], criadoEm: ago(dias), contagem: { ativos: pessoas.length } }]);
       out.push([`codigos/${codigo}`, { igrejaId: id, nome }]);
       pessoas.forEach((n, i) => {
         const email = n.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, ".") + "@demo.louvor";

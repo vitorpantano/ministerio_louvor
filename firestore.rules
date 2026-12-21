@@ -418,17 +418,23 @@ service cloud.firestore {
     }
 
     match /codigos/{code} {
+      function validMinLista() {
+        return request.resource.data.get('ministerios', []) is list
+          && request.resource.data.get('ministerios', []).size() <= 30;
+      }
       allow get: if isSignedIn();
       allow list: if false;
       // Criado junto com o ministério, por quem o está criando
       allow create: if isSignedIn()
-        && request.resource.data.keys().hasOnly(['igrejaId', 'nome'])
+        && request.resource.data.keys().hasOnly(['igrejaId', 'nome', 'ministerios'])
+        && validMinLista()
         && !exists(igDocPath(request.resource.data.igrejaId))
         && getAfter(igDocPath(request.resource.data.igrejaId)).data.criadoPor == request.auth.uid
         && getAfter(igDocPath(request.resource.data.igrejaId)).data.codigo == code;
-      // Admin atualiza o nome (ao renomear o ministério)
+      // Admin atualiza o nome da igreja e a lista de ministérios (mostrada no convite)
       allow update: if isAdminOf(resource.data.igrejaId)
-        && request.resource.data.keys().hasOnly(['igrejaId', 'nome'])
+        && request.resource.data.keys().hasOnly(['igrejaId', 'nome', 'ministerios'])
+        && validMinLista()
         && request.resource.data.igrejaId == resource.data.igrejaId;
       allow delete: if false;
     }
