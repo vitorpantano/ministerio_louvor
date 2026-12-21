@@ -398,7 +398,10 @@ service cloud.firestore {
       allow read: if (isSignedIn() && request.auth.uid == uid) || isPlataforma();
       allow delete: if isSignedIn() && request.auth.uid == uid;
       allow create, update: if isSignedIn() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['email', 'nome', 'perfil', 'updatedAt']);
+        && request.resource.data.keys().hasOnly(['email', 'nome', 'perfil', 'termos', 'updatedAt'])
+        && (!('termos' in request.resource.data) || (request.resource.data.termos is map
+          && request.resource.data.termos.keys().hasOnly(['versao', 'aceitoEm'])
+          && request.resource.data.termos.versao is string));
 
       // "Meus ministérios": a própria pessoa (quando tem cadastro lá) ou o Admin do ministério
       match /igrejas/{ig} {
