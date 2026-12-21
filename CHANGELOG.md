@@ -11,6 +11,12 @@ A versão aparece no app em **Meu perfil** (toque para ver as novidades) e na te
 Ao publicar, suba `APP_VERSAO` e acrescente a novidade no topo de `NOVIDADES` (em `dev/app.js`)
 e aqui. Na versão de teste a versão aparece com `-dev` (ex.: `v1.3.0-dev`).
 
+## [2.0.2] - 2026-12-21
+### Alterado
+- Ministérios da igreja: um único botão "Cadastrar novo ministério" no lugar das sugestões.
+- O ícone do ministério é escolhido numa lista com 43 ícones prontos (louvor, mídia, recepção,
+  infantil, jovens, intercessão, diaconia, missões...); o app sugere um pelo nome digitado.
+
 ## [2.0.1] - 2026-12-21
 ### Alterado
 - O Louvor tem líderes escolhidos pelo Admin, como os outros ministérios. O perfil Ministro
