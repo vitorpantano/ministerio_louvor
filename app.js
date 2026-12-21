@@ -1216,9 +1216,11 @@ const linkPrivacidade = (cls = "font-semibold text-brand-600 hover:underline dar
 // Ao publicar uma novidade: suba a versão aqui, acrescente no topo de
 // NOVIDADES e em CHANGELOG.md.
 // ---------------------------------------------------------------------
-const APP_VERSAO = "2.0.1";
+const APP_VERSAO = "2.0.2";
 const versaoTexto = () => `v${APP_VERSAO}${/\/dev\//.test(location.pathname) ? "-dev" : ""}`;
 const NOVIDADES = [
+  { v: "2.0.2", data: "2026-12-21", itens: [
+    "Cadastro de ministério mais simples: um botão para cadastrar e uma lista de ícones prontos para escolher."] },
   { v: "2.0.1", data: "2026-12-21", itens: [
     "O Louvor agora tem líderes escolhidos pelo Admin, igual aos outros ministérios (em Ministérios → Louvor). O perfil Ministro continua montando as escalas do Louvor."] },
   { v: "2.0.0", data: "2026-12-21", itens: [
@@ -5016,6 +5018,18 @@ const LOUVOR_ID = "louvor";
 const MIN_LOUVOR = { id: LOUVOR_ID, nome: "Louvor", emoji: "🎤", tipo: "louvor", ordem: 0 };
 const CULTOS_PADRAO = ["Quinta", "Domingo Manhã", "Domingo Noite", "Extra"];
 const MIN_AVISOS_PADRAO = { emailAtivo: true, pushAtivo: true, whatsappAtivo: true, lembretesDias: [7, 3] };
+// Ícones para escolher no cadastro do ministério
+const MIN_ICONES = [
+  ["🎤", "Louvor"], ["🎸", "Banda"], ["🎹", "Teclado / Instrumentos"], ["🎚️", "Áudio / Som"], ["💡", "Iluminação"],
+  ["💻", "Projeção"], ["🎥", "Mídia / Filmagem"], ["📸", "Fotografia"], ["📡", "Transmissão"], ["📣", "Comunicação"],
+  ["🤝", "Recepção"], ["🚪", "Portaria"], ["🚗", "Estacionamento"], ["🛡️", "Segurança"], ["⛑️", "Primeiros socorros"],
+  ["🧸", "Infantil"], ["👶", "Berçário"], ["🧒", "Adolescentes"], ["🔥", "Jovens"], ["👫", "Casais"],
+  ["👨", "Homens"], ["👩", "Mulheres"], ["👵", "Terceira idade"], ["🙏", "Intercessão"], ["📖", "Ensino / EBD"],
+  ["🎓", "Discipulado"], ["🏠", "Células / Pequenos grupos"], ["🕊️", "Evangelismo"], ["🌍", "Missões"], ["❤️", "Ação social"],
+  ["🍞", "Diaconia"], ["🍷", "Santa Ceia"], ["💧", "Batismo"], ["💃", "Dança"], ["🎭", "Teatro"],
+  ["🍽️", "Cantina / Cozinha"], ["☕", "Café"], ["🌸", "Decoração"], ["🧹", "Limpeza"], ["🛠️", "Manutenção"],
+  ["📋", "Secretaria"], ["💰", "Tesouraria"], ["⛪", "Outro"]
+];
 const MIN_SUGESTOES = [
   { nome: "Áudio", emoji: "🎚️", funcoes: ["Mesa de som", "Projeção", "Transmissão"] },
   { nome: "Recepção", emoji: "🤝", funcoes: ["Porta", "Boas-vindas", "Estacionamento"] },
@@ -5978,7 +5992,6 @@ function openMinAdmin() {
   if (!isAdmin()) return;
   const draw = (m) => {
     const lista = ministerios({ todos: true });
-    const existentes = new Set(lista.map((x) => norm(x.nome)));
     m.el.querySelector("[data-body]").innerHTML = `
       <ul class="space-y-2">${lista.map((x) => `
         <li class="flex items-center gap-3 rounded-xl bg-slate-50 p-2.5 dark:bg-slate-800/60 ${x.ativo === false ? "opacity-60" : ""}">
@@ -5989,13 +6002,9 @@ function openMinAdmin() {
           </span>
           <button data-edit="${x.id}" class="${UI.iconBtn} h-8 w-8" aria-label="Editar">${icon("edit", "h-4 w-4")}</button>
         </li>`).join("")}</ul>
-      <p class="mt-5 text-sm font-bold text-slate-900 dark:text-white">Adicionar ministério</p>
-      <div class="mt-2 flex flex-wrap gap-2">
-        ${MIN_SUGESTOES.filter((s) => !existentes.has(norm(s.nome))).map((s, i) => `<button data-sug="${i}" class="${UI.pill(false)}">${esc(s.emoji)} ${esc(s.nome)}</button>`).join("")}
-        <button data-sug="novo" class="${UI.pill(false)}">${icon("plus", "h-3.5 w-3.5")} Outro</button>
-      </div>`;
+      <button data-novo-min class="${UI.primary} mt-4 w-full">${icon("plus", "h-4 w-4")} Cadastrar novo ministério</button>`;
     $$("[data-edit]", m.el).forEach((b) => b.addEventListener("click", () => openMinEdit(minById(b.dataset.edit) || MIN_LOUVOR)));
-    $$("[data-sug]", m.el).forEach((b) => b.addEventListener("click", () => openMinEdit(null, b.dataset.sug === "novo" ? {} : MIN_SUGESTOES[Number(b.dataset.sug)])));
+    $("[data-novo-min]", m.el).addEventListener("click", () => openMinEdit(null));
   };
   const m = openModal({ title: "Ministérios da igreja", size: "lg", body: `<div data-body></div>`, footer: `<button data-cancel class="${UI.primary}">Fechar</button>` });
   $("[data-cancel]", m.el).addEventListener("click", m.close);
@@ -6014,9 +6023,10 @@ function openMinEdit(existing, sug = {}) {
     size: "lg",
     body: `
       <form class="space-y-4" novalidate>
-        <div class="grid grid-cols-[5rem_1fr] gap-3">
-          <div><label class="${UI.label}">Emoji</label><input name="emoji" maxlength="8" value="${esc(x.emoji || "")}" class="${UI.input} text-center text-xl"></div>
+        <div class="grid gap-3 sm:grid-cols-[1fr_15rem]">
           <div><label class="${UI.label}">Nome *</label><input name="nome" maxlength="40" required value="${esc(x.nome)}" ${louvor ? "readonly" : ""} class="${UI.input}" placeholder="Ex.: Recepção"></div>
+          <div><label class="${UI.label}">Ícone</label><select name="emoji" class="${UI.input}">${(MIN_ICONES.some(([e]) => e === x.emoji) ? MIN_ICONES : [[x.emoji || "⛪", "Atual"], ...MIN_ICONES])
+            .map(([e, n]) => `<option value="${esc(e)}" ${e === (x.emoji || "⛪") ? "selected" : ""}>${esc(e)}  ${esc(n)}</option>`).join("")}</select></div>
         </div>
         ${louvor ? `<p class="text-xs text-slate-500">O Louvor tem a escala completa (músicas, chat, repertório).</p>` : `
         <div><label class="${UI.label}">Funções na escala (separadas por vírgula, opcional)</label><input name="funcoes" value="${esc((x.funcoes || []).join(", "))}" class="${UI.input}" placeholder="Ex.: Porta, Estacionamento"></div>`}
@@ -6034,6 +6044,17 @@ function openMinEdit(existing, sug = {}) {
       <button data-save class="${UI.primary}">${icon("check", "h-4 w-4")} Salvar</button>`
   });
   const form = $("form", m.el);
+  roundSelect(form.emoji);
+  // Ministério novo: sugere o ícone pelo nome, até a pessoa escolher um
+  let iconeEscolhido = !!existing;
+  form.emoji.addEventListener("change", () => { iconeEscolhido = true; });
+  form.nome.addEventListener("input", () => {
+    if (iconeEscolhido) return;
+    const n = norm(form.nome.value);
+    const achou = n.length >= 3 && MIN_ICONES.find(([, nome]) => norm(nome).split(/\s*\/\s*/).some((p) => p.startsWith(n) || n.startsWith(p)));
+    form.emoji.value = achou ? achou[0] : "⛪";
+    form.emoji._rsSync?.();
+  });
   $("[data-cancel]", m.el).addEventListener("click", m.close);
   $("[data-del]", m.el)?.addEventListener("click", async () => {
     const n = (state.minEscalas[mid] || []).length;
