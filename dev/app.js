@@ -118,7 +118,7 @@ const state = {
   currentView: null,
   pendingBlocks: new Set(),
   // Ministérios da igreja (versão 2.0)
-  ministerios: [], minLoaded: false, minListUnsub: null, minEscalas: {}, minEscalasLoaded: {}, minUnsubs: {}, pendencias: {}, pendUnsubs: {},
+  ministerios: [], minLoaded: false, minListUnsub: null, minEscalas: {}, minEscalasLoaded: {}, minUnsubs: {}, pendencias: {}, pendUnsubs: {}, ocupMin: {}, ocupLouvor: [], ocupUnsubs: {},
   filters: {
     escalas: { scope: "all", when: "week", q: "", ym: todayISOInit().slice(0, 7) },
     repertorio: { q: "", key: "", tag: "" },
@@ -574,7 +574,7 @@ function scheduleConflicts() {
 }
 
 function updateConflictBadge() {
-  const n = can.seeConflicts() && allLoaded() ? scheduleConflicts().length : 0;
+  const n = allLoaded() ? (can.seeConflicts() ? scheduleConflicts().length : 0) + choquesEscalas().length : 0;
   $$("[data-conflict-badge]").forEach((el) => { el.textContent = n; el.classList.toggle("hidden", !n); });
   // Admin: cadastros aguardando aprovação (menu Membros e "Mais" no celular)
   const p = isAdmin() ? state.users.filter((u) => userStatus(u) === "pending").length : 0;
@@ -1225,6 +1225,7 @@ const NOVIDADES = [
     "Em Meu perfil você marca de quais ministérios participa e vê só as escalas deles.",
     "O Admin escolhe os líderes de cada ministério, que montam as escalas.",
     "Lista de pendências em cada ministério: a liderança cadastra e marca o que foi feito; a equipe acompanha.",
+    "Conflito de horário: o app avisa quando alguém é escalado em dois ministérios no mesmo culto (cadastre o horário de cada culto em Configurar).",
     "Novas faixas de plano para igrejas maiores: 26 a 50, 51 a 100 e 101 ou mais usuários."] },
   { v: "1.3.0", data: "2026-12-21", itens: [
     "Lembretes no WhatsApp preparados: em breve, quem ativar recebe o lembrete da escala 2 dias antes.",
@@ -2907,6 +2908,7 @@ routes.dashboard = {
           <span class="min-w-0 flex-1"><b>${pendingCount} novo${pendingCount > 1 ? "s" : ""} cadastro${pendingCount > 1 ? "s" : ""} aguardando aprovação</b><span class="block text-xs opacity-80">Toque para revisar em Membros</span></span>
           ${icon("chevron", "h-5 w-5 shrink-0")}
         </a>` : ""}
+      ${choquesHTML(choquesEscalas())}
       ${conflicts.length ? `
         <section class="mb-6 overflow-hidden rounded-3xl border-2 border-rose-300 bg-rose-50 shadow-lg shadow-rose-500/10 dark:border-rose-500/50 dark:bg-rose-500/10" role="alert">
           <div class="flex items-center gap-3 bg-rose-600 px-5 py-3 text-white">
@@ -3386,7 +3388,7 @@ routes.escala = {
 // ---------------------------------------------------------------------
 // Componente: Seletor de participantes (agrupado por função)
 // ---------------------------------------------------------------------
-function createParticipantPicker(host, initial, getDate) {
+function createParticipantPicker(host, initial, getDate, getRef = () => ({})) {
   const sel = new Map(); // key "uid|fn" -> {uid,name,function}
   for (const p of initial || []) sel.set(`${p.uid}|${p.function}`, { ...p });
   let showAll = false;
@@ -3397,6 +3399,8 @@ function createParticipantPicker(host, initial, getDate) {
   function optionHTML(u, fn, date) {
     const un = unavailabilityFor(u.id, date);
     const other = [...sel.values()].filter((p) => p.uid === u.id && p.function !== fn).map((p) => p.function);
+    const oc = ocupacoesDe(u.id, date, { mid: LOUVOR_ID, ...getRef() });
+    const choque = oc.filter((x) => x.conflito), dia = oc.filter((x) => !x.conflito);
     return `
       <li role="option">
         <button type="button" data-pick-uid="${esc(u.id)}" data-search="${esc((u.name || "").toLowerCase())}"
@@ -3404,9 +3408,11 @@ function createParticipantPicker(host, initial, getDate) {
           ${avatar(u, "h-8 w-8 text-[10px] !ring-0")}
           <span class="min-w-0 flex-1">
             <span class="block truncate text-sm font-semibold text-slate-800 group-hover:text-brand-700 dark:text-slate-100 dark:group-hover:text-brand-200">${esc(u.name)}</span>
-            ${un || other.length ? `<span class="mt-0.5 flex flex-wrap gap-1">
+            ${un || other.length || oc.length ? `<span class="mt-0.5 flex flex-wrap gap-1">
               ${un ? `<span class="rounded-full bg-rose-100 px-1.5 text-[10.5px] font-bold leading-[18px] text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">⚠ Indisponível${un.reason ? `: ${esc(un.reason)}` : ""}</span>` : ""}
               ${other.length ? `<span class="rounded-full bg-slate-100 px-1.5 text-[10.5px] font-semibold leading-[18px] text-slate-600 dark:bg-slate-700 dark:text-slate-300">Já está como ${esc(other.join(", "))}</span>` : ""}
+              ${choque.length ? `<span class="rounded-full bg-rose-100 px-1.5 text-[10.5px] font-bold leading-[18px] text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">⚠ Mesmo horário: ${esc(choque.map((x) => x.label).join(", "))}</span>` : ""}
+              ${dia.length ? `<span class="rounded-full bg-amber-100 px-1.5 text-[10.5px] font-semibold leading-[18px] text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">Neste dia: ${esc(dia.map((x) => x.label).join(", "))}</span>` : ""}
             </span>` : ""}
           </span>
           <span class="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-brand-600 text-white opacity-0 shadow-sm transition group-hover:opacity-100 group-focus-visible:opacity-100">${icon("plus", "h-4 w-4")}</span>
@@ -3458,11 +3464,15 @@ function createParticipantPicker(host, initial, getDate) {
     const selectedUnav = [...new Set([...sel.values()].map((p) => p.uid))]
       .map((uid) => ({ uid, un: unavailabilityFor(uid, date), name: (userById(uid) || {}).name }))
       .filter((x) => x.un);
+    const selectedChoque = [...new Set([...sel.values()].map((p) => p.uid))]
+      .map((uid) => ({ uid, name: (userById(uid) || {}).name, oc: ocupacoesDe(uid, date, { mid: LOUVOR_ID, ...getRef() }).filter((x) => x.conflito) }))
+      .filter((x) => x.oc.length);
     host.innerHTML = `
       <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
         <p class="text-xs text-slate-500"><b data-count>${new Set([...sel.values()].map((p) => p.uid)).size}</b> pessoa(s) selecionada(s) ${date ? "" : "· <span class='text-amber-600'>defina a data para checar indisponibilidades</span>"}</p>
         <label class="flex items-center gap-2 text-xs font-medium text-slate-500"><input type="checkbox" data-showall ${showAll ? "checked" : ""} class="rounded accent-brand-600"> Listar todos os membros em cada função</label>
       </div>
+      ${selectedChoque.length ? `<div class="mb-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">⚠ <b>Escalados em outro ministério no mesmo horário:</b> ${selectedChoque.map((x) => `${esc(x.name)} (${esc(x.oc.map((o) => o.label).join(", "))})`).join("; ")}</div>` : ""}
       ${selectedUnav.length ? `<div class="mb-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">⚠ <b>Indisponíveis nesta data:</b> ${selectedUnav.map((x) => `${esc(x.name)}${x.un.reason ? ` (${esc(x.un.reason)})` : ""}`).join(", ")}</div>` : ""}
       <div class="rounded-2xl border border-slate-200 shadow-sm dark:border-slate-700">
         ${FUNCTIONS.map((fn, i) => {
@@ -3484,7 +3494,7 @@ function createParticipantPicker(host, initial, getDate) {
                 ${chosen.length ? `<div class="flex flex-wrap gap-2">${chosen.map((p) => {
                   const u = userById(p.uid);
                   const nm = u?.name || p.name;
-                  const un = unavailabilityFor(p.uid, date);
+                  const un = unavailabilityFor(p.uid, date) || ocupacoesDe(p.uid, date, { mid: LOUVOR_ID, ...getRef() }).some((x) => x.conflito);
                   return `<span class="inline-flex max-w-full items-center gap-2 rounded-full border py-1 pl-1 pr-1.5 text-sm font-semibold shadow-sm ${un ? "border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-300" : "border-brand-200 bg-white text-slate-800 dark:border-brand-500/30 dark:bg-slate-800 dark:text-slate-100"}" title="${un ? "Indisponível" + (un.reason ? ": " + esc(un.reason) : "") : ""}">
                     ${avatar({ id: p.uid, name: nm }, "h-7 w-7 text-[10px] !ring-0")}
                     <span class="truncate">${esc(nm)}${un ? " ⚠" : ""}</span>
@@ -3750,9 +3760,10 @@ function openScheduleForm(existing = null, prefill = {}) {
     footer: `<button class="${UI.secondary}" data-cancel>Cancelar</button><button class="${UI.primary}" data-save>${icon("check", "h-4 w-4")} ${existing ? "Salvar alterações" : "Criar escala"}</button>`
   });
   const form = $("#schedForm", m.el);
-  const picker = createParticipantPicker($("[data-participants]", m.el), s.participants, () => form.date.value);
+  const picker = createParticipantPicker($("[data-participants]", m.el), s.participants, () => form.date.value, () => ({ id: existing?.id, hora: form.time.value }));
   const setlist = createSetlistEditor($("[data-setlist]", m.el), s.songs);
   form.date.addEventListener("change", () => picker.refresh());
+  form.time.addEventListener("change", () => picker.refresh());
   $("[data-template]", m.el).addEventListener("click", () => { if (!form.roteiro.value.trim() || confirm("Substituir os comentários atuais pelo modelo?")) form.roteiro.value = ROTEIRO_TEMPLATE; });
   $("[data-cancel]", m.el).addEventListener("click", m.close);
   $("[data-save]", m.el).addEventListener("click", async (e) => {
@@ -5025,6 +5036,8 @@ const participa = (mid, p = state.profile) => meusMin(p).includes(mid);
 const lideraMin = (mid, p = state.profile) => (p?.lidera || []).includes(mid);
 const isLiderMin = (mid) => isAdmin() || lideraMin(mid) || (mid === LOUVOR_ID && isMinistro());
 const isLouvor = () => isAdmin() || participa(LOUVOR_ID);
+// Lidera algum ministério (vê a ocupação das pessoas em todos, para avisar conflitos)
+const souLider = () => isAdmin() || isMinistro() || (state.profile?.lidera || []).length > 0;
 const podeVerMin = (mid) => (mid === LOUVOR_ID ? isLouvor() : isAdmin() || participa(mid) || lideraMin(mid));
 
 // ---- Lista de ministérios da igreja (Louvor sempre primeiro)
@@ -5059,19 +5072,102 @@ function escStatus(e) {
 }
 // Todas as minhas escalas futuras nos ministérios simples
 const minhasEscalasMin = () => minSimples().flatMap((m) => escalasMinProximas(m.id).filter((e) => naEscala(e)));
-// Onde mais a pessoa está escalada nesse dia (outros ministérios e Louvor)
-function outrasEscalasNoDia(uid, iso, { mid, id } = {}) {
+// ---- Ocupação: onde cada pessoa está escalada num dia (todos os ministérios)
+const horaMin = (h) => { const m = /^(\d{1,2}):(\d{2})/.exec(h || ""); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+const cultoHora = (mid, culto) => ((minById(mid)?.cultoHoras || {})[culto] || "");
+function escalasNoDia(iso) {
   const out = [];
-  for (const m of minSimples()) {
-    for (const e of escalasMinOn(m.id, iso)) {
-      if (m.id === mid && e.id === id) continue;
-      if (naEscala(e, uid)) out.push(`${m.emoji || "⛪"} ${m.nome}${e.culto ? ` (${e.culto})` : ""}`);
+  const listas = { ...state.ocupMin, ...state.minEscalas };
+  for (const [mid, lista] of Object.entries(listas)) {
+    const m = minById(mid);
+    if (!m || m.ativo === false) continue;
+    for (const e of lista) {
+      if (e.date !== iso) continue;
+      const hora = cultoHora(mid, e.culto);
+      out.push({ mid, id: e.id, culto: e.culto || "", hora, uids: e.pessoaIds || [],
+        label: `${m.emoji || "⛪"} ${m.nome}${e.culto ? ` (${e.culto}${hora ? " · " + hora : ""})` : ""}` });
     }
   }
-  for (const s of state.schedules || []) {
-    if (s.date === iso && (s.participantIds || []).includes(uid)) out.push(`🎤 Louvor (${s.title || "escala"})`);
+  for (const x of (isLouvor() ? state.schedules : state.ocupLouvor) || []) {
+    if (x.date !== iso) continue;
+    out.push({ mid: LOUVOR_ID, id: x.id, culto: "", hora: x.time || "", uids: x.participantIds || [],
+      label: `🎤 Louvor (${x.title || "escala"}${x.time ? " · " + x.time : ""})` });
   }
   return out;
+}
+// Mesmo culto: horários a menos de 2h um do outro; sem horário, mesmo nome de culto
+function mesmoCulto(a, b) {
+  const ha = horaMin(a.hora), hb = horaMin(b.hora);
+  if (ha != null && hb != null) return Math.abs(ha - hb) < 120;
+  return !!a.culto && !!b.culto && norm(a.culto) === norm(b.culto);
+}
+// Onde mais a pessoa está escalada nesse dia. ref = a escala que está sendo montada {mid, id, culto, hora}
+function ocupacoesDe(uid, iso, ref = {}) {
+  if (!iso || !uid) return [];
+  return escalasNoDia(iso)
+    .filter((x) => x.uids.includes(uid) && !(x.mid === ref.mid && x.id && x.id === ref.id))
+    .map((x) => ({ ...x, conflito: mesmoCulto(ref, x) }));
+}
+// Pessoas escaladas em dois lugares no mesmo culto (para quem lidera um dos lados)
+function choquesEscalas(soMid = null) {
+  if (!souLider() || !state.loaded.users) return [];
+  const hoje = todayISO();
+  const dias = new Set();
+  for (const lista of [...Object.values(state.minEscalas), ...Object.values(state.ocupMin)]) for (const e of lista) if (e.date >= hoje) dias.add(e.date);
+  for (const x of (isLouvor() ? state.schedules : state.ocupLouvor) || []) if (x.date >= hoje) dias.add(x.date);
+  const out = [];
+  for (const iso of [...dias].sort()) {
+    const xs = escalasNoDia(iso);
+    for (let i = 0; i < xs.length; i++) {
+      for (let j = i + 1; j < xs.length; j++) {
+        const a = xs[i], b = xs[j];
+        if (!mesmoCulto(a, b)) continue;
+        if (!isLiderMin(a.mid) && !isLiderMin(b.mid)) continue;
+        if (soMid && a.mid !== soMid && b.mid !== soMid) continue;
+        for (const uid of a.uids) {
+          if (!b.uids.includes(uid)) continue;
+          const u = userById(uid);
+          if (u && u.active === false) continue;
+          out.push({ date: iso, uid, name: u?.name || "Alguém", a, b });
+        }
+      }
+    }
+  }
+  return out;
+}
+// Link para ajustar um dos lados (só o que a pessoa lidera)
+function choqueAjusteHTML(x) {
+  if (!isLiderMin(x.mid)) return "";
+  const nome = x.mid === LOUVOR_ID ? "Louvor" : (minById(x.mid)?.nome || "");
+  return x.mid === LOUVOR_ID
+    ? `<a href="#/escala/${esc(x.id)}" class="${UI.secondary} px-3 py-2 text-xs">Ajustar ${esc(nome)}</a>`
+    : `<button data-action="min-edit" data-mid="${esc(x.mid)}" data-id="${esc(x.id)}" class="${UI.secondary} px-3 py-2 text-xs">Ajustar ${esc(nome)}</button>`;
+}
+function choquesHTML(lista) {
+  if (!lista.length) return "";
+  return `
+    <section class="mb-6 overflow-hidden rounded-3xl border-2 border-rose-300 bg-rose-50 shadow-lg shadow-rose-500/10 dark:border-rose-500/50 dark:bg-rose-500/10" role="alert" data-choques>
+      <div class="flex items-center gap-3 bg-rose-600 px-5 py-3 text-white">
+        <span class="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white/20">${icon("alert", "h-5 w-5")}</span>
+        <div class="min-w-0">
+          <p class="font-extrabold">${lista.length} conflito${lista.length > 1 ? "s" : ""} de horário para ajustar</p>
+          <p class="text-xs text-white/85">Pessoas escaladas em dois ministérios no mesmo culto.</p>
+        </div>
+      </div>
+      <ul class="divide-y divide-rose-200 dark:divide-rose-500/20">
+        ${lista.map((c) => `
+          <li class="flex flex-col gap-3 px-5 py-3 sm:flex-row sm:items-center">
+            <div class="flex min-w-0 flex-1 items-center gap-3">
+              ${avatar({ id: c.uid, name: c.name }, "h-9 w-9 text-[10px]")}
+              <div class="min-w-0">
+                <p class="truncate text-sm font-bold text-slate-900 dark:text-white">${esc(c.name)} <span class="font-medium text-slate-500">· ${esc(capitalize(fmtDate(c.date, { weekday: "short", day: "2-digit", month: "2-digit" })))}</span></p>
+                <p class="text-xs text-rose-700 dark:text-rose-300">${esc(c.a.label)} <b>e</b> ${esc(c.b.label)}</p>
+              </div>
+            </div>
+            <div class="flex shrink-0 flex-wrap gap-2">${choqueAjusteHTML(c.a)}${choqueAjusteHTML(c.b)}</div>
+          </li>`).join("")}
+      </ul>
+    </section>`;
 }
 
 // ---------------------------------------------------------------------
@@ -5084,6 +5180,8 @@ function stopMinisterios() {
   state.minUnsubs = {};
   Object.values(state.pendUnsubs).forEach((u) => u());
   state.pendUnsubs = {}; state.pendencias = {};
+  Object.values(state.ocupUnsubs).forEach((u) => u());
+  state.ocupUnsubs = {}; state.ocupMin = {}; state.ocupLouvor = [];
   state.ministerios = []; state.minLoaded = false; state.minEscalas = {}; state.minEscalasLoaded = {};
 }
 function subscribeMinisterios() {
@@ -5108,6 +5206,7 @@ function subscribeMinisterios() {
 // Assina as escalas só dos ministérios que a pessoa pode ver
 function syncMinEscalas() {
   syncPendencias();
+  syncOcupacoes();
   const want = new Set(minSimples().filter((m) => podeVerMin(m.id)).map((m) => m.id));
   for (const mid of Object.keys(state.minUnsubs)) {
     if (!want.has(mid)) { state.minUnsubs[mid](); delete state.minUnsubs[mid]; delete state.minEscalas[mid]; delete state.minEscalasLoaded[mid]; }
@@ -5124,6 +5223,26 @@ function syncMinEscalas() {
       state.minEscalas[mid] = []; state.minEscalasLoaded[mid] = true;
       scheduleRefresh();
     });
+  }
+}
+// Ocupação (só para líderes): escalas futuras dos ministérios que a pessoa não vê,
+// usadas apenas para avisar conflitos de horário. Nada disso aparece nas telas.
+function syncOcupacoes() {
+  const lider = souLider();
+  const want = new Set(lider ? minSimples().filter((m) => !podeVerMin(m.id)).map((m) => m.id) : []);
+  if (lider && !isLouvor()) want.add("@louvor");
+  for (const k of Object.keys(state.ocupUnsubs)) {
+    if (!want.has(k)) { state.ocupUnsubs[k](); delete state.ocupUnsubs[k]; if (k === "@louvor") state.ocupLouvor = []; else delete state.ocupMin[k]; }
+  }
+  const desde = addDays(todayISO(), -1);
+  for (const k of want) {
+    if (state.ocupUnsubs[k]) continue;
+    const ref = k === "@louvor" ? igCol("schedules") : igCol("ministerios", k, "escalas");
+    state.ocupUnsubs[k] = onSnapshot(query(ref, where("date", ">=", desde)), (snap) => {
+      const docs = snap.docs.map((d) => ({ id: d.id, _mid: k === "@louvor" ? LOUVOR_ID : k, ...d.data() }));
+      if (k === "@louvor") state.ocupLouvor = docs; else state.ocupMin[k] = docs;
+      scheduleRefresh();
+    }, (err) => { console.warn("ocupacao", k, err); });
   }
 }
 // Pendências: de cada ministério que a pessoa pode ver (Louvor incluído)
@@ -5427,6 +5546,7 @@ routes.ministerio = {
         <button data-action="min-resumo" data-mid="${mid}" class="${UI.secondary}">💬 Resumo para o grupo</button>
         <button data-action="min-config" data-mid="${mid}" class="${UI.secondary}">${icon("bell", "h-4 w-4")} Configurar</button>
         <button data-action="min-new" data-mid="${mid}" class="${UI.primary}">${icon("plus", "h-4 w-4")} Nova escala</button>` : "")}
+      <div data-min-choques></div>
       <div data-min-mine></div>
       <div class="grid gap-5 lg:grid-cols-5">
         <section class="${UI.card} p-3 sm:p-5 lg:col-span-3" data-min-cal></section>
@@ -5448,6 +5568,7 @@ routes.ministerio = {
     const today = todayISO();
     const leader = isLiderMin(mid);
     refreshPend(el);
+    $("[data-min-choques]", el).innerHTML = leader ? choquesHTML(choquesEscalas(mid)) : "";
 
     // Minha próxima escala
     const mine = escalasMinProximas(mid).filter((e) => naEscala(e));
@@ -5665,11 +5786,13 @@ function openMinForm(mid, existing = null, prefill = {}) {
       <button data-save class="${UI.primary}">${icon("check", "h-4 w-4")} Salvar</button>`
   });
   const form = $("form", m.el);
+  const refAtual = () => ({ mid, id: existing?.id, culto: form.culto.value, hora: cultoHora(mid, form.culto.value) });
   const draw = () => {
     const date = form.date.value;
     $("[data-rows]", m.el).innerHTML = pessoas.length ? pessoas.map((p, i) => {
       const un = unavailabilityFor(p.uid, date);
-      const outras = outrasEscalasNoDia(p.uid, date, { mid, id: existing?.id });
+      const outras = ocupacoesDe(p.uid, date, refAtual());
+      const choque = outras.filter((x) => x.conflito), mesmoDia = outras.filter((x) => !x.conflito);
       return `
         <div class="rounded-xl bg-slate-50 p-2 dark:bg-slate-800/60">
           <div class="flex items-center gap-2">
@@ -5679,12 +5802,14 @@ function openMinForm(mid, existing = null, prefill = {}) {
             <button type="button" data-rm="${i}" class="${UI.iconBtn} h-8 w-8" aria-label="Tirar da escala">${icon("x", "h-4 w-4")}</button>
           </div>
           ${un ? `<p class="mt-1 text-xs font-semibold text-rose-600">⚠ Marcou indisponibilidade nesta data.</p>` : ""}
-          ${outras.length ? `<p class="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">⚠ Já está escalado(a) neste dia: ${esc(outras.join(", "))}</p>` : ""}
+          ${choque.length ? `<p class="mt-1 text-xs font-semibold text-rose-600">⚠ Conflito: no mesmo horário está em ${esc(choque.map((x) => x.label).join(", "))}</p>` : ""}
+          ${mesmoDia.length ? `<p class="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">Também escalado(a) neste dia: ${esc(mesmoDia.map((x) => x.label).join(", "))}</p>` : ""}
         </div>`;
     }).join("") : `<p class="rounded-xl border border-dashed border-slate-300 p-3 text-center text-xs text-slate-500 dark:border-slate-700">Ninguém escalado ainda.</p>`;
     const used = new Set(pessoas.map((p) => p.uid));
     $("[data-add-person]", m.el).innerHTML = `<option value="">+ Adicionar pessoa…</option>${team.filter((u) => !used.has(u.id)).map((u) => {
-      const flag = unavailabilityFor(u.id, date) ? " (indisponível)" : outrasEscalasNoDia(u.id, date, { mid, id: existing?.id }).length ? " (já escalado neste dia)" : "";
+      const oc = ocupacoesDe(u.id, date, refAtual());
+      const flag = unavailabilityFor(u.id, date) ? " (indisponível)" : oc.some((x) => x.conflito) ? " (conflito de horário)" : oc.length ? " (já escalado neste dia)" : "";
       return `<option value="${u.id}">${esc(u.name)}${flag}</option>`;
     }).join("")}`;
     $$("[data-rm]", m.el).forEach((b) => b.addEventListener("click", () => { pessoas.splice(Number(b.dataset.rm), 1); draw(); }));
@@ -5698,6 +5823,7 @@ function openMinForm(mid, existing = null, prefill = {}) {
     if (u) { pessoas.push({ uid: u.id, nome: u.name, funcao: "" }); draw(); }
   });
   form.date.addEventListener("change", draw);
+  form.culto.addEventListener("change", draw);
   draw();
   $("[data-cancel]", m.el).addEventListener("click", m.close);
   $("[data-del]", m.el)?.addEventListener("click", async () => {
@@ -5800,6 +5926,11 @@ function openMinConfig(mid) {
     body: `
       <form class="space-y-4" novalidate>
         <div><label class="${UI.label}">Cultos (separados por vírgula)</label><input name="cultos" value="${esc(minCultos(min).join(", "))}" class="${UI.input}"></div>
+        <div>
+          <p class="${UI.label}">Horário de cada culto (opcional)</p>
+          <p class="mb-2 text-xs text-slate-500">Com o horário, o app avisa quem já está escalado no Louvor ou em outro ministério no mesmo culto.</p>
+          <div data-horas class="grid gap-2 sm:grid-cols-2"></div>
+        </div>
         <div><label class="${UI.label}">Funções na escala (separadas por vírgula, opcional)</label><input name="funcoes" value="${esc((min.funcoes || []).join(", "))}" placeholder="Ex.: Porta, Estacionamento" class="${UI.input}"></div>
         <p class="text-sm font-bold text-slate-900 dark:text-white">Lembretes automáticos (todo dia às 9h)</p>
         <div class="grid gap-2 sm:grid-cols-3">
@@ -5813,13 +5944,26 @@ function openMinConfig(mid) {
   });
   const form = $("form", m.el);
   const lista = (v, max) => [...new Set(String(v).split(",").map((x) => x.trim()).filter(Boolean))].slice(0, max).map((x) => x.slice(0, 40));
+  const horas = { ...(min.cultoHoras || {}) };
+  const drawHoras = () => {
+    $$("[data-hora]", m.el).forEach((i) => { horas[i.dataset.hora] = i.value; });
+    $("[data-horas]", m.el).innerHTML = lista(form.cultos.value, 20).map((c) => `
+      <label class="flex items-center gap-2 rounded-xl bg-slate-50 px-3 py-2 dark:bg-slate-800/60">
+        <span class="min-w-0 flex-1 truncate text-sm font-semibold">${esc(c)}</span>
+        <input type="time" data-hora="${esc(c)}" value="${esc(horas[c] || "")}" class="${UI.input} w-32 py-1.5 text-sm">
+      </label>`).join("");
+  };
+  drawHoras();
+  form.cultos.addEventListener("change", drawHoras);
   $("[data-cancel]", m.el).addEventListener("click", m.close);
   $("[data-save]", m.el).addEventListener("click", async (ev) => {
     const cultos = lista(form.cultos.value, 20);
     if (!cultos.length) return toast("Informe ao menos um culto.", "warning");
     const dias = [...new Set(String(form.dias.value).split(/[,\s]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 30))].sort((a, b) => b - a);
+    $$("[data-hora]", m.el).forEach((i) => { horas[i.dataset.hora] = i.value; });
+    const cultoHoras = Object.fromEntries(cultos.filter((c) => /^\d{2}:\d{2}$/.test(horas[c] || "")).map((c) => [c, horas[c]]));
     const data = {
-      cultos, funcoes: lista(form.funcoes.value, 40),
+      cultos, cultoHoras, funcoes: lista(form.funcoes.value, 40),
       avisos: { emailAtivo: form.emailAtivo.checked, pushAtivo: form.pushAtivo.checked, whatsappAtivo: form.whatsappAtivo.checked, lembretesDias: dias },
       atualizadoEm: serverTimestamp()
     };

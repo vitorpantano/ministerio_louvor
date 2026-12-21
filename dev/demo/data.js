@@ -202,12 +202,22 @@ export function buildSeed(Timestamp, P) {
     ["infantil", { nome: "Infantil", emoji: "🧸", tipo: "simples", ordem: 3, funcoes: ["Professor(a)", "Auxiliar", "Berçário"], cultos: ["Domingo Manhã", "Domingo Noite"] }]
   ];
   for (const [id, m] of mins) {
-    out.push([`ministerios/${id}`, { ...(m.tipo === "simples" ? { cultos: CULTOS, avisos: AVISOS, ativo: true } : {}), ...m, criadoEm: ts(150 * DAY), criadoPor: P.admin.uid }]);
+    out.push([`ministerios/${id}`, { ...(m.tipo === "simples" ? { cultos: CULTOS, cultoHoras: { "Quinta": "20:00", "Domingo Manhã": "10:00", "Domingo Noite": "18:00" }, avisos: AVISOS, ativo: true } : {}), ...m, criadoEm: ts(150 * DAY), criadoPor: P.admin.uid }]);
   }
   const nameOf = (uid) => U[uid]?.name || uid;
+  const HORAS = { "Quinta": "20:00", "Domingo Manhã": "10:00", "Domingo Noite": "18:00" };
+  const louvorNoCulto = (d, culto) => new Set(out.filter(([k, v]) => k.startsWith("schedules/") && v.date === d && v.time === HORAS[culto]).flatMap(([, v]) => v.participantIds || []));
   // escala(ministério, data, culto, [[uid, função, confirmou?]], extra)
   const esc = (mid, date, culto, gente, extra = {}) => {
     const d = iso(date);
+    // Na demonstração, só os conflitos marcados (extra.choque): troca quem já está no Louvor no mesmo culto
+    const ocupados = louvorNoCulto(d, culto);
+    const usados = new Set();
+    gente = gente.map(([uid, funcao, ok]) => {
+      if (!extra.choque && ocupados.has(uid)) uid = (POOL[mid] || []).find((x) => !ocupados.has(x) && !usados.has(x) && !gente.some((g) => g[0] === x)) || uid;
+      usados.add(uid);
+      return [uid, funcao, ok];
+    });
     const pessoas = gente.map(([uid, funcao]) => ({ uid, nome: nameOf(uid), funcao: funcao || "" }));
     out.push([`ministerios/${mid}/escalas/${mid}-${d}-${culto.replace(/\W+/g, "")}`, {
       date: d, culto, titulo: extra.titulo || "", obs: extra.obs || "",
@@ -219,6 +229,7 @@ export function buildSeed(Timestamp, P) {
   const audio = ["demo-andre", P.admin.uid, P.user.uid, "demo-gabriel"];
   const recep = ["demo-helena", "demo-marcos", "demo-renata", "demo-larissa"];
   const kids = ["demo-patricia", "demo-sofia", "demo-renata", "demo-bianca"];
+  const POOL = { audio: [...audio, "demo-marcos"], recepcao: [...recep, "demo-sofia"], infantil: [...kids, "demo-helena"] };
   const roda = (lista, n) => lista[((n % lista.length) + lista.length) % lista.length];
   for (let w = -3; w <= 4; w++) {
     const past = w < 0;
@@ -245,7 +256,8 @@ export function buildSeed(Timestamp, P) {
 
   // Garante as escalas de quem entra na demonstração (Início, selo e "Confirmar")
   esc("audio", sunday(0), "Domingo Noite", [[P.admin.uid, "Mesa de som", false], ["demo-andre", "Transmissão", true]]);
-  esc("audio", sunday(1), "Domingo Noite", [[P.user.uid, "Mesa de som", false], ["demo-gabriel", "Projeção", false]]);
+  // Conflito de horário (exemplo): Gabriel também está no Louvor deste domingo à noite
+  esc("audio", sunday(1), "Domingo Noite", [[P.user.uid, "Mesa de som", false], ["demo-gabriel", "Projeção", false]], { choque: true });
   // Conflito: Rafa marcou indisponibilidade neste domingo
   esc("audio", sunday(4), "Domingo Manhã", [[P.user.uid, "Mesa de som", false]]);
   // Evento extra ainda sem ninguém

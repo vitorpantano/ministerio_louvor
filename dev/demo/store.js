@@ -7,7 +7,7 @@ import { buildSeed } from "./data.js";
 
 // Mesmas chaves do index.html (separadas por pasta: oficial x dev/)
 const KEY = window.__LOUVOR_DEMO_KEY || "louvorDemo:" + location.pathname.replace(/[^/]*$/, "");
-const DB_KEY = KEY + ":db:v6"; // v2: dados dentro de igrejas/{id}; v3: painel do dono; v4: assinatura no cartão; v5: ministérios (2.0); v6: pendências
+const DB_KEY = KEY + ":db:v7"; // v2: dados dentro de igrejas/{id}; v3: painel do dono; v4: assinatura no cartão; v5: ministérios (2.0); v6: pendências; v7: horários dos cultos
 
 export const DEMO_PERSONAS = {
   admin: { uid: "demo-admin", name: "Marina Costa", email: "marina@demo.louvor", role: "admin" },

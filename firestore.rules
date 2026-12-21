@@ -467,6 +467,8 @@ service cloud.firestore {
       function isLiderMin(mid) { return isAdminIg() || lideraMin(mid) || (mid == 'louvor' && isMinistroIg()); }
       // Louvor (escalas completas, repertório, chat): Admin ou quem participa do Louvor
       function isLouvorIg() { return isAdminIg() || participa('louvor'); }
+      // Lidera algum ministério: lê as escalas de todos só para o app avisar conflitos de horário
+      function lideraAlgum() { return isAdminIg() || isMinistroIg() || (isMemberIg() && meIg().get('lidera', []).size() > 0); }
 
       // ---- Plano: teste (15 dias, sem limite) -> carência (2 dias) -> grátis (até 5)
       function igData() { return get(igDocPath(ig)).data; }
@@ -608,7 +610,7 @@ service cloud.firestore {
 
       // ---- Escalas
       match /schedules/{scheduleId} {
-        allow read: if isLouvorIg();
+        allow read: if isLouvorIg() || lideraAlgum();
         allow create: if isAdminOrMinistroIg() && canWrite()
           && request.resource.data.createdBy == request.auth.uid
           && request.resource.data.title is string
@@ -686,6 +688,7 @@ service cloud.firestore {
           && d.get('cultos', []) is list && d.get('cultos', []).size() <= 20
           && d.get('funcoes', []) is list && d.get('funcoes', []).size() <= 40
           && d.get('avisos', {}) is map
+          && d.get('cultoHoras', {}) is map && d.get('cultoHoras', {}).size() <= 20
           && !('enviados' in d);
       }
       function validEscalaMin() {
@@ -720,12 +723,12 @@ service cloud.firestore {
         allow update: if canWrite() && validMinisterio(mid) && (
           isAdminIg()
           || (isLiderMin(mid) && request.resource.data.diff(resource.data).affectedKeys()
-                .hasOnly(['avisos', 'cultos', 'funcoes', 'atualizadoEm']))
+                .hasOnly(['avisos', 'cultos', 'cultoHoras', 'funcoes', 'atualizadoEm']))
         );
         allow delete: if isAdminIg() && canWrite() && mid != 'louvor';
 
         match /escalas/{id} {
-          allow read: if isAdminIg() || participa(mid) || lideraMin(mid);
+          allow read: if isAdminIg() || participa(mid) || lideraAlgum();
           allow create: if isLiderMin(mid) && canWrite() && validEscalaMin()
             && request.resource.data.createdBy == request.auth.uid;
           allow update: if canWrite() && (

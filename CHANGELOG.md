@@ -22,6 +22,10 @@ e aqui. Na versão de teste a versão aparece com `-dev` (ex.: `v1.3.0-dev`).
 - Quem cadastra a igreja escolhe os ministérios que ela tem.
 - Lista de pendências em cada ministério, com checkbox de concluída. Admin, Ministro (no Louvor)
   e o líder do ministério cadastram e gerenciam; os demais membros só visualizam.
+- Conflito de horário entre ministérios: quem está escalado em dois lugares no mesmo culto
+  (horários a menos de 2h, ou o mesmo culto) aparece em vermelho na escala, no Início e na
+  página do ministério. Mesmo dia em outro horário é só um aviso. Horário de cada culto em
+  **Configurar**.
 - Membros: filtro por ministério e ministérios em cada cartão.
 - Lembretes de cada ministério por e-mail e celular (dias configuráveis) e WhatsApp 2 dias antes.
 - Faixas de plano maiores: 26 a 50 (R$ 29,90), 51 a 100 (R$ 39,90) e 101 ou mais (R$ 49,90).
