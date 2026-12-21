@@ -106,3 +106,73 @@ A ativação vale **por aparelho**. Quem usa celular e computador ativa nos dois
 
 - **Firebase Console → Functions → Registros (Logs):** cada mensagem do chat gera uma linha `Chat` com o número de envios (`sent`). Todo dia às 9h aparece `Lembretes de AAAA-MM-DD: …`.
 - Aparelhos que deixaram de existir (app desinstalado, permissão retirada) são removidos sozinhos da lista `pushTokens`.
+
+---
+
+<a id="whatsapp"></a>
+## 💬 Lembretes no WhatsApp (API oficial da Meta)
+
+**Quando sai:** um lembrete só, **2 dias antes** da escala (cada mensagem é paga, uns R$ 0,04).
+E-mail e celular continuam **7, 3 e 1 dia antes**. Vale para as escalas do louvor e do áudio.
+
+**Quem recebe:** só quem ligou **💬 Lembretes no WhatsApp** em Meu perfil (ou tocou em
+Ativar no aviso do Início) e tem telefone no cadastro. Fica gravado em
+`membros/{uid}.whatsLembretes = true` (com a data em `whatsLembretesEm`). Esse aceite é
+exigido pela Meta e pela LGPD.
+
+**Quem envia:** um número só, o do Escala Sim, para todos os ministérios. Esse chip
+**não pode ter WhatsApp instalado** (nem o comum, nem o Business).
+
+Enquanto o número não estiver pronto, a opção só aparece para o dono da plataforma
+(`WHATS_ABERTO = false` em `app.js`). Quando estiver tudo funcionando, troque para `true`.
+
+### Passo a passo (uma vez só)
+
+1. **Conta de negócios:** em business.facebook.com, crie o portfólio empresarial "Escala Sim".
+2. **App:** em developers.facebook.com → Meus apps → Criar app → tipo **Empresa** →
+   adicione o produto **WhatsApp** e ligue ao portfólio.
+3. **Número:** em WhatsApp → Configuração da API → **Adicionar número de telefone**.
+   Nome de exibição: **Escala Sim**. Confirme com o código por SMS do chip.
+4. **Pagamento:** no Gerenciador do WhatsApp, cadastre o cartão (cobrança por mensagem).
+5. **Modelo de mensagem:** no Gerenciador do WhatsApp → Modelos de mensagem → Criar:
+   - Categoria: **Utilidade** · Nome: `lembrete_escala` · Idioma: **Português (BR)**
+   - Corpo (copie igual):
+
+     ```
+     Olá, {{1}}! 🎶
+
+     Este é o lembrete da sua escala no ministério {{2}}.
+
+     🎤 Escala: {{3}}
+     🗓️ Data: {{4}}
+     🎸 Sua função: {{5}}
+
+     Veja os detalhes e confirme sua presença no app: {{6}}
+
+     Mensagem automática do Escala Sim. Para não receber mais, desative em Meu perfil no app.
+     ```
+   - Exemplos pedidos pela Meta: `Ana` · `Louvor Monte Sião` · `Culto de Domingo` ·
+     `domingo, 28/12 às 19:00` · `Vocal` · `https://app.escalasim.com.br/`
+6. **Token permanente:** em business.facebook.com → Configurações → Usuários do sistema →
+   crie um usuário (Admin), dê acesso ao app e ao WhatsApp e gere um token com as permissões
+   `whatsapp_business_messaging` e `whatsapp_business_management`, **sem validade**.
+7. **Guardar no Firebase** (Cloud Shell; o valor é digitado só lá, nunca em chat):
+
+   ```bash
+   cd ~/ministerio_louvor && git pull
+   npx firebase-tools functions:secrets:set WHATSAPP_TOKEN
+   npx firebase-tools functions:secrets:set WHATSAPP_PHONE_ID
+   npx firebase-tools deploy --only functions
+   ```
+   `WHATSAPP_PHONE_ID` é o **ID do número de telefone** (aparece em Configuração da API;
+   não é o número em si).
+
+> **Antes disso:** as funções já pedem esses dois segredos. Se precisar publicar as
+> funções antes de o número ficar pronto, grave `-` nos dois (`secrets:set` e digite `-`).
+> Com `-`, nada é enviado pelo WhatsApp e o resto funciona normalmente.
+
+**Limite sem CNPJ:** sem verificar a empresa na Meta, o número manda para até ~250 pessoas
+diferentes por dia. Quando tiver CNPJ, faça a verificação (Central de Segurança do portfólio).
+
+**Conferir:** Firebase Console → Functions → `lembretesEscalas` → Registros: a linha
+"Lembretes de ..." mostra quantos WhatsApp saíram e as falhas.

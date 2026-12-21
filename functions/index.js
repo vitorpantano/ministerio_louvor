@@ -4,14 +4,15 @@
 //  1) notificarChat     -> a cada nova mensagem no chat de uma escala,
 //                          avisa os outros participantes da escala.
 //  2) lembretesEscalas  -> todo dia às 9h (horário de Brasília) lembra
-//                          quem está escalado daqui a 7, 3 ou 1 dia
-//                          (e pede para confirmar, se ainda não confirmou).
+//                          quem está escalado: celular e e-mail 7, 3 e 1
+//                          dia antes; WhatsApp só 2 dias antes (cada
+//                          mensagem do WhatsApp é paga).
 //  5) notificarConfirmacao -> quando alguém confirma (ou desfaz) a presença
 //                          numa escala, avisa quem criou a escala.
 //
 //  3) lembretesAudio     -> todo dia às 9h17 lembra quem está escalado no
-//                          MINISTÉRIO DE ÁUDIO, por e-mail (Gmail),
-//                          WhatsApp (CallMeBot) e notificação no celular.
+//                          MINISTÉRIO DE ÁUDIO, por e-mail, WhatsApp
+//                          (API oficial, 2 dias antes) e notificação no celular.
 //  4) lembretesAudioAgora -> o mesmo envio, chamado pelo botão
 //                          "Simular hoje" / "Enviar agora" da aba Áudio.
 //
@@ -45,7 +46,8 @@ const admin = require("firebase-admin");
 const REGION = "southamerica-east1";
 
 const TIME_ZONE = "America/Sao_Paulo";
-const REMIND_DAYS = [7, 3, 1];
+const REMIND_DAYS = [7, 3, 1];   // celular e e-mail
+const WHATS_DIAS = 2;              // WhatsApp: um lembrete só, 2 dias antes
 
 // Poucas instâncias e pouca memória: o uso é pequeno e isso segura custos.
 setGlobalOptions({ region: REGION, maxInstances: 3, memory: "256MiB" });
@@ -100,6 +102,59 @@ async function enviarEmail(para, cc, assunto, texto, nome = "Escala Sim") {
   const remetente = String(nome || "Escala Sim").replace(/["<>\r\n]/g, "").trim() || "Escala Sim";
   await transporter.sendMail({ from: { name: remetente, address: EMAIL_FROM }, replyTo: EMAIL_FROM, to: para, cc: cc || undefined, subject: assunto, text: texto });
 }
+
+// ---------------------------------------------------------------------
+// WhatsApp (API oficial da Meta: WhatsApp Cloud API)
+//   Um número só (o do Escala Sim) manda os lembretes de todos os
+//   ministérios. Só recebe quem ligou "Receber lembretes no WhatsApp"
+//   em Meu perfil (membros/{uid}.whatsLembretes == true).
+//   As mensagens usam o modelo aprovado pela Meta (WHATS_MODELO); o
+//   texto do modelo está em NOTIFICACOES.md.
+//
+//   npx firebase-tools functions:secrets:set WHATSAPP_TOKEN     (token de acesso)
+//   npx firebase-tools functions:secrets:set WHATSAPP_PHONE_ID  (ID do número)
+//   Enquanto o número não estiver pronto, grave "-" nos dois: nada é enviado.
+// ---------------------------------------------------------------------
+const WHATSAPP_TOKEN = defineSecret("WHATSAPP_TOKEN");
+const WHATSAPP_PHONE_ID = defineSecret("WHATSAPP_PHONE_ID");
+const WHATS_API = "https://graph.facebook.com/v23.0";
+const WHATS_MODELO = { nome: "lembrete_escala", idioma: "pt_BR" };
+
+function whatsConfigurado() {
+  const t = String(WHATSAPP_TOKEN.value() || "").trim();
+  const id = String(WHATSAPP_PHONE_ID.value() || "").trim();
+  return !!(t && t !== "-" && /^\d{5,}$/.test(id));
+}
+// Telefone do cadastro -> só dígitos com DDI (Brasil: 55 + DDD + número)
+const numeroWhats = (tel) => { const d = String(tel || "").replace(/\D/g, ""); return d.length === 10 || d.length === 11 ? "55" + d : d; };
+const whatsValido = (tel) => /^\d{12,15}$/.test(numeroWhats(tel));
+// Os valores do modelo não podem ter quebra de linha, tab nem muitos espaços
+const paramWhats = (t) => cut(String(t || "").replace(/[\r\n\t]+/g, " "), 120) || "—";
+
+// params: [nome, ministério, escala, data, função, link]
+async function enviarWhats(telefone, params) {
+  if (!whatsConfigurado()) throw new Error("WhatsApp não configurado (secrets WHATSAPP_TOKEN / WHATSAPP_PHONE_ID)");
+  const res = await fetch(`${WHATS_API}/${String(WHATSAPP_PHONE_ID.value()).trim()}/messages`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${String(WHATSAPP_TOKEN.value()).trim()}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      messaging_product: "whatsapp",
+      to: numeroWhats(telefone),
+      type: "template",
+      template: {
+        name: WHATS_MODELO.nome,
+        language: { code: WHATS_MODELO.idioma },
+        components: [{ type: "body", parameters: params.map((t) => ({ type: "text", text: paramWhats(t) })) }]
+      }
+    })
+  });
+  if (!res.ok) {
+    let msg = "";
+    try { const j = await res.json(); msg = j?.error?.message || JSON.stringify(j).slice(0, 200); } catch { /* sem corpo */ }
+    throw new Error(`WhatsApp ${res.status}: ${msg}`);
+  }
+}
+const querWhats = (m) => m && m.whatsLembretes === true && whatsValido(m.phone);
 
 // Onde ficam os dados: formato antigo (ig = null) ou dentro do ministério
 const base = (ig) => (ig ? `igrejas/${ig}/` : "");
@@ -283,10 +338,22 @@ function textoLembreteEscala({ s, sid, ig, days, nome, fns, pendente, ministerio
   return linhas.join("\n");
 }
 
+// Quem recebe o lembrete no WhatsApp: ativo, aprovado, com telefone e que
+// ligou "Receber lembretes no WhatsApp" (whatsLembretes: true)
+async function destinatariosWhats(uids, ig) {
+  const unique = [...new Set((uids || []).filter(Boolean))];
+  if (!unique.length) return [];
+  const snaps = await db.getAll(...unique.map((u) => db.doc(`${membrosCol(ig)}/${u}`)));
+  return snaps
+    .filter((s) => s.exists && s.get("active") !== false && (s.get("status") || "approved") === "approved" && querWhats(s.data()))
+    .map((s) => ({ uid: s.id, name: String(s.get("name") || ""), phone: String(s.get("phone")) }));
+}
+
 async function lembretesDe(ig, today, ministerio = "") {
-  const byDate = new Map(REMIND_DAYS.map((n) => [addDays(today, n), n]));
+  const byDate = new Map([...REMIND_DAYS, WHATS_DIAS].map((n) => [addDays(today, n), n]));
   const comEmail = emailConfigurado();
-  let emails = 0, falhasEmail = 0;
+  const comWhats = whatsConfigurado();
+  let emails = 0, falhasEmail = 0, whats = 0, falhasWhats = 0;
 
   const snap = await db.collection(`${base(ig)}schedules`).where("date", "in", [...byDate.keys()]).get();
   let total = 0;
@@ -297,6 +364,24 @@ async function lembretesDe(ig, today, ministerio = "") {
     const when = days === 1 ? "amanhã" : `em ${days} dias`;
     const hour = s.time ? ` às ${s.time}` : "";
     const fnsOf = (uid) => [...new Set((s.participants || []).filter((p) => p.uid === uid).map((p) => p.function).filter(Boolean))];
+
+    // WhatsApp: só no lembrete de 2 dias (e só ele, nesse dia)
+    if (days === WHATS_DIAS) {
+      if (!comWhats && !DRY_RUN) continue;
+      const link = `${APP_URL}${appPath(ig, `#/escala/${d.id}`)}`;
+      for (const p of await destinatariosWhats(s.participantIds, ig)) {
+        const params = [String(p.name).trim().split(/\s+/)[0], ministerio || "Escala Sim", s.title || "Escala", `${fmtDay(s.date)}${hour}`, fnsOf(p.uid).join(", ") || "equipe", link];
+        if (DRY_RUN) { logger.info("[DRY_RUN] WhatsApp", { para: p.phone, params }); whats++; continue; }
+        try {
+          await enviarWhats(p.phone, params);
+          whats++;
+        } catch (err) {
+          falhasWhats++;
+          logger.warn("Falha no WhatsApp do lembrete", { ig, sid: d.id, uid: p.uid, erro: err.message });
+        }
+      }
+      continue;
+    }
 
     const result = await sendToUsers(s.participantIds || [], (uid) => {
       const fns = fnsOf(uid);
@@ -329,12 +414,12 @@ async function lembretesDe(ig, today, ministerio = "") {
       }
     }
   }
-  logger.info(`Lembretes de ${today} (${ig || "formato antigo"}): ${snap.size} escala(s), ${total} notificação(ões), ${emails} e-mail(s)${falhasEmail ? `, ${falhasEmail} falha(s) de e-mail` : ""}${comEmail || DRY_RUN ? "" : " (e-mail não configurado)"}.`);
-  return { notificacoes: total, emails, falhasEmail };
+  logger.info(`Lembretes de ${today} (${ig || "formato antigo"}): ${snap.size} escala(s), ${total} notificação(ões), ${emails} e-mail(s)${falhasEmail ? `, ${falhasEmail} falha(s) de e-mail` : ""}${comEmail || DRY_RUN ? "" : " (e-mail não configurado)"}, ${whats} WhatsApp${falhasWhats ? `, ${falhasWhats} falha(s) de WhatsApp` : ""}${comWhats || DRY_RUN ? "" : " (WhatsApp não configurado)"}.`);
+  return { notificacoes: total, emails, falhasEmail, whats, falhasWhats };
 }
 exports.lembretesEscalas = onSchedule({
   schedule: "0 9 * * *", timeZone: TIME_ZONE, retryCount: 0, timeoutSeconds: 540,
-  secrets: [GMAIL_USER, GMAIL_APP_PASSWORD]
+  secrets: [GMAIL_USER, GMAIL_APP_PASSWORD, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID]
 }, async () => {
   const today = todayISO();
   if (await legadoAtivo()) await lembretesDe(null, today, "Ministério de Louvor");
@@ -391,9 +476,10 @@ exports.notificarConfirmacaoMinisterio = onDocumentUpdated("igrejas/{ig}/schedul
 // 3) e 4) MINISTÉRIO DE ÁUDIO: lembretes por e-mail, WhatsApp e celular
 //    (antes eram enviados pelo GitHub Actions do site escala-audio)
 //
-//  - Lembretes configurados na aba Áudio > Notificações (padrão: 7 e 3 dias).
+//  - E-mail e celular: dias configurados na aba Áudio > Notificações
+//    (padrão: 7 e 3 dias). WhatsApp: só 2 dias antes (cada mensagem é paga).
 //  - Cada lembrete vai UMA vez por escala e por responsável; fica marcado
-//    na escala (autoEmail7d, autoWhats7d, autoPush7d...).
+//    na escala (autoEmail7d, autoPush7d, autoWhats2d...).
 //  - Se um dia não rodar, o lembrete sai no dia seguinte.
 //  - Escalas VAGO e nomes sem cadastro no app são ignorados.
 //
@@ -430,17 +516,6 @@ function montarTexto(modelo, e, nome, link) {
   return String(modelo || "").replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m)).replace(/\n{3,}/g, "\n\n").trim();
 }
 const cabecalho = (faltam) => faltam === 0 ? "⏰ Sua escala é HOJE!" : faltam === 1 ? "⏰ Sua escala é AMANHÃ!" : `⏰ Faltam ${faltam} dias para a sua escala!`;
-const numeroWhats = (tel) => { const d = String(tel || "").replace(/\D/g, ""); return d.length === 10 || d.length === 11 ? "55" + d : d; };
-const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
-
-
-async function enviarWhats(telefone, apikey, texto) {
-  const url = `https://api.callmebot.com/whatsapp.php?phone=${encodeURIComponent("+" + numeroWhats(telefone))}&apikey=${encodeURIComponent(apikey)}&text=${encodeURIComponent(texto)}`;
-  const res = await fetch(url);
-  const corpo = (await res.text()).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-  if (!res.ok || /invalid|error|not\s+(?:a\s+)?valid|blocked/i.test(corpo)) throw new Error(`CallMeBot ${res.status}: ${corpo.slice(0, 200)}`);
-  await esperar(4000); // o CallMeBot pede intervalo entre mensagens
-}
 
 // Faz o envio do dia. simular = true: só descreve o que seria enviado.
 async function lembretesAudioDoDia({ simular = false, ig = null } = {}) {
@@ -452,7 +527,8 @@ async function lembretesAudioDoDia({ simular = false, ig = null } = {}) {
     db.doc(`${base(ig)}audioConfig/notificacoes`).get(),
     ig ? db.doc(`igrejas/${ig}`).get() : Promise.resolve(null)
   ]);
-  const remetente = igSnap && igSnap.exists && igSnap.get("nome") ? `Áudio · ${igSnap.get("nome")}` : "Ministério de Áudio";
+  const nomeMinisterio = igSnap && igSnap.exists && igSnap.get("nome") ? String(igSnap.get("nome")) : "";
+  const remetente = nomeMinisterio ? `Áudio · ${nomeMinisterio}` : "Ministério de Áudio";
   const config = { ...AUDIO_CONFIG_PADRAO, ...(cfgSnap.exists ? cfgSnap.data() : {}) };
   const dias = [...new Set((config.lembretesDias || []).map(Number).filter((n) => Number.isInteger(n) && n >= 0))].sort((a, b) => b - a);
   const link = config.link || `${APP_URL}${appPath(ig, "#/audio")}`;
@@ -461,7 +537,8 @@ async function lembretesAudioDoDia({ simular = false, ig = null } = {}) {
   if (!dias.length) { say("Nenhum lembrete configurado."); return log; }
 
   const hoje = todayISO();
-  const snap = await db.collection(`${base(ig)}audioSchedules`).where("date", ">=", hoje).where("date", "<=", addDays(hoje, dias[0])).get();
+  const comWhats = whatsConfigurado();
+  const snap = await db.collection(`${base(ig)}audioSchedules`).where("date", ">=", hoje).where("date", "<=", addDays(hoje, Math.max(dias[0], WHATS_DIAS))).get();
   const escalas = snap.docs.map((d) => ({ id: d.id, ref: d.ref, ...d.data() })).sort((a, b) => a.date.localeCompare(b.date));
   const cc = String(config.emailsCopia || "").split(",").map((x) => x.trim()).filter(Boolean).join(",");
 
@@ -470,26 +547,29 @@ async function lembretesAudioDoDia({ simular = false, ig = null } = {}) {
     const faltam = diasEntre(hoje, e.date);
     // Lembrete "da vez": o menor N com faltam <= N (faltam 5 -> lembrete de 7; faltam 2 -> lembrete de 3)
     const n = [...dias].reverse().find((d) => faltam <= d);
-    if (n === undefined) continue;
-    const rotulo = `${e.date} ${e.tipo} — ${e.responsavel || "VAGO"} (lembrete ${n}d, faltam ${faltam})`;
+    // WhatsApp: um lembrete só, 2 dias antes (se um dia não rodar, sai no dia seguinte, até a véspera)
+    const vezWhats = faltam >= 1 && faltam <= WHATS_DIAS;
+    if (n === undefined && !vezWhats) continue;
+    const rotulo = `${e.date} ${e.tipo} — ${e.responsavel || "VAGO"} (${n === undefined ? "" : `lembrete ${n}d, `}faltam ${faltam})`;
     if (!e.responsavelId) {
       if (e.responsavel && String(e.responsavel).trim() !== "VAGO") say(`⚠️ ${rotulo}: nome sem cadastro no app, nada enviado`);
       continue;
     }
-    const [uSnap, pSnap] = await db.getAll(db.doc(`${membrosCol(ig)}/${e.responsavelId}`), db.doc(`${base(ig)}audioPrivate/${e.responsavelId}`));
+    const uSnap = await db.doc(`${membrosCol(ig)}/${e.responsavelId}`).get();
     const u = uSnap.exists ? uSnap.data() : {};
     if (!uSnap.exists || u.active === false) { say(`⚠️ ${rotulo}: cadastro inativo ou excluído`); continue; }
-    const key = pSnap.exists ? String(pSnap.get("callmebotKey") || "") : "";
     const marca = e.responsavelId;
     const texto = `${cabecalho(faltam)}\n\n${montarTexto(config.mensagem, e, u.name, link)}`;
     const assunto = montarTexto(config.assunto, e, u.name, link);
 
     const canais = [
-      { ativo: config.emailAtivo, campo: `autoEmail${n}d`, nome: "✉️ E-mail", pronto: !!u.email, motivo: "sem e-mail no cadastro",
+      { ativo: config.emailAtivo && n !== undefined, campo: `autoEmail${n}d`, nome: "✉️ E-mail", pronto: !!u.email, motivo: "sem e-mail no cadastro",
         enviar: () => enviarEmail(u.email, cc, assunto, texto, remetente) },
-      { ativo: config.whatsappAtivo, campo: `autoWhats${n}d`, nome: "💬 WhatsApp", pronto: !!(u.phone && key), motivo: u.phone ? "sem WhatsApp automático (chave CallMeBot)" : "sem telefone no cadastro",
-        enviar: () => enviarWhats(u.phone, key, texto) },
-      { ativo: config.pushAtivo, campo: `autoPush${n}d`, nome: "📱 Celular", pronto: true, motivo: "",
+      { ativo: config.whatsappAtivo && vezWhats, campo: `autoWhats${WHATS_DIAS}d`, nome: "💬 WhatsApp",
+        pronto: querWhats(u) && (comWhats || fake),
+        motivo: !whatsValido(u.phone) ? "sem telefone no cadastro" : u.whatsLembretes !== true ? "a pessoa não ligou os lembretes no WhatsApp (Meu perfil)" : "WhatsApp do Escala Sim ainda não configurado",
+        enviar: () => enviarWhats(u.phone, [String(u.name || "").trim().split(/\s+/)[0], nomeMinisterio || "Escala Sim", `Áudio · ${[e.tipo, e.titulo].filter(Boolean).join(" · ") || "escala"}`, fmtDay(e.date), "Áudio", link]) },
+      { ativo: config.pushAtivo && n !== undefined, campo: `autoPush${n}d`, nome: "📱 Celular", pronto: true, motivo: "",
         enviar: async () => {
           const r = await sendToUsers([marca], () => ({
             title: faltam === 0 ? "🎧 Escala do áudio HOJE" : faltam === 1 ? "🎧 Escala do áudio amanhã" : `🎧 Escala do áudio em ${faltam} dias`,
@@ -523,7 +603,7 @@ async function lembretesAudioDoDia({ simular = false, ig = null } = {}) {
 
 exports.lembretesAudio = onSchedule({
   schedule: "17 9 * * *", timeZone: TIME_ZONE, retryCount: 0, timeoutSeconds: 300,
-  secrets: [GMAIL_USER, GMAIL_APP_PASSWORD]
+  secrets: [GMAIL_USER, GMAIL_APP_PASSWORD, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID]
 }, async () => {
   if (await legadoAtivo()) await lembretesAudioDoDia();
   for (const m of await ministerios()) {
@@ -533,7 +613,7 @@ exports.lembretesAudio = onSchedule({
 });
 
 // Botão da aba Áudio (só liderança do áudio: Admin, ou Ministro com a função Áudio)
-exports.lembretesAudioAgora = onCall({ timeoutSeconds: 300, secrets: [GMAIL_USER, GMAIL_APP_PASSWORD] }, async (req) => {
+exports.lembretesAudioAgora = onCall({ timeoutSeconds: 300, secrets: [GMAIL_USER, GMAIL_APP_PASSWORD, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID] }, async (req) => {
   if (!req.auth) throw new HttpsError("unauthenticated", "Faça login.");
   const ig = typeof req.data?.igrejaId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(req.data.igrejaId) ? req.data.igrejaId : null;
   const me = await db.doc(`${membrosCol(ig)}/${req.auth.uid}`).get();

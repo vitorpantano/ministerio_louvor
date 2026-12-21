@@ -1732,6 +1732,9 @@ function updatePlanBanner() {
 // Enquanto o Asaas está no Sandbox (teste), só o dono vê o botão do cartão.
 // Chave de produção salva: cartão liberado para todos os Admins.
 const CARTAO_ABERTO = true;
+// Lembretes no WhatsApp (API oficial): só o dono vê até o número do Escala Sim estar pronto
+const WHATS_ABERTO = false;
+const whatsLiberado = () => WHATS_ABERTO || state.dono;
 const cartaoLiberado = () => CARTAO_ABERTO || state.dono;
 const FAIXAS_PAGAS = () => FAIXAS.filter((f) => f.preco);
 const faixaLimite = (f) => (f.ate === Infinity ? 0 : f.ate);
@@ -2788,6 +2791,7 @@ routes.dashboard = {
     const toConfirm = myPendingConfirmations();
     el.innerHTML = `
       <div data-push-nudge></div>
+      <div data-whats-nudge></div>
       ${toConfirm.length ? `
         <section class="mb-4 overflow-hidden rounded-2xl border-2 border-amber-300 bg-amber-50 dark:border-amber-500/40 dark:bg-amber-500/10" role="status">
           <p class="flex items-center gap-2 px-4 pt-3 font-bold text-amber-900 dark:text-amber-100">⏳ Confirme sua presença ${toConfirm.length > 1 ? `<span class="rounded-full bg-amber-500 px-2 text-xs text-white">${toConfirm.length}</span>` : ""}</p>
@@ -2916,6 +2920,7 @@ routes.dashboard = {
         </aside>
       </div>`;
     refreshPushUI();
+    refreshWhatsUI();
   }
 };
 
@@ -4730,6 +4735,7 @@ routes.perfil = {
             <p class="pt-1 text-center text-xs text-slate-400">${linkTermos("hover:underline")} · ${linkPrivacidade("hover:underline")}</p>
           </div>
           <div data-push-box class="mt-5 border-t border-slate-100 pt-4 text-left dark:border-slate-800"></div>
+          <div data-whats-box class="${whatsLiberado() ? "mt-4 border-t border-slate-100 pt-4 text-left dark:border-slate-800" : "hidden"}">${whatsBoxHTML()}</div>
         </section>
         <section class="${UI.card} p-5 lg:col-span-2">
           ${memberFormHTML(p, "self")}
@@ -4745,6 +4751,8 @@ routes.perfil = {
       try {
         await withBusy(e.currentTarget, () => updateDoc(igDoc("membros", myId()), { ...data, updatedAt: serverTimestamp() }));
         updateProfile(auth.currentUser, { displayName: data.name }).catch(() => {});
+        state.profile = { ...state.profile, ...data };
+        refreshWhatsUI();
         toast("Perfil atualizado!");
       } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
     });
@@ -4756,6 +4764,51 @@ routes.perfil = {
 // ---------------------------------------------------------------------
 // Ações globais (delegação de eventos via data-action)
 // ---------------------------------------------------------------------
+// ---------------------------------------------------------------------
+// Lembretes no WhatsApp (quadro em "Meu perfil" e aviso no início)
+//   membros/{uid}.whatsLembretes = true: a pessoa aceitou receber, pelo
+//   número do Escala Sim, o lembrete da escala 2 dias antes.
+// ---------------------------------------------------------------------
+function whatsBoxHTML() {
+  const p = state.profile || {};
+  const on = p.whatsLembretes === true;
+  const tel = String(p.phone || "").replace(/\D/g, "").length >= 10;
+  return `
+    <p class="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">💬 Lembretes no WhatsApp</p>
+    <p class="mt-2 flex items-center gap-2 text-sm font-semibold"><span class="h-2 w-2 rounded-full ${on ? "bg-emerald-500" : "bg-slate-400"}"></span>${on ? "Ativados" : "Desativados"}</p>
+    <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">${on
+      ? `Você recebe o lembrete de cada escala <b>2 dias antes</b> no WhatsApp ${tel ? `<b>${esc(formatPhone(p.phone))}</b>` : ""}, pelo número do Escala Sim.`
+      : "Receba o lembrete de cada escala 2 dias antes, no seu WhatsApp, pelo número do Escala Sim."}</p>
+    ${!tel ? `<p class="mt-2 rounded-xl bg-amber-50 p-2.5 text-xs font-semibold text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">Preencha o telefone (WhatsApp) ao lado e toque em Salvar meus dados.</p>` : ""}
+    ${on ? `<button data-action="whats-off" class="${UI.secondary} mt-3 w-full">Desativar</button>`
+      : `<button data-action="whats-on" class="${UI.primary} mt-3 w-full" ${tel ? "" : "disabled"}>💬 Ativar lembretes no WhatsApp</button>`}`;
+}
+function refreshWhatsUI() {
+  const box = document.querySelector("[data-whats-box]");
+  if (box && whatsLiberado()) box.innerHTML = whatsBoxHTML();
+  const nudge = document.querySelector("[data-whats-nudge]");
+  if (nudge) {
+    const p = state.profile || {};
+    const show = whatsLiberado() && p.whatsLembretes === undefined && String(p.phone || "").replace(/\D/g, "").length >= 10 && !localStorage.getItem(`whatsNudge:${myId()}`);
+    nudge.innerHTML = !show ? "" : `
+      <div class="mb-4 flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-100">
+        <span class="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-emerald-600 text-lg text-white">💬</span>
+        <span class="min-w-0 flex-1 text-sm"><b>Lembrete da escala no WhatsApp</b><span class="block text-xs opacity-80">Receba 2 dias antes, no ${esc(formatPhone(p.phone))}.</span></span>
+        <button data-action="whats-on" class="${UI.primary} shrink-0 px-3 py-2 text-xs">Ativar</button>
+        <button data-action="whats-nudge-dismiss" class="shrink-0 rounded-lg p-1 text-emerald-700/70 hover:bg-emerald-100 dark:text-emerald-200/70 dark:hover:bg-emerald-500/20" aria-label="Dispensar">${icon("x", "h-4 w-4")}</button>
+      </div>`;
+  }
+}
+async function setWhatsLembretes(on, btn) {
+  if (on && String(state.profile?.phone || "").replace(/\D/g, "").length < 10) return toast("Preencha seu telefone (WhatsApp) em Meu perfil primeiro.", "warning");
+  try {
+    await withBusy(btn, () => updateDoc(igDoc("membros", myId()), { whatsLembretes: on, whatsLembretesEm: serverTimestamp(), updatedAt: serverTimestamp() }));
+    state.profile = { ...state.profile, whatsLembretes: on };
+    refreshWhatsUI();
+    toast(on ? "Pronto! Você vai receber o lembrete 2 dias antes de cada escala. 💬" : "Lembretes no WhatsApp desativados.");
+  } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
+}
+
 // ---------------------------------------------------------------------
 // Notificações push (quadro em "Meu perfil" e aviso no início)
 // ---------------------------------------------------------------------
@@ -5093,8 +5146,6 @@ routes.audio = {
       <h2 class="mb-3 text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">👥 Equipe do áudio <span class="font-semibold normal-case tracking-normal">(${team.length})</span></h2>
       <ul class="space-y-2">
         ${team.map((u) => {
-          const canKey = leader || u.id === myId();
-          const key = state.audioPrivate[u.id]?.callmebotKey;
           return `
           <li class="flex items-center gap-3 rounded-xl bg-slate-50 p-2.5 dark:bg-slate-800/60">
             ${avatar(u)}
@@ -5103,11 +5154,10 @@ routes.audio = {
               <p class="flex flex-wrap gap-x-3 text-[11px] text-slate-500">
                 ${u.phone ? `<span>📱 ${esc(formatPhone(u.phone))}</span>` : `<span class="italic">sem telefone</span>`}
                 ${u.email ? `<span class="truncate">✉️ ${esc(u.email)}</span>` : ""}
-                ${canKey ? (key ? `<span class="font-semibold text-fuchsia-600 dark:text-fuchsia-300">🤖 WhatsApp automático</span>` : `<span class="text-slate-400">sem WhatsApp automático</span>`) : ""}
+                ${whatsLiberado() && (leader || u.id === myId()) ? (u.whatsLembretes === true ? `<span class="font-semibold text-emerald-600 dark:text-emerald-400">💬 lembrete no WhatsApp</span>` : `<span class="text-slate-400">sem lembrete no WhatsApp</span>`) : ""}
               </p>
             </div>
             ${u.phone && u.id !== myId() ? `<a href="${waLink(u.phone)}" target="_blank" rel="noopener" class="${UI.iconBtn} h-8 w-8 text-emerald-600" title="WhatsApp" aria-label="WhatsApp">${icon("phone", "h-4 w-4")}</a>` : ""}
-            ${canKey ? `<button data-action="audio-callmebot" data-uid="${u.id}" class="${UI.iconBtn} h-8 w-8" title="WhatsApp automático (CallMeBot)" aria-label="WhatsApp automático">${icon("edit", "h-4 w-4")}</button>` : ""}
           </li>`;
         }).join("")}
       </ul>
@@ -5327,43 +5377,6 @@ function audioResumoGrupo() {
   window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`, "_blank", "noopener");
 }
 
-function openAudioCallmebot(uid) {
-  const u = userById(uid);
-  if (!u || !(isAudioLeader() || uid === myId())) return;
-  const key = state.audioPrivate[uid]?.callmebotKey || "";
-  const m = openModal({
-    title: "WhatsApp automático",
-    body: `
-      <p class="text-sm text-slate-600 dark:text-slate-300">Com a chave do <b>CallMeBot</b>, ${uid === myId() ? "você recebe" : `<b>${esc(u.name)}</b> recebe`} os lembretes do áudio direto no WhatsApp, sem ninguém precisar tocar em enviar.</p>
-      ${!u.phone ? `<p class="mt-3 rounded-xl bg-amber-50 p-3 text-xs font-semibold text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">⚠ ${uid === myId() ? "Seu cadastro" : "O cadastro"} está sem telefone. Cadastre o telefone em ${uid === myId() ? "Meu perfil" : "Membros"} para o WhatsApp automático funcionar.</p>` : ""}
-      <label class="${UI.label} mt-4">Chave CallMeBot (apikey)</label>
-      <input data-key value="${esc(key)}" placeholder="Ex.: 123456" class="${UI.input}" autocomplete="off">
-      <details class="mt-3 rounded-xl bg-slate-50 p-3 text-xs dark:bg-slate-800/60">
-        <summary class="cursor-pointer font-semibold">Como conseguir a chave?</summary>
-        <ol class="mt-2 list-decimal space-y-1 pl-4 text-slate-600 dark:text-slate-300">
-          <li>Abrir <a href="https://www.callmebot.com/blog/free-api-whatsapp-messages/" target="_blank" rel="noopener" class="font-semibold text-brand-600 underline">callmebot.com</a> e salvar nos contatos o número do CallMeBot indicado lá.</li>
-          <li>Mandar pelo WhatsApp para esse número: <code class="rounded bg-white px-1 dark:bg-slate-900">I allow callmebot to send me messages</code></li>
-          <li>O bot responde com a chave (apikey). É só colar aqui.</li>
-        </ol>
-      </details>`,
-    footer: `${key ? `<button data-clear class="${UI.danger} mr-auto">Remover</button>` : ""}<button data-cancel class="${UI.secondary}">Cancelar</button><button data-save class="${UI.primary}">Salvar</button>`
-  });
-  const ref = igDoc("audioPrivate", uid);
-  $("[data-cancel]", m.el).addEventListener("click", m.close);
-  $("[data-clear]", m.el)?.addEventListener("click", async () => {
-    try { await deleteDoc(ref); m.close(); toast("WhatsApp automático removido."); } catch (err) { toast(firebaseErrorMessage(err), "error"); }
-  });
-  $("[data-save]", m.el).addEventListener("click", async (ev) => {
-    const v = $("[data-key]", m.el).value.trim();
-    if (!v) return toast("Cole a chave ou toque em Remover.", "warning");
-    if (!/^[A-Za-z0-9_-]{3,64}$/.test(v)) return toast("Chave inválida.", "warning");
-    try {
-      await withBusy(ev.currentTarget, () => setDoc(ref, { callmebotKey: v, updatedAt: serverTimestamp() }));
-      m.close(); toast("WhatsApp automático ativado! 🤖");
-    } catch (err) { toast(firebaseErrorMessage(err), "error"); }
-  });
-}
-
 function openAudioConfig() {
   if (!isAudioLeader()) return;
   const c = audioCfg();
@@ -5378,13 +5391,13 @@ function openAudioConfig() {
     body: `
       <form class="space-y-4" novalidate>
         <div class="grid gap-2 sm:grid-cols-2">
-          ${chk("whatsappAtivo", "💬 WhatsApp", c.whatsappAtivo, "Aviso manual (abre o WhatsApp com a mensagem) e automático pelo CallMeBot.")}
+          ${chk("whatsappAtivo", "💬 WhatsApp", c.whatsappAtivo, "Aviso manual (abre o WhatsApp com a mensagem) e automático 2 dias antes, para quem ligou em Meu perfil.")}
           ${chk("emailAtivo", "✉️ E-mail", c.emailAtivo, "Aviso manual e automático (Gmail).")}
           ${chk("pushAtivo", "📱 Notificação no celular", c.pushAtivo, "Lembrete pelo app para quem ativou as notificações.")}
           ${chk("automaticoAtivo", "🤖 Envio automático", c.automaticoAtivo, "Todo dia às 9h, para quem está escalado.")}
         </div>
         <div class="grid gap-3 sm:grid-cols-2">
-          <div><label class="${UI.label}">Lembretes automáticos (dias antes)</label><input name="lembretesDias" value="${esc((c.lembretesDias || []).join(", "))}" placeholder="7, 3" class="${UI.input}"></div>
+          <div><label class="${UI.label}">E-mail e celular: dias antes</label><input name="lembretesDias" value="${esc((c.lembretesDias || []).join(", "))}" placeholder="7, 3" class="${UI.input}"></div>
           <div><label class="${UI.label}">Lista de avisos manuais: próximos</label>
             <select name="antecedenciaDias" class="${UI.input}">${[[1, "1 dia"], [2, "2 dias"], [3, "3 dias"], [7, "1 semana"], [14, "2 semanas"]].map(([v, l]) => `<option value="${v}" ${Number(c.antecedenciaDias) === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         </div>
@@ -5540,7 +5553,7 @@ async function openAudioImport() {
           <div class="grid items-center gap-2 rounded-xl bg-slate-50 p-2.5 dark:bg-slate-800/60 sm:grid-cols-2">
             <div class="min-w-0">
               <p class="truncate text-sm font-semibold">${esc(r.name)} <span class="text-xs font-normal text-slate-500">· ${r.count} escala${r.count === 1 ? "" : "s"}</span></p>
-              <p class="truncate text-[11px] text-slate-500">${r.member ? [r.member.telefone && "📱 " + esc(formatPhone(r.member.telefone)), r.member.email && "✉️ " + esc(r.member.email), r.member.callmebotKey && "🤖 CallMeBot"].filter(Boolean).join(" · ") || "integrante sem contato" : "só no histórico (não é mais integrante)"}</p>
+              <p class="truncate text-[11px] text-slate-500">${r.member ? [r.member.telefone && "📱 " + esc(formatPhone(r.member.telefone)), r.member.email && "✉️ " + esc(r.member.email)].filter(Boolean).join(" · ") || "integrante sem contato" : "só no histórico (não é mais integrante)"}</p>
             </div>
             <select data-map="${i}" class="${UI.input}">${userOpts(suggest(r))}</select>
           </div>`).join("")}
@@ -5548,7 +5561,6 @@ async function openAudioImport() {
       <div class="mt-4 space-y-2 text-sm">
         <label class="flex items-center gap-2"><input type="checkbox" data-opt="fn" checked class="h-4 w-4 accent-brand-600"> Incluir a função <b>Áudio</b> no cadastro de quem for ligado</label>
         <label class="flex items-center gap-2"><input type="checkbox" data-opt="phone" checked class="h-4 w-4 accent-brand-600"> Completar o telefone de quem estiver sem, com o do sistema antigo</label>
-        <label class="flex items-center gap-2"><input type="checkbox" data-opt="key" checked class="h-4 w-4 accent-brand-600"> Trazer as chaves do WhatsApp automático (CallMeBot)</label>
       </div>`,
     footer: `<button data-cancel class="${UI.secondary}">Cancelar</button><button data-go class="${UI.primary}">Importar ${escalas.length} escalas</button>`
   });
@@ -5593,8 +5605,6 @@ async function openAudioImport() {
           if (opt("fn") && !hasAudio(u)) upd.functions = [...new Set([...(u.functions || []), AUDIO_FN])];
           if (opt("phone") && !u.phone && r.member?.telefone) upd.phone = String(r.member.telefone).trim();
           if (Object.keys(upd).length) ops.push((b) => b.update(igDoc("membros", uid), { ...upd, updatedAt: serverTimestamp() }));
-          const key = String(r.member?.callmebotKey || "").trim();
-          if (opt("key") && key) ops.push((b) => b.set(igDoc("audioPrivate", uid), { callmebotKey: key, updatedAt: serverTimestamp() }));
         }
         const cfgOld = config.find((c) => c.id === "notificacoes") || {};
         const keep = ["whatsappAtivo", "emailAtivo", "automaticoAtivo", "lembretesDias", "antecedenciaDias", "emailsCopia", "assunto", "mensagem", "emailjsServiceId", "emailjsTemplateId", "emailjsPublicKey"];
@@ -5677,7 +5687,6 @@ const actions = {
   "audio-email": (d) => { const e = state.audio.find((x) => x.id === d.id); if (e && isAudioLeader()) audioNotifyEmail(e); },
   "audio-resumo": () => isAudioLeader() && audioResumoGrupo(),
   "audio-config": () => openAudioConfig(),
-  "audio-callmebot": (d) => openAudioCallmebot(d.uid),
   "audio-import": () => openAudioImport(),
 
   "new-schedule": () => can.createSchedule() ? openScheduleForm() : toast("Sem permissão.", "error"),
@@ -5846,6 +5855,9 @@ const actions = {
   },
   "mudanca-ver": () => openMudanca(),
   "instalar-app": () => openInstalar(),
+  "whats-on": (d, btn) => setWhatsLembretes(true, btn),
+  "whats-off": (d, btn) => setWhatsLembretes(false, btn),
+  "whats-nudge-dismiss": () => { localStorage.setItem(`whatsNudge:${myId()}`, "1"); refreshWhatsUI(); },
   "assinatura-nova": (d) => openAssinar(d.limite),
   "assinatura-faixa": () => openTrocarFaixa(),
   "assinatura-mudar": (d, btn) => mudarFaixa(d.limite, btn),

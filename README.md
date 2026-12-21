@@ -47,7 +47,7 @@ ministerio_louvor/
 | `pushTokens` | token do aparelho | `uid`, `url` (endereço do app), `device`, `updatedAt`: aparelhos que recebem notificações. Cada pessoa só grava, lê e apaga os próprios. |
 | `audioSchedules` | auto | Escala do ministério de áudio (aba Áudio). Veja `AUDIO.md`. |
 | `audioConfig` | `notificacoes` | Configuração dos avisos do áudio (e-mail, WhatsApp, celular). |
-| `audioPrivate` | uid | Chave do CallMeBot (WhatsApp automático) de cada pessoa. |
+| `audioPrivate` | uid | Antigo: chave do CallMeBot (não é mais usada). |
 | `meta` | `bootstrap` | `adminUid`, `createdAt`: criado **uma única vez**, junto com o primeiro usuário (Admin) |
 
 > Datas são salvas como string `YYYY-MM-DD` para evitar problemas de fuso horário e permitir ordenação/consulta lexicográfica.
@@ -91,7 +91,7 @@ No primeiro login/cadastro, o app executa uma **transação**: se `meta/bootstra
 - **Metrônomo:** Web Audio API (agendamento preciso + Web Worker), pulso visual, ±1/±5, Tap tempo, 4/4, 3/4 e 6/8, volume, mantém a tela acesa (Wake Lock) e mini-player flutuante enquanto toca.
 - **Membros:** WhatsApp em 1 toque, funções múltiplas, Admin cria contas, define perfis, desativa ou exclui. A exclusão apaga o cadastro (com o e-mail), as indisponibilidades e retira o membro das escalas futuras; se ele voltar, pode se cadastrar de novo com o mesmo e-mail.
 - **Relatórios:** **ranking de escalas dos membros** (Admin: total, funções, última escala, próximas e dias indisponíveis; ordenação mais/menos escalados), músicas mais tocadas, última execução, filtro por período e ministro, músicas não tocadas, histórico.
-- **Áudio:** aba do ministério de áudio, visível só para quem tem a função **Áudio**. Calendário colorido, confirmação de presença, avisos por WhatsApp/e-mail, resumo para o grupo e lembretes automáticos (e-mail, WhatsApp pelo CallMeBot e celular). Detalhes em **[AUDIO.md](AUDIO.md)**.
+- **Áudio:** aba do ministério de áudio, visível só para quem tem a função **Áudio**. Calendário colorido, confirmação de presença, avisos por WhatsApp/e-mail, resumo para o grupo e lembretes automáticos (e-mail, celular e WhatsApp). Detalhes em **[AUDIO.md](AUDIO.md)**.
 - **Notificações no celular:** mensagens do chat para os membros escalados e lembretes **7, 3 e 1 dia** antes da escala (todo dia às 9h). Cada membro ativa em *Meu perfil → Notificações* (no iPhone, depois de *Adicionar à Tela de Início*). Configuração em **[NOTIFICACOES.md](NOTIFICACOES.md)** (requer Plano Blaze).
 - **Modo demonstração:** botão *Conhecer o app* na tela de login. A pessoa escolhe entrar como Admin, Ministro ou Membro e explora o sistema com uma equipe, músicas, escalas, agenda e chat **fictícios** (datas sempre calculadas a partir de hoje). Tudo fica só naquela aba do navegador: nada é gravado no Firebase. Uma faixa no topo permite trocar de perfil, recomeçar e sair. Link direto: `https://<usuario>.github.io/<repositorio>/?demo=admin` (ou `ministro`, `user`).
 - **Modo claro/escuro**, toasts de feedback e layout com bottom nav (mobile) e sidebar (desktop).

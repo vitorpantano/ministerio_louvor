@@ -23,7 +23,7 @@ Para colocar ou tirar alguém da equipe do áudio, marque ou desmarque a funçã
 - Avisos manuais: WhatsApp (abre a conversa com a mensagem pronta) e e-mail (EmailJS, se configurado; senão abre o app de e-mail), com ✓ de "já avisado".
 - 📋 Resumo dos próximos 30 dias para o grupo do WhatsApp.
 - Configuração: canais, e-mails em cópia, assunto, mensagem com {nome} {data} {diaSemana} {tipo} {titulo} {link}, link, EmailJS e dias dos lembretes automáticos.
-- **Lembretes automáticos** todo dia às 9h17 (horário de Brasília), por e-mail (Gmail), WhatsApp (CallMeBot) e agora também **notificação no celular**.
+- **Lembretes automáticos** todo dia às 9h17 (horário de Brasília), por e-mail, notificação no celular e **WhatsApp** (API oficial, só 2 dias antes e só para quem ligou em Meu perfil; veja [NOTIFICACOES.md](NOTIFICACOES.md#whatsapp)).
 
 Novidades: aviso de "⚠ indisponível" quando o responsável marcou indisponibilidade na data, cartão "Sua próxima escala no áudio", lembrete no Início e selo no menu com as escalas a confirmar.
 
@@ -33,7 +33,7 @@ Novidades: aviso de "⚠ indisponível" quando o responsável marcou indisponibi
 |---|---|
 | `audioSchedules` | Uma escala por documento: `date`, `tipo`, `titulo`, `responsavelId` (membro do app, ou vazio), `responsavel` (nome ou `VAGO`), `confirmado`, `avisadoWhatsEm`, `avisadoEmailEm`, marcas dos lembretes automáticos (`autoEmail7d`, `autoWhats7d`, `autoPush7d`...). |
 | `audioConfig/notificacoes` | Configuração dos avisos. |
-| `audioPrivate/{uid}` | Chave do CallMeBot de cada pessoa (só a pessoa e a liderança do áudio veem). |
+| `audioPrivate/{uid}` | Antigo: chave do CallMeBot (não é mais usada). |
 
 ## Como publicar (uma vez)
 
@@ -59,7 +59,7 @@ Depois de testar na versão de teste e dizer "pode publicar":
    npx firebase-tools deploy --only functions,firestore:rules
    ```
    No fim devem aparecer também `lembretesAudio` e `lembretesAudioAgora`.
-3. **Importar a escala antiga.** No app, um Admin **com a função Áudio** abre a aba **Áudio** e toca em **Importar**. Ligue cada nome do sistema antigo a um membro do app (quem não for ligado fica só com o nome no histórico) e confirme. A importação traz escalas, confirmações, telefones que faltarem, chaves do CallMeBot e a configuração de avisos. Pode ser repetida sem duplicar.
+3. **Importar a escala antiga.** No app, um Admin **com a função Áudio** abre a aba **Áudio** e toca em **Importar**. Ligue cada nome do sistema antigo a um membro do app (quem não for ligado fica só com o nome no histórico) e confirme. A importação traz escalas, confirmações, telefones que faltarem e a configuração de avisos. Pode ser repetida sem duplicar.
 4. **Desligar o site antigo**, para ninguém receber lembrete em dobro:
    - no GitHub, repositório `escala-audio` → **Actions** → *notificacoes* → **⋯** → **Disable workflow**;
    - depois de conferir que está tudo certo no app, troque as regras do banco antigo (projeto `escala-audio-bola-de-neve` → Firestore → Regras) para bloquear tudo, porque hoje ele está aberto para qualquer pessoa:
