@@ -460,11 +460,11 @@ service cloud.firestore {
 
       // ---- Ministérios da igreja (versão 2.0)
       // membros/{uid}.ministerios: de quais participa (sem o campo = só Louvor, como antes)
-      // membros/{uid}.lidera: de quais é líder (só o Admin muda). Ministro = líder do Louvor.
+      // membros/{uid}.lidera: de quais é líder (só o Admin muda), Louvor incluído.
       function meusMinisterios() { return meIg().get('ministerios', ['louvor']); }
       function participa(mid) { return isMemberIg() && mid in meusMinisterios(); }
       function lideraMin(mid) { return isMemberIg() && mid in meIg().get('lidera', []); }
-      function isLiderMin(mid) { return isAdminIg() || lideraMin(mid) || (mid == 'louvor' && isMinistroIg()); }
+      function isLiderMin(mid) { return isAdminIg() || lideraMin(mid); }
       // Louvor (escalas completas, repertório, chat): Admin ou quem participa do Louvor
       function isLouvorIg() { return isAdminIg() || participa('louvor'); }
       // Lidera algum ministério: lê as escalas de todos só para o app avisar conflitos de horário
@@ -611,12 +611,13 @@ service cloud.firestore {
       // ---- Escalas
       match /schedules/{scheduleId} {
         allow read: if isLouvorIg() || lideraAlgum();
-        allow create: if isAdminOrMinistroIg() && canWrite()
+        allow create: if (isAdminOrMinistroIg() || lideraMin('louvor')) && canWrite()
           && request.resource.data.createdBy == request.auth.uid
           && request.resource.data.title is string
           && request.resource.data.date is string;
         allow update: if canWrite() && (
           isAdminIg()
+          || (lideraMin('louvor') && request.resource.data.createdBy == resource.data.createdBy)
           || (isMinistroIg()
               && resource.data.createdBy == request.auth.uid
               && request.resource.data.createdBy == resource.data.createdBy)
@@ -627,7 +628,7 @@ service cloud.firestore {
           || (isMemberIg() && onlyMyConfirmationChanged()
               && request.auth.uid in resource.data.get('participantIds', []))
         );
-        allow delete: if canWrite() && (isAdminIg()
+        allow delete: if canWrite() && (isAdminIg() || lideraMin('louvor')
           || (isMinistroIg() && resource.data.createdBy == request.auth.uid));
 
         function igSchedulePath() {

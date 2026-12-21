@@ -7,8 +7,9 @@ Plano técnico da atualização grande (versão **2.0.0**). Decisões do dono:
 - O **Louvor** continua com a escala completa (músicas, chat, confirmação, repertório,
   metrônomo, relatórios). Os outros ministérios têm uma escala mais simples: **várias pessoas
   por culto**, cada uma com uma função opcional.
-- Cada ministério tem **líderes**, que montam a escala dele. O **Ministro** continua sendo o
-  líder do Louvor. O **Admin** vê e edita tudo.
+- Cada ministério tem **líderes**, escolhidos pelo Admin, que montam a escala dele (Louvor
+  incluído, desde a 2.0.1). O **Ministro** não é líder: continua montando as escalas do Louvor
+  como antes. O **Admin** vê e edita tudo.
 - Cada pessoa diz no cadastro (e em Meu perfil) de quais ministérios participa e **só vê as
   escalas desses ministérios**.
 - **Planos:** faixas maiores para igrejas grandes (valores a definir).
@@ -46,7 +47,8 @@ igrejas/{ig}                               (a conta: agora é a Igreja)
 | Quem | Louvor | Outro ministério M | Agenda e indisponibilidade |
 |---|---|---|---|
 | Admin | tudo | tudo | tudo |
-| Ministro | líder (como hoje) | vê só se participa de M; edita se for líder de M | vê |
+| Ministro | monta escalas (edita as que criou); não gerencia pendências nem Configurar | vê só se participa de M; edita se for líder de M | vê |
+| Líder do Louvor | monta e edita todas as escalas, pendências e Configurar | vê só se participa de M | vê |
 | Líder de M | vê só se participa do Louvor | monta a escala, equipe e avisos de M | vê |
 | Membro | vê só se participa do Louvor | vê só se participa de M; confirma a própria presença | vê |
 

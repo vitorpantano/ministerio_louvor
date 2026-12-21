@@ -11,6 +11,12 @@ A versão aparece no app em **Meu perfil** (toque para ver as novidades) e na te
 Ao publicar, suba `APP_VERSAO` e acrescente a novidade no topo de `NOVIDADES` (em `dev/app.js`)
 e aqui. Na versão de teste a versão aparece com `-dev` (ex.: `v1.3.0-dev`).
 
+## [2.0.1] - 2026-12-21
+### Alterado
+- O Louvor tem líderes escolhidos pelo Admin, como os outros ministérios. O perfil Ministro
+  deixa de ser líder (não gerencia pendências nem Configurar do Louvor), mas continua montando
+  as escalas do Louvor como antes. O líder do Louvor monta e edita todas as escalas do Louvor.
+
 ## [2.0.0] - 2026-12-21
 ### Adicionado
 - Vários ministérios por igreja (a conta passa a ser a **igreja**). Menu **Ministérios** com
@@ -18,7 +24,7 @@ e aqui. Na versão de teste a versão aparece com `-dev` (ex.: `v1.3.0-dev`).
   confirmação de presença, equipe, resumo para o grupo e avisos.
 - No cadastro e em Meu perfil a pessoa escolhe de quais ministérios participa e só vê as
   escalas deles. O Admin vê tudo; o Ministro, o Louvor e os ministérios de que participa.
-- Líderes por ministério, escolhidos pelo Admin (o Ministro é o líder do Louvor).
+- Líderes por ministério, escolhidos pelo Admin.
 - Quem cadastra a igreja escolhe os ministérios que ela tem.
 - Lista de pendências em cada ministério, com checkbox de concluída. Admin, Ministro (no Louvor)
   e o líder do ministério cadastram e gerenciam; os demais membros só visualizam.
