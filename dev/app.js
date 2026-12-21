@@ -1174,6 +1174,52 @@ const linkTermos = (cls = "font-semibold text-brand-600 hover:underline dark:tex
 const linkPrivacidade = (cls = "font-semibold text-brand-600 hover:underline dark:text-brand-400") =>
   `<a href="${PRIVACIDADE_URL}" target="_blank" rel="noopener" class="${cls}">Política de Privacidade</a>`;
 
+// ---------------------------------------------------------------------
+// Versão do app (Versionamento Semântico: MAJOR.MINOR.PATCH)
+//   MAJOR: mudança grande, que muda o jeito de usar
+//   MINOR: novidade (recurso novo)
+//   PATCH: correção ou ajuste pequeno
+// Ao publicar uma novidade: suba a versão aqui, acrescente no topo de
+// NOVIDADES e em CHANGELOG.md.
+// ---------------------------------------------------------------------
+const APP_VERSAO = "1.3.0";
+const versaoTexto = () => `v${APP_VERSAO}${/\/dev\//.test(location.pathname) ? "-dev" : ""}`;
+const NOVIDADES = [
+  { v: "1.3.0", data: "2026-12-21", itens: [
+    "Lembretes no WhatsApp preparados: em breve, quem ativar recebe o lembrete da escala 2 dias antes.",
+    "E-mail e notificação no celular continuam 7, 3 e 1 dia antes."] },
+  { v: "1.2.0", data: "2026-12-21", itens: [
+    "Termos de Uso e Política de Privacidade, com aceite na criação da conta.",
+    "Botão “Como instalar o app” em Meu perfil."] },
+  { v: "1.1.0", data: "2026-12-20", itens: [
+    "Assinatura no cartão de crédito, com troca de faixa a qualquer momento.",
+    "Aviso de pagamento recusado com link para pagar a fatura.",
+    "Excluir ministério (Admin) e excluir a própria conta."] },
+  { v: "1.0.0", data: "2026-12-19", itens: [
+    "Lançamento do Escala Sim: vários ministérios, convite por código ou link e troca de ministério.",
+    "Lembretes da escala também por e-mail.",
+    "Planos por tamanho da equipe, com 15 dias de teste grátis."] },
+  { v: "0.4.0", data: "2026-12-19", itens: ["Cadastrar música nova sem sair da escala e seletor de músicas com busca."] },
+  { v: "0.3.0", data: "2026-12-18", itens: ["Confirmação de presença, visão do mês nas escalas e novo seletor de participantes."] },
+  { v: "0.2.0", data: "2026-12-15", itens: ["Aba Áudio: escala do ministério de áudio no mesmo app."] },
+  { v: "0.1.0", data: "2026-12-14", itens: ["Primeira versão: escalas, repertório, chat da escala e notificações no celular."] }
+];
+function openNovidades() {
+  const fmt = (iso) => iso.split("-").reverse().join("/");
+  const m = openModal({
+    title: "Novidades",
+    body: `
+      <p class="text-sm text-slate-500">Você está usando o Escala Sim <b>${versaoTexto()}</b>.</p>
+      <ol class="mt-4 space-y-4">${NOVIDADES.map((n, i) => `
+        <li class="rounded-xl ${i === 0 ? "bg-brand-50 dark:bg-brand-500/10" : "bg-slate-50 dark:bg-slate-800/60"} p-3">
+          <p class="flex items-center justify-between gap-2"><b class="text-sm text-slate-900 dark:text-white">v${n.v}${i === 0 ? ` <span class="ml-1 rounded-full bg-brand-600 px-2 py-0.5 text-[10px] font-bold text-white">atual</span>` : ""}</b><span class="text-xs text-slate-500">${fmt(n.data)}</span></p>
+          <ul class="mt-1.5 list-disc space-y-0.5 pl-4 text-xs text-slate-600 dark:text-slate-300">${n.itens.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
+        </li>`).join("")}</ol>`,
+    footer: `<button data-cancel class="${UI.primary}">Fechar</button>`
+  });
+  $("[data-cancel]", m.el).addEventListener("click", m.close);
+}
+
 function renderLogin(mode = "login") {
   const isLogin = mode === "login";
   $("#app").innerHTML = authLayout(`
@@ -1210,7 +1256,7 @@ function renderLogin(mode = "login") {
       <button type="button" data-demo class="${UI.secondary} w-full py-3">👀 Conhecer o app (demonstração)</button>
       <p class="mt-2 text-xs text-slate-500">Explore com dados fictícios, sem criar conta.</p>
     </div>
-    <p class="mt-5 text-center text-xs text-slate-400">${linkTermos("hover:underline")} · ${linkPrivacidade("hover:underline")}</p>`);
+    <p class="mt-5 text-center text-xs text-slate-400">${linkTermos("hover:underline")} · ${linkPrivacidade("hover:underline")} · ${versaoTexto()}</p>`);
   $("[data-demo]")?.addEventListener("click", openDemoPicker);
 
   $$("[data-mode]").forEach((b) => b.addEventListener("click", () => renderLogin(b.dataset.mode)));
@@ -4733,6 +4779,7 @@ routes.perfil = {
             <button data-action="logout" class="${UI.danger} w-full">${icon("logout", "h-4 w-4")} Sair</button>
             <button data-action="excluir-conta" class="mt-1 w-full text-center text-xs font-semibold text-slate-400 hover:text-rose-600 hover:underline">Excluir minha conta</button>
             <p class="pt-1 text-center text-xs text-slate-400">${linkTermos("hover:underline")} · ${linkPrivacidade("hover:underline")}</p>
+            <button data-action="novidades" class="w-full text-center text-xs text-slate-400 hover:text-brand-600 hover:underline">Escala Sim ${versaoTexto()} · Novidades</button>
           </div>
           <div data-push-box class="mt-5 border-t border-slate-100 pt-4 text-left dark:border-slate-800"></div>
           <div data-whats-box class="${whatsLiberado() ? "mt-4 border-t border-slate-100 pt-4 text-left dark:border-slate-800" : "hidden"}">${whatsBoxHTML()}</div>
@@ -5855,6 +5902,7 @@ const actions = {
   },
   "mudanca-ver": () => openMudanca(),
   "instalar-app": () => openInstalar(),
+  "novidades": () => openNovidades(),
   "whats-on": (d, btn) => setWhatsLembretes(true, btn),
   "whats-off": (d, btn) => setWhatsLembretes(false, btn),
   "whats-nudge-dismiss": () => { localStorage.setItem(`whatsNudge:${myId()}`, "1"); refreshWhatsUI(); },

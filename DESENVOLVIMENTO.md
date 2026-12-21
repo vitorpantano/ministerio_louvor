@@ -26,6 +26,12 @@ A versão de teste:
 - `python3 ferramentas/dev.py publicar`: copia `app.js`, `styles.css`, `metronome.js`, `push.js`, `index.html` (sem o bloco `DEV:INICIO…DEV:FIM`), `demo/` e `assets/` para a versão oficial.
 - `python3 ferramentas/dev.py atualizar`: recria `dev/` a partir da versão oficial (por exemplo, para descartar um teste).
 
+## Versão do app
+
+O app usa Versionamento Semântico (`MAJOR.MINOR.PATCH`). Antes de publicar uma novidade, suba
+`APP_VERSAO` e acrescente a mudança no topo de `NOVIDADES` (em `dev/app.js`) e no
+[CHANGELOG.md](CHANGELOG.md). Na versão de teste a versão aparece com `-dev`.
+
 ## O que a versão de teste **não** cobre
 
 Ela não usa o Firebase, então não testa:
