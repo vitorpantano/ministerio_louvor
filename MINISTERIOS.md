@@ -99,8 +99,18 @@ Script: `ferramentas/migrar_ministerios.js` (roda no Cloud Shell, com simulaçã
 
 ## 6. Planos
 
-Faixas maiores para igrejas grandes (valores a definir com o dono), no app, nas functions do
-Asaas (`FAIXAS_PAGAS`), no site e nos Termos.
+| Usuários ativos | Valor mensal |
+|---|---|
+| até 5 | grátis |
+| 6 a 15 | R$ 9,90 |
+| 16 a 25 | R$ 19,90 |
+| 26 a 50 | R$ 29,90 |
+| 51 a 100 | R$ 39,90 |
+| 101 ou mais | R$ 49,90 |
+
+No app (`FAIXAS`), nas functions do Asaas (`FAIXAS_PAGAS`), no site e nos Termos. Assinaturas
+que já existem no Asaas mantêm o valor até o Admin trocar de faixa. Os Termos prometem aviso de
+30 dias antes de qualquer aumento: quem tem mais de 25 usuários e já paga precisa ser avisado.
 
 ## 7. Fases
 
@@ -112,3 +122,18 @@ Asaas (`FAIXAS_PAGAS`), no site e nos Termos.
 6. Demonstração (igreja com 4 ministérios), verificação completa e publicação.
 
 **Ordem de publicação:** regras → functions → migração da BDN → app oficial → site.
+
+## 8. Publicação (checklist)
+
+Tudo já está na versão de teste (`dev/`). No dia, só depois do "pode publicar":
+
+1. **Regras** (Cloud Shell): `cd ~/ministerio_louvor && git pull && npx firebase-tools deploy --only firestore:rules`
+2. **Functions**: `npx firebase-tools deploy --only functions`
+3. **Migração da BDN**: `cd functions && npm install && node ../ferramentas/migrar_ministerios.js`
+   (simulação: conferir quem vai para o Áudio e quem vira líder) e depois o mesmo com `--confirmar`.
+4. **App oficial**: `python3 ferramentas/dev.py publicar` (checagem dos ícones e das rotas antes e depois).
+5. **Site**: preços e textos dos ministérios (index e Termos), versão do site no rodapé.
+
+Entre o passo 3 e o 4, quem ficou só no Áudio perde a leitura do repertório no app antigo:
+por isso o app é publicado logo depois da migração.
+
