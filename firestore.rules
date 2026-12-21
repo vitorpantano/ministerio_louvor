@@ -62,11 +62,15 @@ service cloud.firestore {
     }
 
     // Cadastro novo exige aniversário (YYYY-MM-DD) e ao menos uma função
+    // (instrumento do louvor) ou um ministério (versão 2.0: vários ministérios)
     function validNewProfile() {
       return request.resource.data.birthday is string
         && request.resource.data.birthday.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && request.resource.data.functions is list
-        && request.resource.data.functions.size() > 0;
+        && request.resource.data.get('ministerios', []) is list
+        && request.resource.data.get('ministerios', []).size() <= 30
+        && (request.resource.data.functions.size() > 0 || request.resource.data.get('ministerios', []).size() > 0)
+        && !('lidera' in request.resource.data);
     }
 
     // Campos que qualquer membro pode alterar numa escala (músicas e roteiro)
@@ -448,6 +452,16 @@ service cloud.firestore {
       function isMinistroIg() { return isMemberIg() && meIg().role == 'ministro'; }
       function isAdminOrMinistroIg() { return isAdminIg() || isMinistroIg(); }
 
+      // ---- Ministérios da igreja (versão 2.0)
+      // membros/{uid}.ministerios: de quais participa (sem o campo = só Louvor, como antes)
+      // membros/{uid}.lidera: de quais é líder (só o Admin muda). Ministro = líder do Louvor.
+      function meusMinisterios() { return meIg().get('ministerios', ['louvor']); }
+      function participa(mid) { return isMemberIg() && mid in meusMinisterios(); }
+      function lideraMin(mid) { return isMemberIg() && mid in meIg().get('lidera', []); }
+      function isLiderMin(mid) { return isAdminIg() || lideraMin(mid) || (mid == 'louvor' && isMinistroIg()); }
+      // Louvor (escalas completas, repertório, chat): Admin ou quem participa do Louvor
+      function isLouvorIg() { return isAdminIg() || participa('louvor'); }
+
       // ---- Plano: teste (15 dias, sem limite) -> carência (2 dias) -> grátis (até 5)
       function igData() { return get(igDocPath(ig)).data; }
       function plano() { return igData().get('plano', {}); }
@@ -564,8 +578,10 @@ service cloud.firestore {
             isMemberIg() && canWrite()
             && request.auth.uid == uid
             && !request.resource.data.diff(resource.data).affectedKeys()
-                  .hasAny(['role', 'email', 'active', 'createdAt', 'status',
+                  .hasAny(['role', 'email', 'active', 'createdAt', 'status', 'lidera',
                            'approvedBy', 'approvedByName', 'approvedAt', 'rejectedBy', 'rejectedAt'])
+            && request.resource.data.get('ministerios', []) is list
+            && request.resource.data.get('ministerios', []).size() <= 30
           );
 
         allow delete: if isAdminIg() && request.auth.uid != uid;
@@ -573,7 +589,7 @@ service cloud.firestore {
 
       // ---- Repertório
       match /songs/{songId} {
-        allow read: if isMemberIg();
+        allow read: if isLouvorIg();
         allow create: if isAdminOrMinistroIg() && canWrite()
           && request.resource.data.createdBy == request.auth.uid
           && request.resource.data.title is string
@@ -586,7 +602,7 @@ service cloud.firestore {
 
       // ---- Escalas
       match /schedules/{scheduleId} {
-        allow read: if isMemberIg();
+        allow read: if isLouvorIg();
         allow create: if isAdminOrMinistroIg() && canWrite()
           && request.resource.data.createdBy == request.auth.uid
           && request.resource.data.title is string
@@ -611,7 +627,7 @@ service cloud.firestore {
         }
         function inScheduleIg() {
           return isAdminIg()
-            || (isMemberIg() && request.auth.uid in get(igSchedulePath()).data.get('participantIds', []));
+            || (participa('louvor') && request.auth.uid in get(igSchedulePath()).data.get('participantIds', []));
         }
         match /messages/{messageId} {
           allow read: if inScheduleIg();
@@ -655,7 +671,57 @@ service cloud.firestore {
           || (isMinistroIg() && resource.data.createdBy == request.auth.uid));
       }
 
-      // ---- Ministério de áudio
+      // ---- Ministérios (versão 2.0) e escalas dos ministérios "simples"
+      function validMinisterio(mid) {
+        let d = request.resource.data;
+        return d.nome is string && d.nome.size() > 0 && d.nome.size() <= 40
+          && d.tipo in ['louvor', 'simples'] && ((d.tipo == 'louvor') == (mid == 'louvor'))
+          && d.get('emoji', '') is string && d.get('emoji', '').size() <= 16
+          && d.get('cultos', []) is list && d.get('cultos', []).size() <= 20
+          && d.get('funcoes', []) is list && d.get('funcoes', []).size() <= 40
+          && d.get('avisos', {}) is map
+          && !('enviados' in d);
+      }
+      function validEscalaMin() {
+        let d = request.resource.data;
+        return d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && d.culto is string && d.culto.size() <= 40
+          && d.get('titulo', '') is string && d.get('titulo', '').size() <= 120
+          && d.get('obs', '') is string && d.get('obs', '').size() <= 1000
+          && d.pessoas is list && d.pessoas.size() <= 60
+          && d.pessoaIds is list && d.pessoaIds.size() <= 60;
+      }
+      // A pessoa escalada marca/desmarca só a PRÓPRIA confirmação, com a hora do servidor
+      function soMinhaConfirmacao() {
+        let before = resource.data.get('confirmacoes', {});
+        let after = request.resource.data.get('confirmacoes', {});
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['confirmacoes'])
+          && after.diff(before).affectedKeys().hasOnly([request.auth.uid])
+          && (!(request.auth.uid in after) || after[request.auth.uid] == request.time);
+      }
+      match /ministerios/{mid} {
+        allow read: if isMemberIg() || isPlataforma();
+        allow create: if isAdminIg() && canWrite() && validMinisterio(mid);
+        allow update: if canWrite() && validMinisterio(mid) && (
+          isAdminIg()
+          || (isLiderMin(mid) && request.resource.data.diff(resource.data).affectedKeys()
+                .hasOnly(['avisos', 'cultos', 'funcoes', 'atualizadoEm']))
+        );
+        allow delete: if isAdminIg() && canWrite() && mid != 'louvor';
+
+        match /escalas/{id} {
+          allow read: if isAdminIg() || participa(mid) || lideraMin(mid);
+          allow create: if isLiderMin(mid) && canWrite() && validEscalaMin()
+            && request.resource.data.createdBy == request.auth.uid;
+          allow update: if canWrite() && (
+            (isLiderMin(mid) && validEscalaMin())
+            || (participa(mid) && request.auth.uid in resource.data.get('pessoaIds', []) && soMinhaConfirmacao())
+          );
+          allow delete: if isLiderMin(mid) && canWrite();
+        }
+      }
+
+      // ---- Ministério de áudio (formato antigo, até a migração para ministerios/audio)
       function hasAudioIg() { return isMemberIg() && 'Áudio' in meIg().get('functions', []); }
       function isAudioLeaderIg() { return isAdminIg() || (isMinistroIg() && hasAudioIg()); }
 
