@@ -5397,6 +5397,83 @@ function openMinDay(mid, iso) {
   m.el.addEventListener("click", (ev) => { if (ev.target.closest("[data-action^='min-']")) m.close(); });
 }
 
+// ---- Lista suspensa arredondada no lugar do <select> nativo (que o navegador desenha quadrado).
+// O <select> continua no formulário (escondido): quem lê .value e ouve "change" não muda nada.
+// Se as opções do select mudarem, chame sel._rsSync() para atualizar o texto do botão.
+function roundSelect(sel) {
+  if (!sel || sel._rsSync) return;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.setAttribute("aria-haspopup", "listbox");
+  btn.className = `${sel.className} flex items-center gap-2 text-left`;
+  sel.classList.add("hidden");
+  sel.after(btn);
+  let panel = null;
+  const sync = () => {
+    const o = sel.options[sel.selectedIndex];
+    const vazio = (!o || o.value === "") && !("rsAcao" in sel.dataset);
+    btn.innerHTML = `<span class="min-w-0 flex-1 truncate ${vazio ? "text-slate-400" : ""}">${esc(o ? o.text : "")}</span>
+      <svg viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4 shrink-0 text-slate-400"><path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.17l3.71-3.94a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd"/></svg>`;
+  };
+  const close = () => {
+    if (!panel) return;
+    panel.remove(); panel = null;
+    btn.setAttribute("aria-expanded", "false");
+    document.removeEventListener("pointerdown", fora, true);
+    document.removeEventListener("keydown", tecla, true);
+    window.removeEventListener("resize", close);
+    document.removeEventListener("scroll", rolar, true);
+  };
+  const rolar = (ev) => { if (panel && !panel.contains(ev.target)) close(); };
+  const fora = (ev) => { if (panel && !panel.contains(ev.target) && !btn.contains(ev.target)) close(); };
+  const tecla = (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); close(); btn.focus(); } };
+  const escolher = (i) => {
+    close();
+    if (sel.selectedIndex !== i) { sel.selectedIndex = i; sel.dispatchEvent(new Event("change", { bubbles: true })); }
+    sync(); btn.focus();
+  };
+  btn.addEventListener("click", () => {
+    if (panel) return close();
+    const r = btn.getBoundingClientRect();
+    const larg = Math.max(r.width, 180);
+    const baixo = window.innerHeight - r.bottom;
+    const altura = Math.min(288, Math.max(baixo, r.top) - 16);
+    const paraCima = baixo < 200 && r.top > baixo;
+    panel = document.createElement("div");
+    panel.setAttribute("role", "listbox");
+    panel.className = "thin-scroll fixed z-[60] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl shadow-slate-900/15 animate-fade dark:border-slate-700 dark:bg-slate-800";
+    Object.assign(panel.style, {
+      left: `${Math.min(r.left, window.innerWidth - larg - 8)}px`, width: `${larg}px`, maxHeight: `${altura}px`,
+      ...(paraCima ? { bottom: `${window.innerHeight - r.top + 6}px` } : { top: `${r.bottom + 6}px` })
+    });
+    panel.innerHTML = [...sel.options].map((o, i) => `
+      <button type="button" role="option" data-i="${i}" ${o.disabled ? "disabled" : ""} aria-selected="${i === sel.selectedIndex}"
+        class="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm outline-none transition hover:bg-brand-50 focus-visible:bg-brand-50 disabled:opacity-40 dark:hover:bg-brand-500/10 dark:focus-visible:bg-brand-500/10
+          ${i === sel.selectedIndex ? "font-semibold text-brand-700 dark:text-brand-200" : o.value === "" ? "text-slate-400" : "text-slate-700 dark:text-slate-200"}">
+        <span class="min-w-0 flex-1 truncate">${esc(o.text)}</span>${i === sel.selectedIndex && o.value !== "" ? icon("check", "h-4 w-4 shrink-0") : ""}
+      </button>`).join("");
+    panel.addEventListener("click", (ev) => { const b = ev.target.closest("[data-i]"); if (b && !b.disabled) escolher(Number(b.dataset.i)); });
+    panel.addEventListener("keydown", (ev) => {
+      const itens = [...panel.querySelectorAll("[data-i]:not(:disabled)")];
+      const k = itens.indexOf(document.activeElement);
+      if (ev.key === "ArrowDown" || ev.key === "ArrowUp") { ev.preventDefault(); itens[Math.max(0, Math.min(itens.length - 1, k + (ev.key === "ArrowDown" ? 1 : -1)))]?.focus(); }
+    });
+    document.body.appendChild(panel);
+    btn.setAttribute("aria-expanded", "true");
+    (panel.querySelector('[aria-selected="true"]') || panel.querySelector("[data-i]:not(:disabled)"))?.focus({ preventScroll: true });
+    panel.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+    setTimeout(() => {
+      document.addEventListener("pointerdown", fora, true);
+      document.addEventListener("keydown", tecla, true);
+      window.addEventListener("resize", close);
+      document.addEventListener("scroll", rolar, true);
+    });
+  });
+  sel.addEventListener("change", sync);
+  sel._rsSync = sync;
+  sync();
+}
+
 function openMinForm(mid, existing = null, prefill = {}) {
   const min = minById(mid);
   if (!min || !isLiderMin(mid)) return;
@@ -5419,7 +5496,7 @@ function openMinForm(mid, existing = null, prefill = {}) {
           <label class="${UI.label}">Pessoas escaladas</label>
           <div data-rows class="space-y-2"></div>
           <div class="mt-2 flex flex-wrap items-center gap-2">
-            <select data-add-person class="${UI.input} max-w-xs"><option value="">+ Adicionar pessoa…</option></select>
+            <select data-add-person data-rs-acao class="${UI.input} max-w-xs font-semibold text-brand-700 dark:text-brand-300"><option value="">+ Adicionar pessoa…</option></select>
           </div>
           ${!team.length ? `<p class="mt-1.5 text-xs text-slate-500">Ninguém participa deste ministério ainda. As pessoas marcam o ministério em Meu perfil (ou o Admin, em Membros).</p>` : ""}
         </div>
@@ -5455,8 +5532,11 @@ function openMinForm(mid, existing = null, prefill = {}) {
       return `<option value="${u.id}">${esc(u.name)}${flag}</option>`;
     }).join("")}`;
     $$("[data-rm]", m.el).forEach((b) => b.addEventListener("click", () => { pessoas.splice(Number(b.dataset.rm), 1); draw(); }));
-    $$("[data-fn]", m.el).forEach((s) => s.addEventListener("change", () => { pessoas[Number(s.dataset.fn)].funcao = s.value; }));
+    $$("[data-fn]", m.el).forEach((s) => { s.addEventListener("change", () => { pessoas[Number(s.dataset.fn)].funcao = s.value; }); roundSelect(s); });
+    $("[data-add-person]", m.el)._rsSync?.();
   };
+  roundSelect(form.culto);
+  roundSelect($("[data-add-person]", m.el));
   $("[data-add-person]", m.el).addEventListener("change", (ev) => {
     const u = userById(ev.target.value);
     if (u) { pessoas.push({ uid: u.id, nome: u.name, funcao: "" }); draw(); }
