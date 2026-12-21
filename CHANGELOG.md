@@ -20,6 +20,8 @@ e aqui. Na versão de teste a versão aparece com `-dev` (ex.: `v1.3.0-dev`).
   escalas deles. O Admin vê tudo; o Ministro, o Louvor e os ministérios de que participa.
 - Líderes por ministério, escolhidos pelo Admin (o Ministro é o líder do Louvor).
 - Quem cadastra a igreja escolhe os ministérios que ela tem.
+- Lista de pendências em cada ministério, com checkbox de concluída. Admin, Ministro (no Louvor)
+  e o líder do ministério cadastram e gerenciam; os demais membros só visualizam.
 - Membros: filtro por ministério e ministérios em cada cartão.
 - Lembretes de cada ministério por e-mail e celular (dias configuráveis) e WhatsApp 2 dias antes.
 - Faixas de plano maiores: 26 a 50 (R$ 29,90), 51 a 100 (R$ 39,90) e 101 ou mais (R$ 49,90).

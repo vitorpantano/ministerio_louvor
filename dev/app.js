@@ -118,7 +118,7 @@ const state = {
   currentView: null,
   pendingBlocks: new Set(),
   // Ministérios da igreja (versão 2.0)
-  ministerios: [], minLoaded: false, minListUnsub: null, minEscalas: {}, minEscalasLoaded: {}, minUnsubs: {},
+  ministerios: [], minLoaded: false, minListUnsub: null, minEscalas: {}, minEscalasLoaded: {}, minUnsubs: {}, pendencias: {}, pendUnsubs: {},
   filters: {
     escalas: { scope: "all", when: "week", q: "", ym: todayISOInit().slice(0, 7) },
     repertorio: { q: "", key: "", tag: "" },
@@ -1224,6 +1224,7 @@ const NOVIDADES = [
     "Menu Ministérios: cada um com calendário, escalas com várias pessoas, confirmação de presença e equipe.",
     "Em Meu perfil você marca de quais ministérios participa e vê só as escalas deles.",
     "O Admin escolhe os líderes de cada ministério, que montam as escalas.",
+    "Lista de pendências em cada ministério: a liderança cadastra e marca o que foi feito; a equipe acompanha.",
     "Novas faixas de plano para igrejas maiores: 26 a 50, 51 a 100 e 101 ou mais usuários."] },
   { v: "1.3.0", data: "2026-12-21", itens: [
     "Lembretes no WhatsApp preparados: em breve, quem ativar recebe o lembrete da escala 2 dias antes.",
@@ -3046,7 +3047,8 @@ routes.escalas = {
         <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400">${icon("search", "h-4 w-4")}</span>
         <input data-q type="search" value="${esc(f.q)}" placeholder="Buscar por título, música ou membro…" class="${UI.input} pl-10">
       </div>
-      <div data-list></div>`;
+      <div data-list></div>
+      <div class="mt-6" data-no-print>${pendCardHTML(LOUVOR_ID)}</div>`;
     $$("[data-scope] button", el).forEach((b) => b.addEventListener("click", () => { f.scope = b.dataset.v; this.render(el); }));
     $$("[data-when] button", el).forEach((b) => b.addEventListener("click", () => { f.when = b.dataset.v; this.render(el); }));
     $("[data-q]", el).addEventListener("input", debounce((e) => { f.q = e.target.value; this.refresh(el); }, 150));
@@ -3055,6 +3057,7 @@ routes.escalas = {
   refresh(el) {
     const list = $("[data-list]", el);
     if (!list) return this.render(el);
+    refreshPend(el);
     if (!state.loaded.schedules) { list.innerHTML = loadingBlock(); return; }
     const f = state.filters.escalas;
     const today = todayISO();
@@ -5079,6 +5082,8 @@ function stopMinisterios() {
   state.minListUnsub = null;
   Object.values(state.minUnsubs).forEach((u) => u());
   state.minUnsubs = {};
+  Object.values(state.pendUnsubs).forEach((u) => u());
+  state.pendUnsubs = {}; state.pendencias = {};
   state.ministerios = []; state.minLoaded = false; state.minEscalas = {}; state.minEscalasLoaded = {};
 }
 function subscribeMinisterios() {
@@ -5102,6 +5107,7 @@ function subscribeMinisterios() {
 }
 // Assina as escalas só dos ministérios que a pessoa pode ver
 function syncMinEscalas() {
+  syncPendencias();
   const want = new Set(minSimples().filter((m) => podeVerMin(m.id)).map((m) => m.id));
   for (const mid of Object.keys(state.minUnsubs)) {
     if (!want.has(mid)) { state.minUnsubs[mid](); delete state.minUnsubs[mid]; delete state.minEscalas[mid]; delete state.minEscalasLoaded[mid]; }
@@ -5120,6 +5126,21 @@ function syncMinEscalas() {
     });
   }
 }
+// Pendências: de cada ministério que a pessoa pode ver (Louvor incluído)
+function syncPendencias() {
+  const want = new Set(ministerios().filter((m) => podeVerMin(m.id)).map((m) => m.id));
+  for (const mid of Object.keys(state.pendUnsubs)) {
+    if (!want.has(mid)) { state.pendUnsubs[mid](); delete state.pendUnsubs[mid]; delete state.pendencias[mid]; }
+  }
+  for (const mid of want) {
+    if (state.pendUnsubs[mid]) continue;
+    state.pendUnsubs[mid] = onSnapshot(igCol("ministerios", mid, "pendencias"), (snap) => {
+      state.pendencias[mid] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      scheduleRefresh();
+    }, (err) => { console.warn("pendencias", mid, err); state.pendencias[mid] = []; scheduleRefresh(); });
+  }
+}
+
 // O código de convite leva a lista de ministérios (para quem vai entrar escolher)
 function syncCodigoMinisterios() {
   if (!isAdmin() || !state.igreja?.codigo || DEMO) return;
@@ -5214,6 +5235,137 @@ function dashMinOutrosHTML() {
   }).join("");
 }
 
+// ---- Pendências do ministério (lista de tarefas com checkbox)
+//   Admin, o líder do ministério (e o Ministro, no Louvor) cadastram e gerenciam; quem participa só vê.
+const podeGerirPend = (mid) => isLiderMin(mid) && !igrejaReadOnly();
+const tsMsPend = (t) => (t?.toMillis ? t.toMillis() : typeof t === "number" ? t : 0);
+function pendOrdenadas(mid) {
+  const l = state.pendencias[mid] || [];
+  const abertas = l.filter((x) => !x.feito).sort((a, b) => (a.prazo || "9999").localeCompare(b.prazo || "9999") || tsMsPend(a.criadoEm) - tsMsPend(b.criadoEm));
+  const feitas = l.filter((x) => x.feito).sort((a, b) => tsMsPend(b.feitoEm) - tsMsPend(a.feitoEm));
+  return { abertas, feitas };
+}
+// Moldura (fixa): o campo de digitar não se perde quando a lista atualiza
+function pendCardHTML(mid) {
+  return `
+    <section class="${UI.card} p-5" data-pend="${esc(mid)}">
+      <div class="mb-3 flex items-center justify-between gap-2">
+        <h2 class="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">📋 Pendências <span data-pend-count class="hidden rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold normal-case tracking-normal text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"></span></h2>
+        ${podeGerirPend(mid) ? "" : `<span class="text-xs text-slate-400">Só a liderança edita</span>`}
+      </div>
+      ${podeGerirPend(mid) ? `
+        <form data-pend-form class="mb-3 flex flex-wrap gap-2" novalidate>
+          <input name="texto" maxlength="300" autocomplete="off" placeholder="Nova pendência (ex.: comprar pilhas)" class="${UI.input} min-w-[12rem] flex-1">
+          <input name="prazo" type="date" title="Prazo (opcional)" class="${UI.input} !w-auto">
+          <button type="submit" class="${UI.primary}">${icon("plus", "h-4 w-4")} Adicionar</button>
+        </form>` : ""}
+      <div data-pend-list></div>
+    </section>`;
+}
+function pendItemHTML(mid, x, gerir) {
+  const atrasada = !x.feito && x.prazo && x.prazo < todayISO();
+  const prazo = x.prazo ? `<span class="${UI.chip} ${atrasada ? "bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300" : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"}">${atrasada ? "⚠ venceu " : "até "}${esc(fmtDate(x.prazo, { day: "2-digit", month: "2-digit" }))}</span>` : "";
+  const quem = x.feito && x.feitoPorNome ? `<span class="block text-[11px] text-slate-400">Concluída por ${esc(firstName(x.feitoPorNome))}${x.feitoEm ? ` em ${esc(new Date(tsMsPend(x.feitoEm)).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" }))}` : ""}</span>` : "";
+  return `
+    <li class="group flex items-start gap-3 rounded-xl px-2 py-2 hover:bg-slate-50 dark:hover:bg-slate-800/60">
+      <input type="checkbox" data-pend-check="${esc(x.id)}" data-mid="${esc(mid)}" ${x.feito ? "checked" : ""} ${gerir ? "" : "disabled"}
+        aria-label="${x.feito ? "Reabrir" : "Concluir"}: ${esc(x.texto)}"
+        class="mt-0.5 h-5 w-5 shrink-0 rounded-md accent-emerald-600 ${gerir ? "cursor-pointer" : "cursor-not-allowed opacity-70"}">
+      <span class="min-w-0 flex-1">
+        <span class="text-sm ${x.feito ? "text-slate-400 line-through" : "font-medium text-slate-800 dark:text-slate-100"}">${esc(x.texto)}</span>
+        ${prazo ? ` ${prazo}` : ""}${quem}
+      </span>
+      ${gerir ? `
+        <span class="flex shrink-0 gap-1 opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
+          <button type="button" data-action="pend-edit" data-mid="${esc(mid)}" data-id="${esc(x.id)}" class="${UI.iconBtn} h-8 w-8" aria-label="Editar">${icon("edit", "h-4 w-4")}</button>
+          <button type="button" data-action="pend-del" data-mid="${esc(mid)}" data-id="${esc(x.id)}" class="${UI.iconBtn} h-8 w-8 hover:text-rose-600" aria-label="Excluir">${icon("trash", "h-4 w-4")}</button>
+        </span>` : ""}
+    </li>`;
+}
+// Atualiza a lista dentro da moldura (e liga o formulário uma vez)
+function refreshPend(root) {
+  const box = root?.querySelector("[data-pend]");
+  if (!box) return;
+  const mid = box.dataset.pend;
+  const gerir = podeGerirPend(mid);
+  const form = box.querySelector("[data-pend-form]");
+  if (form && !form._ok) {
+    form._ok = true;
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const texto = form.texto.value.trim();
+      if (!texto) return toast("Escreva a pendência.", "warning");
+      const btn = form.querySelector("button[type=submit]");
+      try {
+        await withBusy(btn, () => addDoc(igCol("ministerios", mid, "pendencias"), {
+          texto, feito: false, prazo: form.prazo.value || "",
+          criadoEm: serverTimestamp(), criadoPor: myId(), criadoPorNome: state.profile.name
+        }));
+        form.reset(); form.texto.focus();
+      } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
+    });
+  }
+  const list = box.querySelector("[data-pend-list]");
+  if (!(mid in state.pendencias)) { list.innerHTML = `<p class="text-xs text-slate-400">Carregando…</p>`; return; }
+  const { abertas, feitas } = pendOrdenadas(mid);
+  const cnt = box.querySelector("[data-pend-count]");
+  cnt.textContent = `${abertas.length} aberta${abertas.length === 1 ? "" : "s"}`;
+  cnt.classList.toggle("hidden", !abertas.length);
+  state.filters.pendFeitas ||= {};
+  list.innerHTML = `
+    ${abertas.length ? `<ul class="-mx-2 space-y-0.5">${abertas.map((x) => pendItemHTML(mid, x, gerir)).join("")}</ul>`
+      : `<p class="rounded-xl border border-dashed border-slate-300 p-3 text-center text-xs text-slate-500 dark:border-slate-700">${feitas.length ? "Tudo em dia! 🎉" : gerir ? "Nenhuma pendência. Use o campo acima para anotar o que precisa ser feito." : "Nenhuma pendência no momento."}</p>`}
+    ${feitas.length ? `
+      <details data-pend-feitas class="mt-3" ${state.filters.pendFeitas[mid] ? "open" : ""}>
+        <summary class="cursor-pointer select-none text-xs font-semibold text-slate-500 hover:text-brand-600">Concluídas (${feitas.length})</summary>
+        <ul class="-mx-2 mt-1 space-y-0.5">${feitas.map((x) => pendItemHTML(mid, x, gerir)).join("")}</ul>
+      </details>` : ""}`;
+  list.querySelector("[data-pend-feitas]")?.addEventListener("toggle", (ev) => { state.filters.pendFeitas[mid] = ev.target.open; });
+}
+// Marcar / desmarcar
+document.addEventListener("change", async (ev) => {
+  const cb = ev.target.closest?.("[data-pend-check]");
+  if (!cb) return;
+  const mid = cb.dataset.mid, id = cb.dataset.pendCheck;
+  if (!podeGerirPend(mid)) { cb.checked = !cb.checked; return; }
+  cb.disabled = true;
+  try {
+    await updateDoc(igDoc("ministerios", mid, "pendencias", id), cb.checked
+      ? { feito: true, feitoEm: serverTimestamp(), feitoPor: myId(), feitoPorNome: state.profile.name }
+      : { feito: false, feitoEm: deleteField(), feitoPor: deleteField(), feitoPorNome: deleteField() });
+    if (cb.checked) toast("Pendência concluída ✅");
+  } catch (err) { cb.checked = !cb.checked; cb.disabled = false; console.error(err); toast(firebaseErrorMessage(err), "error"); }
+});
+function openPendEdit(mid, id) {
+  const x = (state.pendencias[mid] || []).find((p) => p.id === id);
+  if (!x || !podeGerirPend(mid)) return;
+  const m = openModal({
+    title: "Editar pendência", size: "sm",
+    body: `<form class="space-y-4" novalidate>
+      <div><label class="${UI.label}">Pendência *</label><textarea name="texto" rows="3" maxlength="300" class="${UI.input}">${esc(x.texto)}</textarea></div>
+      <div><label class="${UI.label}">Prazo (opcional)</label><input name="prazo" type="date" value="${esc(x.prazo || "")}" class="${UI.input}"></div>
+    </form>`,
+    footer: `<button data-cancel class="${UI.secondary}">Cancelar</button><button data-save class="${UI.primary}">${icon("check", "h-4 w-4")} Salvar</button>`
+  });
+  const form = $("form", m.el);
+  $("[data-cancel]", m.el).addEventListener("click", m.close);
+  $("[data-save]", m.el).addEventListener("click", async (ev) => {
+    const texto = form.texto.value.trim();
+    if (!texto) return toast("Escreva a pendência.", "warning");
+    try {
+      await withBusy(ev.currentTarget, () => updateDoc(igDoc("ministerios", mid, "pendencias", id), { texto, prazo: form.prazo.value || "", atualizadoEm: serverTimestamp() }));
+      m.close(); toast("Pendência atualizada!");
+    } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
+  });
+}
+async function excluirPend(mid, id) {
+  const x = (state.pendencias[mid] || []).find((p) => p.id === id);
+  if (!x || !podeGerirPend(mid)) return;
+  if (!(await confirmDialog(`Excluir a pendência <b>${esc(x.texto)}</b>?`, { title: "Excluir pendência", confirmText: "Excluir", danger: true }))) return;
+  try { await deleteDoc(igDoc("ministerios", mid, "pendencias", id)); toast("Pendência excluída."); }
+  catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
+}
+
 // ---------------------------------------------------------------------
 // Telas
 // ---------------------------------------------------------------------
@@ -5251,6 +5403,7 @@ routes.ministerios = {
             <p class="mt-3 text-sm ${prox ? "font-semibold text-slate-700 dark:text-slate-200" : "text-slate-400"}">${prox
               ? `📅 Sua próxima: ${esc(capitalize(fmtDate(prox.date, { weekday: "short", day: "2-digit", month: "2-digit" })))}${louvor ? ` · ${esc(prox.title || "")}` : ` · ${esc(prox.culto || "")}`}`
               : "Você não tem escala marcada."}</p>
+            ${(() => { const n = (state.pendencias[m.id] || []).filter((x) => !x.feito).length; return n ? `<p class="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">📋 ${n} pendência${n === 1 ? "" : "s"} em aberto</p>` : ""; })()}
             ${isLiderMin(m.id) ? `<p class="mt-2 text-[11px] font-bold uppercase tracking-wider text-brand-600 dark:text-brand-400">${isAdmin() ? "Admin" : "Você é líder"}</p>` : ""}
           </a>`;
       }).join("")}</div>` : emptyState("⛪", "Você ainda não participa de nenhum ministério", "Escolha os seus em Meu perfil.", `<a href="#/perfil" class="${UI.primary}">Ir para Meu perfil</a>`)}
@@ -5279,6 +5432,7 @@ routes.ministerio = {
         <section class="${UI.card} p-3 sm:p-5 lg:col-span-3" data-min-cal></section>
         <section class="${UI.card} flex flex-col p-5 lg:col-span-2" data-min-next></section>
       </div>
+      <div class="mt-5">${pendCardHTML(mid)}</div>
       <div class="mt-5 grid gap-5 lg:grid-cols-2">
         <section class="${UI.card} p-5" data-min-stats></section>
         <section class="${UI.card} p-5" data-min-team></section>
@@ -5293,6 +5447,7 @@ routes.ministerio = {
     const f = state.filters.min[mid];
     const today = todayISO();
     const leader = isLiderMin(mid);
+    refreshPend(el);
 
     // Minha próxima escala
     const mine = escalasMinProximas(mid).filter((e) => naEscala(e));
@@ -5845,6 +6000,8 @@ const actions = {
   "min-aviso": (d) => openMinAviso(d.mid, d.id),
   "min-resumo": (d) => minResumoGrupo(d.mid),
   "min-config": (d) => openMinConfig(d.mid),
+  "pend-edit": (d) => openPendEdit(d.mid, d.id),
+  "pend-del": (d) => excluirPend(d.mid, d.id),
 
   "new-schedule": () => can.createSchedule() ? openScheduleForm() : toast("Sem permissão.", "error"),
   "edit-schedule": (d) => { const s = scheduleById(d.id); if (s && can.editScheduleFull(s)) openScheduleForm(s); },

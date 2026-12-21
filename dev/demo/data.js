@@ -228,6 +228,21 @@ export function buildSeed(Timestamp, P) {
     esc("recepcao", sunday(w), "Domingo Noite", [[roda(recep, w), "Porta", past || w === 0], [roda(recep, w + 1), "Boas-vindas", past], [roda(recep, w + 2), "Estacionamento", past || w === 1]]);
     esc("infantil", sunday(w), "Domingo Manhã", [[roda(kids, w), "Professor(a)", past || w <= 1], [roda(kids, w + 1), "Auxiliar", past]]);
   }
+  // Pendências de cada ministério
+  const pend = (mid, id, texto, extra = {}) => out.push([`ministerios/${mid}/pendencias/${id}`, {
+    texto, feito: false, prazo: "", criadoEm: ts(10 * DAY), criadoPor: P.admin.uid, criadoPorNome: P.admin.name, ...extra }]);
+  const feito = (quem, dias) => ({ feito: true, feitoEm: ts(dias * DAY), feitoPor: quem, feitoPorNome: nameOf(quem) });
+  pend("louvor", "p-cordas", "Trocar as cordas do violão", { prazo: iso(addDays(new Date(), 4)), criadoPor: P.ministro.uid, criadoPorNome: P.ministro.name });
+  pend("louvor", "p-retorno", "Testar o retorno novo antes do ensaio", { prazo: iso(addDays(new Date(), -1)) });
+  pend("louvor", "p-cifras", "Imprimir as cifras da Conferência");
+  pend("louvor", "p-pedal", "Levar o pedal de sustain para o teclado", feito(P.ministro.uid, 2));
+  pend("audio", "p-pilhas", "Comprar pilhas para os microfones sem fio", { prazo: iso(addDays(new Date(), 3)), criadoPor: "demo-andre", criadoPorNome: "André Silva" });
+  pend("audio", "p-cabo", "Trocar o cabo XLR da mesa (canal 4 com chiado)");
+  pend("audio", "p-backup", "Backup das cenas da mesa", feito("demo-andre", 5));
+  pend("recepcao", "p-cracha", "Fazer crachás para a equipe", { criadoPor: "demo-helena", criadoPorNome: "Helena Duarte" });
+  pend("recepcao", "p-mapa", "Organizar o rodízio do estacionamento", feito("demo-helena", 1));
+  pend("infantil", "p-material", "Comprar material de pintura", { prazo: iso(addDays(new Date(), 6)), criadoPor: "demo-patricia", criadoPorNome: "Patrícia Alves" });
+
   // Garante as escalas de quem entra na demonstração (Início, selo e "Confirmar")
   esc("audio", sunday(0), "Domingo Noite", [[P.admin.uid, "Mesa de som", false], ["demo-andre", "Transmissão", true]]);
   esc("audio", sunday(1), "Domingo Noite", [[P.user.uid, "Mesa de som", false], ["demo-gabriel", "Projeção", false]]);

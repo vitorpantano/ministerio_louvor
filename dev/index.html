@@ -46,7 +46,7 @@
       var q = new URLSearchParams(location.search), d = q.get("demo");
       if (d !== null) {
         sessionStorage.setItem(K, /^(admin|ministro|user)$/.test(d) ? d : "admin");
-        sessionStorage.removeItem(K + ":db"); sessionStorage.removeItem(K + ":db:v2"); sessionStorage.removeItem(K + ":db:v3"); sessionStorage.removeItem(K + ":db:v4"); sessionStorage.removeItem(K + ":db:v5");
+        sessionStorage.removeItem(K + ":db"); sessionStorage.removeItem(K + ":db:v2"); sessionStorage.removeItem(K + ":db:v3"); sessionStorage.removeItem(K + ":db:v4"); sessionStorage.removeItem(K + ":db:v5"); sessionStorage.removeItem(K + ":db:v6");
         history.replaceState(null, "", location.pathname + (location.hash || "#/dashboard"));
       }
       var persona = sessionStorage.getItem(K);
