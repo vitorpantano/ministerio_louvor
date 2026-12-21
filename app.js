@@ -38,7 +38,8 @@ const ROLES = {
   user: { label: "User", cls: "bg-slate-100 text-slate-600 dark:bg-slate-700/60 dark:text-slate-300" }
 };
 
-const FUNCTIONS = ["Ministro", "Vocalista", "Backing vocal", "Violão", "Guitarra", "Baixo", "Teclado", "Bateria", "Cajon", "Áudio"];
+// Funções do Louvor (instrumentos). "Áudio" virou um ministério na versão 2.0.
+const FUNCTIONS = ["Ministro", "Vocalista", "Backing vocal", "Violão", "Guitarra", "Baixo", "Teclado", "Bateria", "Cajon"];
 
 const FUNCTION_STYLE = {
   "Ministro": { icon: "🎤", cls: "bg-violet-100 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300" },
@@ -116,16 +117,16 @@ const state = {
   shellRendered: false,
   currentView: null,
   pendingBlocks: new Set(),
-  // Ministério de áudio (só para quem tem a função Áudio)
-  audio: [], audioConfig: null, audioPrivate: {}, audioUnsubs: [], audioLoaded: false, audioAccess: "",
+  // Ministérios da igreja (versão 2.0)
+  ministerios: [], minLoaded: false, minListUnsub: null, minEscalas: {}, minEscalasLoaded: {}, minUnsubs: {}, pendencias: {}, pendUnsubs: {}, ocupMin: {}, ocupLouvor: [], ocupUnsubs: {},
   filters: {
     escalas: { scope: "all", when: "week", q: "", ym: todayISOInit().slice(0, 7) },
     repertorio: { q: "", key: "", tag: "" },
-    membros: { q: "", fn: "" },
+    membros: { q: "", fn: "", min: "" },
     relatorios: { preset: "90", start: "", end: "", minister: "", rankSort: "desc" },
     agenda: { ym: todayISOInit().slice(0, 7), selected: todayISOInit() },
     indisp: { ym: todayISOInit().slice(0, 7), period: "month", q: "", target: null },
-    audio: { ym: todayISOInit().slice(0, 7) }
+    min: {}
   }
 };
 
@@ -357,7 +358,7 @@ function openModal({ title, body, footer = "", size = "md", onClose } = {}) {
   root.className = "fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4";
   root.innerHTML = `
     <div class="absolute inset-0 bg-slate-900/50 backdrop-blur-sm animate-fade" data-close></div>
-    <div role="dialog" aria-modal="true" class="relative flex max-h-[94vh] w-full ${MODAL_SIZES[size] || MODAL_SIZES.md} flex-col rounded-t-3xl bg-white shadow-2xl animate-sheet dark:bg-slate-900 sm:max-h-[90vh] sm:rounded-3xl">
+    <div role="dialog" aria-modal="true" style="max-height: 94vh; max-height: calc(100dvh - 1.5rem)" class="relative flex w-full ${MODAL_SIZES[size] || MODAL_SIZES.md} flex-col rounded-t-3xl bg-white shadow-2xl animate-sheet dark:bg-slate-900 sm:max-h-[90vh] sm:rounded-3xl">
       <div class="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 dark:border-slate-800">
         <h3 class="truncate text-lg font-bold text-slate-900 dark:text-white">${title}</h3>
         <button type="button" class="${UI.iconBtn}" data-close aria-label="Fechar">${icon("x")}</button>
@@ -573,7 +574,7 @@ function scheduleConflicts() {
 }
 
 function updateConflictBadge() {
-  const n = can.seeConflicts() && allLoaded() ? scheduleConflicts().length : 0;
+  const n = allLoaded() ? (can.seeConflicts() ? scheduleConflicts().length : 0) + choquesEscalas().length : 0;
   $$("[data-conflict-badge]").forEach((el) => { el.textContent = n; el.classList.toggle("hidden", !n); });
   // Admin: cadastros aguardando aprovação (menu Membros e "Mais" no celular)
   const p = isAdmin() ? state.users.filter((u) => userStatus(u) === "pending").length : 0;
@@ -754,10 +755,10 @@ function igrejaReadOnly(ig = state.igreja) {
   return st === "gratis" && ig === state.igreja && state.loaded.users && usuariosAtivos() > FAIXAS[0].ate;
 }
 function readOnlyMsg() {
-  if (igrejaPlano().status === "bloqueada") return "O acesso a este ministério está suspenso: dá para consultar, mas não alterar.";
+  if (igrejaPlano().status === "bloqueada") return "O acesso a esta igreja está suspenso: dá para consultar, mas não alterar.";
   return isAdmin()
-    ? `Somente leitura: o ministério tem ${usuariosAtivos()} usuários e o plano grátis cobre até ${FAIXAS[0].ate}. Assine em Plano (ou desative membros) para voltar a editar.`
-    : "Somente leitura por enquanto: o plano do ministério precisa ser regularizado. Fale com a liderança.";
+    ? `Somente leitura: a igreja tem ${usuariosAtivos()} usuários e o plano grátis cobre até ${FAIXAS[0].ate}. Assine em Plano (ou desative membros) para voltar a editar.`
+    : "Somente leitura por enquanto: o plano da igreja precisa ser regularizado. Fale com a liderança.";
 }
 
 // ---------------------------------------------------------------------
@@ -765,13 +766,15 @@ function readOnlyMsg() {
 // Teste grátis: sem limite. Depois: até 5 grátis; acima disso, a igreja
 // assina a faixa. Quem passa do limite continua usando, mas novas
 // aprovações ficam pausadas até assinar a faixa certa.
-// Ativação manual (por enquanto): igrejas/{id}.plano = { status: "ativa", limite: 15 | 25 | null }
+// Ativação manual (por enquanto): igrejas/{id}.plano = { status: "ativa", limite: 15 | 25 | 50 | 100 | null }
 // ---------------------------------------------------------------------
 const FAIXAS = [
   { ate: 5, preco: 0 },
   { ate: 15, preco: 9.9 },
   { ate: 25, preco: 19.9 },
-  { ate: Infinity, preco: 24.9 }
+  { ate: 50, preco: 29.9 },
+  { ate: 100, preco: 39.9 },
+  { ate: Infinity, preco: 49.9 }
 ];
 const brl = (v) => (v ? v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) : "Grátis");
 const faixaPara = (n) => FAIXAS.find((f) => n <= f.ate);
@@ -792,7 +795,7 @@ async function checkLimite(qtd = 1) {
   const usados = usuariosAtivos() + convitesReservados();
   if (usados + qtd <= lim) return true;
   const prox = faixaPara(usados + qtd);
-  const ok = await confirmDialog(`Seu ministério já tem <b>${usados} usuário${usados === 1 ? "" : "s"}</b> e o plano atual cobre <b>${limiteTexto(lim)}</b>.<br><br>
+  const ok = await confirmDialog(`Sua igreja já tem <b>${usados} usuário${usados === 1 ? "" : "s"}</b> e o plano atual cobre <b>${limiteTexto(lim)}</b>.<br><br>
     Para incluir mais pessoas, assine a faixa <b>${faixaLabel(prox)}</b> por <b>${brl(prox.preco)}/mês</b>. Enquanto isso, quem já está na equipe continua usando normalmente.`,
     { title: "Limite do plano", confirmText: "Ver planos" });
   if (ok) location.hash = "#/plano";
@@ -817,6 +820,7 @@ function memberData(user, perfil, extra = {}) {
     phone: perfil.phone || "",
     birthday: perfil.birthday || "",
     functions: perfil.functions || [],
+    ...(Array.isArray(perfil.ministerios) ? { ministerios: perfil.ministerios } : {}),
     active: true,
     createdAt: serverTimestamp(),
     ...extra
@@ -824,7 +828,7 @@ function memberData(user, perfil, extra = {}) {
 }
 
 /** Cadastrar minha igreja: igreja + eu como Admin + código + índice, de uma vez. */
-async function createIgreja(user, { nome, cidade, uf }, perfil) {
+async function createIgreja(user, { nome, cidade, uf }, perfil, extras = []) {
   const igRef = doc(collection(db, "igrejas"));
   let code = newCode();
   for (let i = 0; i < 5 && (await getDoc(doc(db, "codigos", code))).exists(); i++) code = newCode();
@@ -832,13 +836,22 @@ async function createIgreja(user, { nome, cidade, uf }, perfil) {
   batch.set(igRef, {
     nome, cidade, uf, codigo: code,
     criadoPor: user.uid, criadoPorNome: perfil.name, criadoEm: serverTimestamp(),
-    plano: { status: "teste", testeAte: Timestamp.fromMillis(Date.now() + TRIAL_DAYS * 864e5) },
-    modulos: { audio: true }
+    plano: { status: "teste", testeAte: Timestamp.fromMillis(Date.now() + TRIAL_DAYS * 864e5) }
   });
+  // Ministérios: o Louvor sempre existe; os outros vêm da escolha no cadastro
+  const mins = [{ ...MIN_LOUVOR }, ...extras.map((x, i) => ({ id: slugMin(x.nome), nome: x.nome, emoji: x.emoji, tipo: "simples", funcoes: x.funcoes || [], ordem: i + 1 }))];
+  perfil = { ...perfil, ministerios: mins.map((x) => x.id) };
   batch.set(doc(db, "igrejas", igRef.id, "membros", user.uid), memberData(user, perfil, { role: "admin", status: "approved" }));
-  batch.set(doc(db, "codigos", code), { igrejaId: igRef.id, nome });
+  batch.set(doc(db, "codigos", code), { igrejaId: igRef.id, nome, ministerios: mins.map((x) => ({ id: x.id, nome: x.nome, emoji: x.emoji })) });
   batch.set(doc(db, "contas", user.uid, "igrejas", igRef.id), { nome, cidade, entrouEm: serverTimestamp() });
   await batch.commit();
+  // Depois do lote: as regras só reconhecem o Admin quando o cadastro já existe
+  const b2 = writeBatch(db);
+  for (const x of mins) {
+    const { id, ...dados } = x;
+    b2.set(doc(db, "igrejas", igRef.id, "ministerios", id), { ...dados, ...(x.tipo === "simples" ? { cultos: CULTOS_PADRAO, avisos: MIN_AVISOS_PADRAO, ativo: true } : {}), criadoEm: serverTimestamp(), criadoPor: user.uid });
+  }
+  await b2.commit().catch((err) => console.warn("ministerios", err));
   await saveContaPerfil(user, perfil).catch(() => {});
   igStore.setItem(lastIgKey(), igRef.id);
   return igRef.id;
@@ -878,7 +891,7 @@ async function acceptInvites(user) {
       await batch.commit();
       igStore.setItem(lastIgKey(), inv.igrejaId);
       accepted.push({ id: inv.igrejaId, nome: inv.igrejaNome || "" });
-      toast(`Bem-vindo(a)! Você agora faz parte de ${inv.igrejaNome || "um novo ministério"}. 🙌`, "success", 5000);
+      toast(`Bem-vindo(a)! Você agora faz parte de ${inv.igrejaNome || "uma nova igreja"}. 🙌`, "success", 5000);
     }
   } catch (err) {
     console.error("acceptInvites", err);
@@ -893,7 +906,7 @@ function stopSubscriptions() {
   state.profileUnsub = null;
   state.igrejaUnsub?.();
   state.igrejaUnsub = null;
-  stopAudio();
+  stopMinisterios();
 }
 
 function resetState() {
@@ -901,15 +914,16 @@ function resetState() {
   state.igreja = null;
   state.users = []; state.songs = []; state.schedules = []; state.unavail = []; state.events = []; state.invites = [];
   state.loaded = { users: false, songs: false, schedules: false, unavail: false, events: false };
-  state.audio = []; state.audioConfig = null; state.audioPrivate = {}; state.audioLoaded = false; state.audioAccess = "";
+  state.minCodigoSync = "";
   state.shellRendered = false;
 }
 
-const igrejaNome = () => state.igreja?.nome || state.minhasIgrejas.find((x) => x.id === state.igrejaId)?.nome || "ministério";
+const igrejaNome = () => state.igreja?.nome || state.minhasIgrejas.find((x) => x.id === state.igrejaId)?.nome || "igreja";
 const UFS = ["AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO"];
 
 function listenProfile(user) {
   const igId = state.igrejaId;
+  let last = null; // último snapshot (state.profile pode ser adiantado ao salvar o perfil)
   state.profileUnsub = onSnapshot(igDoc("membros", user.uid), async (snap) => {
     if (state.igrejaId !== igId) return;
     if (!snap.exists()) {
@@ -917,11 +931,11 @@ function listenProfile(user) {
       if (excluindo.conta) return;
       return leaveIgreja(user, igId, excluindo.igreja === igId ? "" : state.profile ? `Seu cadastro em ${igrejaNome()} foi removido.` : "");
     }
-    const prev = state.profile;
-    state.profile = { id: snap.id, ...snap.data() };
+    const prev = last;
+    state.profile = last = { id: snap.id, ...snap.data() };
     if (state.profile.active === false || !isApproved(state.profile)) {
       state.unsubs.forEach((u) => u()); state.unsubs = [];
-      stopAudio(); state.audioAccess = "";
+      stopMinisterios();
       state.shellRendered = false;
       if (state.profile.active === false) renderBlocked();
       else renderAwaitingApproval(state.profile);
@@ -931,37 +945,44 @@ function listenProfile(user) {
     if (!state.shellRendered) {
       renderShell();
       subscribeData();
-      subscribeAudio();
+      subscribeMinisterios();
       router();
       refreshPush(user.uid);
-    } else if (prev?.role !== state.profile.role || prev?.name !== state.profile.name || hasAudio(prev) !== hasAudio()) {
-      const accessChanged = state.audioAccess !== (hasAudio() ? (isAudioLeader() ? "leader" : "member") : "");
-      if (accessChanged) subscribeAudio();
+    } else if (prev?.role !== state.profile.role || prev?.name !== state.profile.name
+      || meusMin(prev).join() !== meusMin().join() || (prev?.lidera || []).join() !== (state.profile.lidera || []).join()) {
+      // Entrou ou saiu do Louvor (ou mudou o papel): reassina escalas e repertório
+      const louvorAntes = prev?.role === "admin" || meusMin(prev).includes(LOUVOR_ID);
+      if (louvorAntes !== isLouvor()) { state.unsubs.forEach((u) => u()); state.unsubs = []; subscribeData(); }
+      syncMinEscalas();
       renderShell();
       router();
       if (prev && prev.role !== state.profile.role) toast(`Seu perfil foi alterado para ${ROLES[state.profile.role]?.label}.`, "info");
     }
   }, (err) => {
     console.error(err);
-    if (err?.code === "permission-denied") return leaveIgreja(user, igId, "Você não tem mais acesso a este ministério.");
+    if (err?.code === "permission-denied") return leaveIgreja(user, igId, "Você não tem mais acesso a esta igreja.");
     toast(firebaseErrorMessage(err), "error");
   });
 }
 
 // Campos pessoais + funções (usados ao entrar ou cadastrar uma igreja)
-function personFieldsHTML(user, perfil = {}) {
+function personFieldsHTML(user, perfil = {}, minLista = null, { fnsOpcional = false } = {}) {
+  const sel = perfil.ministerios || (minLista ? [] : [LOUVOR_ID]);
   return `
     <div><label class="${UI.label}">Seu nome completo *</label><input name="name" required autocomplete="name" class="${UI.input}" value="${esc(perfil.name || user.displayName || "")}" placeholder="Seu nome"></div>
     <div class="grid grid-cols-2 gap-3">
       <div><label class="${UI.label}">Telefone (WhatsApp)</label><input name="phone" type="tel" autocomplete="tel" class="${UI.input}" value="${esc(perfil.phone || "")}" placeholder="(15) 99999-9999"></div>
       <div><label class="${UI.label}">Aniversário *</label><input name="birthday" type="date" required max="${todayISO()}" class="${UI.input}" value="${esc(perfil.birthday || "")}"></div>
     </div>
-    <div><label class="${UI.label}">Suas funções no ministério * <span class="normal-case font-normal">(selecione ao menos uma)</span></label>${functionChipsHTML(perfil.functions || [])}</div>`;
+    ${minLista ? `<div><label class="${UI.label}">De quais ministérios você participa? *</label>${minChipsHTML(minLista, sel)}</div>` : ""}
+    <div data-louvor-fns class="${minLista && minLista.some((m) => m.id === LOUVOR_ID) && !sel.includes(LOUVOR_ID) ? "hidden" : ""}"><label class="${UI.label}">Suas funções no louvor ${fnsOpcional ? `<span class="normal-case font-normal">(se você canta ou toca)</span>` : `* <span class="normal-case font-normal">(selecione ao menos uma)</span>`}</label>${functionChipsHTML(perfil.functions || [])}</div>`;
 }
-function readPerson(f) {
+function readPerson(f, { fnsOpcional = false } = {}) {
   const perfil = { name: f.name.value.trim(), phone: f.phone.value.trim(), birthday: f.birthday.value || "", functions: $$("input[name=functions]:checked", f).map((i) => i.value) };
+  if (f.querySelector("input[name=ministerios]")) perfil.ministerios = $$("input[name=ministerios]:checked", f).map((i) => i.value);
   if (!perfil.name) return { error: "Informe seu nome." };
-  const invalid = validateMemberData(perfil, true);
+  const invalid = validateMemberData(fnsOpcional ? { ...perfil, ministerios: [LOUVOR_ID] } : perfil, !fnsOpcional);
+  if (fnsOpcional && !perfil.birthday) return { error: "Informe a data de aniversário." };
   return invalid ? { error: invalid } : { perfil };
 }
 const knownPerfil = () => ({ ...(state.conta?.perfil || {}), ...(state.pendingProfile || {}) });
@@ -983,11 +1004,11 @@ function renderWelcome(user) {
   state.shellRendered = false;
   $("#app").innerHTML = authLayout(`
     <h2 class="text-xl font-extrabold text-slate-900 dark:text-white">Olá${user.displayName ? `, ${esc(firstName(user.displayName))}` : ""}! 👋</h2>
-    <p class="mt-1 text-sm text-slate-500">${state.minhasIgrejas.length ? "Entre em outro ministério ou cadastre um novo." : "Para começar, entre no seu ministério ou cadastre o seu."}</p>
+    <p class="mt-1 text-sm text-slate-500">${state.minhasIgrejas.length ? "Entre em outra igreja ou cadastre uma nova." : "Para começar, entre na sua igreja ou cadastre a sua."}</p>
 
     <form id="codeForm" class="mt-5 rounded-2xl border border-slate-200 p-4 dark:border-slate-700" novalidate>
       <p class="flex items-center gap-2 font-bold text-slate-900 dark:text-white">🔑 Tenho um código de convite</p>
-      <p class="mt-0.5 text-xs text-slate-500">Peça o código (ou o link) para a liderança do ministério.</p>
+      <p class="mt-0.5 text-xs text-slate-500">Peça o código (ou o link) para a liderança da igreja.</p>
       <div class="mt-3 flex gap-2">
         <input name="code" autocomplete="off" autocapitalize="characters" maxlength="12" class="${UI.input} text-center font-mono text-lg font-bold uppercase tracking-[0.25em]" placeholder="EX: K7M2QX">
         <button type="submit" class="${UI.primary} shrink-0">Entrar</button>
@@ -995,9 +1016,9 @@ function renderWelcome(user) {
     </form>
 
     <div class="mt-3 rounded-2xl border-2 border-brand-200 bg-brand-50/60 p-4 dark:border-brand-500/30 dark:bg-brand-500/10">
-      <p class="flex items-center gap-2 font-bold text-slate-900 dark:text-white">⛪ Sou líder e quero usar no meu ministério</p>
-      <p class="mt-0.5 text-xs text-slate-500">Cadastre seu ministério e teste grátis por ${TRIAL_DAYS} dias. Você vira o Admin e convida a equipe.</p>
-      <button type="button" data-create-igreja class="${UI.primary} mt-3 w-full">Cadastrar meu ministério</button>
+      <p class="flex items-center gap-2 font-bold text-slate-900 dark:text-white">⛪ Sou líder e quero usar na minha igreja</p>
+      <p class="mt-0.5 text-xs text-slate-500">Cadastre sua igreja e teste grátis por ${TRIAL_DAYS} dias. Você vira o Admin e convida a equipe.</p>
+      <button type="button" data-create-igreja class="${UI.primary} mt-3 w-full">Cadastrar minha igreja</button>
     </div>
     <div class="mt-5">${backToIgrejaHTML()}</div>`);
   $("#codeForm").addEventListener("submit", (e) => {
@@ -1031,7 +1052,7 @@ async function renderJoin(user, code) {
     <h2 class="mt-1 text-xl font-extrabold text-slate-900 dark:text-white">${esc(info.nome)}</h2>
     <p class="mt-1 text-sm text-slate-500">Confira seus dados. Depois de enviar, a liderança aprova sua entrada.</p>
     <form id="joinForm" class="mt-5 space-y-4" novalidate>
-      ${personFieldsHTML(user, knownPerfil())}
+      ${personFieldsHTML(user, knownPerfil(), info.ministerios?.length ? info.ministerios : [MIN_LOUVOR])}
       <button type="submit" class="${UI.primary} w-full py-3">Pedir para entrar</button>
       ${backToIgrejaHTML()}
     </form>`);
@@ -1052,19 +1073,26 @@ async function renderJoin(user, code) {
 /** Cadastrar minha igreja: começa o teste grátis. */
 function renderCreateIgreja(user) {
   state.shellRendered = false;
+  const chip = (val, label, checked, disabled = false) => `
+    <label class="cursor-pointer"><input type="checkbox" name="minSug" value="${val}" class="peer sr-only" ${checked ? "checked" : ""} ${disabled ? "disabled" : ""}>
+      <span class="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 transition peer-checked:border-brand-600 peer-checked:bg-brand-600 peer-checked:text-white peer-disabled:opacity-80 dark:border-slate-700 dark:text-slate-300">${label}</span></label>`;
   $("#app").innerHTML = authLayout(`
     <p class="text-xs font-bold uppercase tracking-wider text-brand-600">Teste grátis · ${TRIAL_DAYS} dias</p>
-    <h2 class="mt-1 text-xl font-extrabold text-slate-900 dark:text-white">Cadastrar meu ministério</h2>
+    <h2 class="mt-1 text-xl font-extrabold text-slate-900 dark:text-white">Cadastrar minha igreja</h2>
     <p class="mt-1 text-sm text-slate-500">Você será o <b>Admin</b>: aprova a equipe, monta as escalas e convida quem quiser.</p>
     <form id="igForm" class="mt-5 space-y-4" novalidate>
-      <div><label class="${UI.label}">Nome do ministério *</label><input name="igNome" required maxlength="80" class="${UI.input}" placeholder="Ex: Louvor Vida Nova - Centro"></div>
+      <div><label class="${UI.label}">Nome da igreja *</label><input name="igNome" required maxlength="80" class="${UI.input}" placeholder="Ex: Igreja Vida Nova - Centro"></div>
       <div class="grid grid-cols-[1fr_6rem] gap-3">
         <div><label class="${UI.label}">Cidade *</label><input name="cidade" required maxlength="60" class="${UI.input}" placeholder="Ex: Sorocaba"></div>
         <div><label class="${UI.label}">UF *</label><select name="uf" required class="${UI.input}"><option value="">—</option>${UFS.map((u) => `<option>${u}</option>`).join("")}</select></div>
       </div>
+      <div><label class="${UI.label}">Quais ministérios a igreja tem?</label>
+        <div class="flex flex-wrap gap-2">${chip("louvor", "🎤 Louvor", true, true)}${MIN_SUGESTOES.map((x, i) => chip(i, `${esc(x.emoji)} ${esc(x.nome)}`, false)).join("")}</div>
+        <p class="mt-1 text-xs text-slate-400">Você pode criar outros (e mudar estes) depois, em Ministérios.</p>
+      </div>
       <div class="border-t border-slate-100 pt-4 dark:border-slate-800"></div>
-      ${personFieldsHTML(user, knownPerfil())}
-      <button type="submit" class="${UI.primary} w-full py-3">Criar ministério e começar</button>
+      ${personFieldsHTML(user, knownPerfil(), null, { fnsOpcional: true })}
+      <button type="submit" class="${UI.primary} w-full py-3">Criar igreja e começar</button>
       <button type="button" data-welcome class="w-full text-center text-sm font-medium text-slate-500 hover:underline">← Voltar</button>
     </form>`);
   $("[data-welcome]").addEventListener("click", () => renderWelcome(user));
@@ -1072,13 +1100,14 @@ function renderCreateIgreja(user) {
     e.preventDefault();
     const f = e.target;
     const ig = { nome: f.igNome.value.trim(), cidade: f.cidade.value.trim(), uf: f.uf.value };
-    if (!ig.nome || !ig.cidade || !ig.uf) return toast("Informe o nome do ministério, a cidade e a UF.", "warning");
-    const r = readPerson(f);
+    if (!ig.nome || !ig.cidade || !ig.uf) return toast("Informe o nome da igreja, a cidade e a UF.", "warning");
+    const r = readPerson(f, { fnsOpcional: true });
     if (r.error) return toast(r.error, "warning");
+    const extras = $$("input[name=minSug]:checked:not(:disabled)", f).map((i) => MIN_SUGESTOES[Number(i.value)]);
     try {
-      const igId = await withBusy(f.querySelector("button[type=submit]"), () => createIgreja(user, ig, r.perfil));
+      const igId = await withBusy(f.querySelector("button[type=submit]"), () => createIgreja(user, ig, r.perfil, extras));
       if (!state.minhasIgrejas.some((x) => x.id === igId)) state.minhasIgrejas.push({ id: igId, nome: ig.nome });
-      toast(`Ministério criado! Você tem ${TRIAL_DAYS} dias grátis. Agora convide a equipe em Membros. 🎉`, "success", 7000);
+      toast(`Igreja cadastrada! Você tem ${TRIAL_DAYS} dias grátis. Agora convide a equipe em Membros. 🎉`, "success", 7000);
       openIgreja(user, igId);
     } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
   });
@@ -1103,8 +1132,13 @@ function subscribeData() {
     }));
   };
   sub("membros", "users", (a) => a.sort(byName));
-  sub("songs", "songs", (a) => a.sort((x, y) => String(x.title).localeCompare(String(y.title), "pt-BR")));
-  sub("schedules", "schedules", (a) => a.sort(bySchedAsc));
+  // Louvor (escalas completas e repertório): só para quem participa do Louvor e o Admin
+  if (isLouvor()) {
+    sub("songs", "songs", (a) => a.sort((x, y) => String(x.title).localeCompare(String(y.title), "pt-BR")));
+    sub("schedules", "schedules", (a) => a.sort(bySchedAsc));
+  } else {
+    state.songs = []; state.schedules = []; state.loaded.songs = true; state.loaded.schedules = true;
+  }
   sub("unavailability", "unavail", (a) => a.sort((x, y) => String(x.start).localeCompare(String(y.start))));
   sub("events", "events", (a) => a.sort((x, y) => `${x.date} ${x.time || ""}`.localeCompare(`${y.date} ${y.time || ""}`)));
   // Convites pendentes (e-mails que já tinham login e aguardam o 1º acesso)
@@ -1128,7 +1162,7 @@ function scheduleRefresh() {
     if (v.refresh) v.refresh(el); else v.render(el);
     updateConflictBadge();
     updateChatBadge();
-    updateAudioBadge();
+    updateMinBadge();
     updatePlanBanner();
   });
 }
@@ -1145,7 +1179,7 @@ function authLayout(inner) {
       <div class="mb-6 text-center text-white">
         <div class="mb-3 flex justify-center">${logoMark("h-24 w-24 rounded-full bg-white/10 p-1.5 ring-1 ring-white/25")}</div>
         <h1 class="text-2xl font-extrabold tracking-tight">Escala Sim</h1>
-        <p class="text-sm text-white/80">Escalas e repertório do seu ministério</p>
+        <p class="text-sm text-white/80">Escalas de todos os ministérios da igreja</p>
       </div>
       <div class="rounded-3xl bg-white p-6 shadow-2xl dark:bg-slate-900 sm:p-8">${inner}</div>
       <p class="mt-6 text-center text-xs text-white/70">"Tudo o que tem fôlego louve ao Senhor." · Sl 150:6</p>
@@ -1182,9 +1216,17 @@ const linkPrivacidade = (cls = "font-semibold text-brand-600 hover:underline dar
 // Ao publicar uma novidade: suba a versão aqui, acrescente no topo de
 // NOVIDADES e em CHANGELOG.md.
 // ---------------------------------------------------------------------
-const APP_VERSAO = "1.3.0";
+const APP_VERSAO = "2.0.0";
 const versaoTexto = () => `v${APP_VERSAO}${/\/dev\//.test(location.pathname) ? "-dev" : ""}`;
 const NOVIDADES = [
+  { v: "2.0.0", data: "2026-12-21", itens: [
+    "Vários ministérios na mesma igreja: Louvor, Áudio, Recepção, Infantil e quantos mais a igreja tiver.",
+    "Menu Ministérios: cada um com calendário, escalas com várias pessoas, confirmação de presença e equipe.",
+    "Em Meu perfil você marca de quais ministérios participa e vê só as escalas deles.",
+    "O Admin escolhe os líderes de cada ministério, que montam as escalas.",
+    "Lista de pendências em cada ministério: a liderança cadastra e marca o que foi feito; a equipe acompanha.",
+    "Conflito de horário: o app avisa quando alguém é escalado em dois ministérios no mesmo culto (cadastre o horário de cada culto em Configurar).",
+    "Novas faixas de plano para igrejas maiores: 26 a 50, 51 a 100 e 101 ou mais usuários."] },
   { v: "1.3.0", data: "2026-12-21", itens: [
     "Lembretes no WhatsApp preparados: em breve, quem ativar recebe o lembrete da escala 2 dias antes.",
     "E-mail e notificação no celular continuam 7, 3 e 1 dia antes."] },
@@ -1250,7 +1292,7 @@ function renderLogin(mode = "login") {
         </label>` : ""}
       <button type="submit" class="${UI.primary} w-full py-3" ${isLogin ? "" : "disabled"}>${isLogin ? "Entrar" : "Criar minha conta"}</button>
       ${isLogin ? `<button type="button" data-forgot class="w-full text-center text-sm font-medium text-brand-600 hover:underline dark:text-brand-400">Esqueci minha senha</button>`
-                : `<p class="text-center text-xs text-slate-500">Depois de criar a conta, você entra no seu ministério com o <b>código de convite</b> ou cadastra o seu.</p>`}
+                : `<p class="text-center text-xs text-slate-500">Depois de criar a conta, você entra na sua igreja com o <b>código de convite</b> ou cadastra a sua.</p>`}
     </form>
     <div class="mt-6 border-t border-slate-200 pt-5 text-center dark:border-slate-700">
       <button type="button" data-demo class="${UI.secondary} w-full py-3">👀 Conhecer o app (demonstração)</button>
@@ -1433,7 +1475,7 @@ function openMudanca() {
           ${passo(5, "Apague o app antigo", "Mantenha só o novo, para não ficar com dois ícones iguais.")}
         </ol>
         ${!antigo && installPromptEvt ? `<button data-install class="${UI.primary} w-full">📲 Instalar agora</button>` : ""}
-        <p class="text-xs text-slate-400">Dúvidas? Fale com a liderança do seu ministério ou escreva para suporte@escalasim.com.br.</p>
+        <p class="text-xs text-slate-400">Dúvidas? Fale com a liderança da sua igreja ou escreva para suporte@escalasim.com.br.</p>
       </div>`
   });
   $("[data-install]", m.el)?.addEventListener("click", async () => {
@@ -1527,10 +1569,10 @@ function renderAwaitingApproval(p) {
       <div class="text-4xl">${rejected ? "🚫" : "⏳"}</div>
       <h2 class="mt-3 text-lg font-bold text-slate-900 dark:text-white">${rejected ? "Cadastro não aprovado" : "Cadastro em análise"}</h2>
       <p class="mt-2 text-sm text-slate-600 dark:text-slate-300">${rejected
-        ? "Seu cadastro não foi aprovado pela liderança do ministério. Se achar que é um engano, fale com um administrador."
+        ? "Seu cadastro não foi aprovado pela liderança da igreja. Se achar que é um engano, fale com um administrador."
         : `Olá, <b>${esc(firstName(p.name))}</b>! Seu pedido para entrar em <b>${esc(igrejaNome())}</b> foi recebido e está aguardando a aprovação de um administrador.`}</p>
       ${rejected ? "" : `<p class="mt-3 text-xs text-slate-400">Esta tela atualiza sozinha assim que o acesso for liberado.</p>`}
-      <button class="${UI.secondary} mt-6 w-full" data-action="igrejas">⛪ Meus ministérios</button>
+      <button class="${UI.secondary} mt-6 w-full" data-action="igrejas">⛪ Minhas igrejas</button>
       <button class="mt-3 w-full text-center text-sm font-medium text-slate-500 hover:underline" data-action="logout-now">Sair</button>
     </div>`);
 }
@@ -1540,8 +1582,8 @@ function renderBlocked() {
     <div class="text-center">
       <div class="text-4xl">🔒</div>
       <h2 class="mt-3 text-lg font-bold text-slate-900 dark:text-white">Acesso desativado</h2>
-      <p class="mt-2 text-sm text-slate-600 dark:text-slate-300">Seu acesso a <b>${esc(igrejaNome())}</b> está desativado. Fale com um administrador do ministério.</p>
-      <button class="${UI.secondary} mt-6 w-full" data-action="igrejas">⛪ Meus ministérios</button>
+      <p class="mt-2 text-sm text-slate-600 dark:text-slate-300">Seu acesso a <b>${esc(igrejaNome())}</b> está desativado. Fale com um administrador da igreja.</p>
+      <button class="${UI.secondary} mt-6 w-full" data-action="igrejas">⛪ Minhas igrejas</button>
       <button class="mt-3 w-full text-center text-sm font-medium text-slate-500 hover:underline" data-action="logout">Sair</button>
     </div>`);
 }
@@ -1552,11 +1594,10 @@ function renderBlocked() {
 function navItems() {
   return [
     { route: "dashboard", label: "Início", icon: "home" },
-    { route: "escalas", label: "Escalas", icon: "calendar" },
-    hasAudio() && { route: "audio", label: "Áudio", icon: "audio" },
+    { route: "ministerios", label: "Ministérios", icon: "users" },
     { route: "agenda", label: "Agenda da igreja", icon: "agenda" },
-    { route: "repertorio", label: "Repertório", icon: "music" },
-    { action: "metronome", label: "Metrônomo", icon: "metronome" },
+    isLouvor() && { route: "repertorio", label: "Repertório", icon: "music" },
+    isLouvor() && { action: "metronome", label: "Metrônomo", icon: "metronome" },
     { route: "indisponibilidade", label: "Indisponibilidade", icon: "block" },
     { route: "membros", label: "Membros", icon: "users" },
     can.viewReports() && { route: "relatorios", label: "Relatórios", icon: "chart" },
@@ -1569,25 +1610,31 @@ function navItems() {
 function renderShell() {
   const p = state.profile;
   const side = navItems().map((n) => n.route
-    ? `<a href="#/${n.route}" data-nav="${n.route}" class="nav-link flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">${icon(n.icon)}<span class="flex-1">${n.label}</span>${n.route === "dashboard" ? `<span data-conflict-badge class="hidden rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}${n.route === "escalas" ? `<span data-chat-badge title="Escalas com mensagens novas" class="hidden rounded-full bg-brand-600 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}${n.route === "membros" ? `<span data-pending-badge title="Cadastros aguardando aprovação" class="hidden rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}${n.route === "audio" ? `<span data-audio-badge title="Escalas do áudio para confirmar" class="hidden rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}</a>`
+    ? `<a href="#/${n.route}" data-nav="${n.route}" class="nav-link flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">${icon(n.icon)}<span class="flex-1">${n.label}</span>${n.route === "dashboard" ? `<span data-conflict-badge class="hidden rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}${n.route === "escalas" ? `<span data-chat-badge title="Escalas com mensagens novas" class="hidden rounded-full bg-brand-600 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}${n.route === "membros" ? `<span data-pending-badge title="Cadastros aguardando aprovação" class="hidden rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}${n.route === "ministerios" ? `<span data-chat-badge title="Escalas do louvor com mensagens novas" class="hidden rounded-full bg-brand-600 px-2 py-0.5 text-[11px] font-bold text-white"></span><span data-min-badge title="Escalas para confirmar" class="hidden rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}</a>`
     : `<button data-action="${n.action}" class="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">${icon(n.icon)}<span>${n.label}</span></button>`
   ).join("");
 
-  const bottom = [
+  const bottom = (isLouvor() ? [
     { route: "dashboard", label: "Início", icon: "home" },
     { route: "escalas", label: "Escalas", icon: "calendar" },
-    { route: "repertorio", label: "Músicas", icon: "music" },
-    { action: "metronome", label: "Metrônomo", icon: "metronome" },
+    { route: "ministerios", label: "Ministérios", icon: "users" },
+    { route: "agenda", label: "Agenda", icon: "agenda" },
     { action: "more", label: "Mais", icon: "more" }
-  ].map((n) => n.route
-    ? `<a href="#/${n.route}" data-nav="${n.route}" class="nav-link relative flex flex-col items-center gap-0.5 rounded-xl py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400"><span class="nav-pill">${icon(n.icon, "h-6 w-6")}</span><span class="nav-label">${n.label}</span>${n.route === "dashboard" ? `<span data-conflict-badge class="absolute right-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-rose-600 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white"></span>` : ""}${n.route === "escalas" ? `<span data-chat-badge class="absolute right-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-brand-600 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white ring-2 ring-white dark:ring-slate-900"></span>` : ""}</a>`
-    : `<button data-action="${n.action}" ${n.action === "more" ? 'data-nav-more' : ""} class="relative flex flex-col items-center gap-0.5 rounded-xl py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400"><span class="nav-pill">${icon(n.icon, "h-6 w-6")}</span><span class="nav-label">${n.label}</span>${n.action === "more" ? `<span data-audio-badge class="absolute left-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-amber-500 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white ring-2 ring-white dark:ring-slate-900"></span><span data-pending-badge class="absolute right-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-amber-500 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white ring-2 ring-white dark:ring-slate-900"></span>` : ""}</button>`
+  ] : [
+    { route: "dashboard", label: "Início", icon: "home" },
+    { route: "ministerios", label: "Ministérios", icon: "users" },
+    { route: "agenda", label: "Agenda", icon: "agenda" },
+    { route: "indisponibilidade", label: "Indisponível", icon: "block" },
+    { action: "more", label: "Mais", icon: "more" }
+  ]).map((n) => n.route
+    ? `<a href="#/${n.route}" data-nav="${n.route}" class="nav-link relative flex flex-col items-center gap-0.5 rounded-xl py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400"><span class="nav-pill">${icon(n.icon, "h-6 w-6")}</span><span class="nav-label">${n.label}</span>${n.route === "dashboard" ? `<span data-conflict-badge class="absolute right-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-rose-600 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white"></span>` : ""}${n.route === "escalas" ? `<span data-chat-badge class="absolute right-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-brand-600 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white ring-2 ring-white dark:ring-slate-900"></span>` : ""}${n.route === "ministerios" ? `<span data-min-badge class="absolute right-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-amber-500 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white ring-2 ring-white dark:ring-slate-900"></span>` : ""}</a>`
+    : `<button data-action="${n.action}" ${n.action === "more" ? 'data-nav-more' : ""} class="relative flex flex-col items-center gap-0.5 rounded-xl py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400"><span class="nav-pill">${icon(n.icon, "h-6 w-6")}</span><span class="nav-label">${n.label}</span>${n.action === "more" ? `<span data-pending-badge class="absolute right-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-amber-500 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white ring-2 ring-white dark:ring-slate-900"></span>` : ""}</button>`
   ).join("");
 
   $("#app").innerHTML = `
   <div class="min-h-screen">
     <aside class="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-slate-200/70 bg-white px-4 py-5 dark:border-slate-800 dark:bg-slate-900 lg:flex">
-      <button data-action="igrejas" class="mb-6 flex w-full items-center gap-3 rounded-xl px-2 py-1 text-left hover:bg-slate-50 dark:hover:bg-slate-800" title="Trocar de ministério">
+      <button data-action="igrejas" class="mb-6 flex w-full items-center gap-3 rounded-xl px-2 py-1 text-left hover:bg-slate-50 dark:hover:bg-slate-800" title="Trocar de igreja">
         ${logoMark("h-11 w-11", igrejaLogo())}
         <span class="min-w-0 flex-1 leading-tight"><span class="block truncate text-sm font-extrabold text-slate-900 dark:text-white">${esc(igrejaNome())}</span><span class="block truncate text-xs text-slate-500">${esc([state.igreja?.cidade, state.igreja?.uf].filter(Boolean).join(" - ") || "Escala Sim")}</span></span>
         ${icon("chevron", "h-4 w-4 shrink-0 rotate-90 text-slate-400")}
@@ -1605,7 +1652,7 @@ function renderShell() {
 
     <div class="lg:pl-64">
       <header class="sticky top-0 z-20 flex items-center justify-between border-b border-slate-200/70 bg-white/85 px-4 py-3 backdrop-blur dark:border-slate-800 dark:bg-slate-900/85 lg:hidden">
-        <button data-action="igrejas" class="flex min-w-0 items-center gap-2 text-left" title="Trocar de ministério">
+        <button data-action="igrejas" class="flex min-w-0 items-center gap-2 text-left" title="Trocar de igreja">
           ${logoMark("h-9 w-9", igrejaLogo())}
           <span class="truncate text-sm font-extrabold text-slate-900 dark:text-white">${esc(igrejaNome())}</span>
           ${icon("chevron", "h-4 w-4 shrink-0 rotate-90 text-slate-400")}
@@ -1629,9 +1676,12 @@ function renderShell() {
 }
 
 function highlightNav(route) {
-  const more = ["audio", "agenda", "membros", "indisponibilidade", "relatorios", "perfil", "plano", "plataforma"];
+  const more = isLouvor() ? ["repertorio", "indisponibilidade", "membros", "relatorios", "perfil", "plano", "plataforma"]
+    : ["membros", "relatorios", "perfil", "plano", "plataforma"];
   $$(".nav-link").forEach((a) => {
-    const active = a.dataset.nav === route || (route === "escala" && a.dataset.nav === "escalas");
+    const naBarra = !!a.closest(".bottom-nav");
+    const active = a.dataset.nav === route || (route === "escala" && a.dataset.nav === "escalas") || (route === "ministerio" && a.dataset.nav === "ministerios")
+      || (!naBarra && ["escala", "escalas"].includes(route) && a.dataset.nav === "ministerios");
     if (a.closest(".bottom-nav")) {
       a.classList.toggle("is-active", active);
       a.setAttribute("aria-current", active ? "page" : "false");
@@ -1650,14 +1700,14 @@ function highlightNav(route) {
 
 function openMoreMenu() {
   const items = [
-    hasAudio() && { route: "audio", label: "Áudio", icon: "audio", desc: "Escala do ministério de áudio" },
-    { route: "agenda", label: "Agenda da igreja", icon: "agenda", desc: "Cultos, eventos e ensaios" },
-    { route: "indisponibilidade", label: "Datas indisponíveis", icon: "block", desc: "Bloqueie sua agenda" },
-    { route: "membros", label: "Membros", icon: "users", desc: "Equipe do ministério" },
+    isLouvor() && { route: "repertorio", label: "Repertório", icon: "music", desc: "Músicas, tons e cifras" },
+    isLouvor() && { action: "metronome", label: "Metrônomo", icon: "metronome", desc: "Marque o tempo da música" },
+    isLouvor() && { route: "indisponibilidade", label: "Datas indisponíveis", icon: "block", desc: "Bloqueie sua agenda" },
+    { route: "membros", label: "Membros", icon: "users", desc: "Pessoas da igreja" },
     can.viewReports() && { route: "relatorios", label: "Relatórios", icon: "chart", desc: "Músicas mais tocadas" },
-    isAdmin() && { route: "plano", label: "Plano", icon: "check", desc: "Usuários e assinatura do ministério" },
-    { route: "perfil", label: "Meu perfil", icon: "user", desc: "Seus dados e funções" },
-    state.dono && { route: "plataforma", label: "Painel do dono", icon: "shield", desc: "Todos os ministérios, pessoas e planos" }
+    isAdmin() && { route: "plano", label: "Plano", icon: "check", desc: "Usuários e assinatura da igreja" },
+    { route: "perfil", label: "Meu perfil", icon: "user", desc: "Seus dados e ministérios" },
+    state.dono && { route: "plataforma", label: "Painel do dono", icon: "shield", desc: "Todas as igrejas, pessoas e planos" }
   ].filter(Boolean);
   const m = openModal({
     title: "Menu",
@@ -1665,16 +1715,16 @@ function openMoreMenu() {
     body: `
       <div class="space-y-2">
         ${items.map((i) => `
-          <a href="#/${i.route}" data-go class="flex items-center gap-3 rounded-2xl p-3 hover:bg-slate-50 dark:hover:bg-slate-800">
+          <${i.action ? `button type="button" data-action="${i.action}"` : `a href="#/${i.route}"`} data-go class="flex w-full items-center gap-3 rounded-2xl p-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800">
             <span class="grid h-10 w-10 place-items-center rounded-xl bg-brand-50 text-brand-600 dark:bg-brand-500/10 dark:text-brand-300">${icon(i.icon)}</span>
             <span class="flex-1"><span class="block text-sm font-semibold text-slate-800 dark:text-slate-100">${i.label}</span><span class="block text-xs text-slate-500">${i.desc}</span></span>
             ${i.route === "membros" ? `<span data-pending-badge class="hidden rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}
-            ${i.route === "audio" ? `<span data-audio-badge class="hidden rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}
+            ${i.route === "ministerios" ? `<span data-min-badge class="hidden rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}
             ${icon("chevron", "h-4 w-4 text-slate-400")}
-          </a>`).join("")}
+          </${i.action ? "button" : "a"}>`).join("")}
         <button data-go data-action="igrejas" class="flex w-full items-center gap-3 rounded-2xl p-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800">
           <span class="grid h-10 w-10 place-items-center rounded-xl bg-brand-50 text-lg dark:bg-brand-500/10">⛪</span>
-          <span class="flex-1"><span class="block text-sm font-semibold text-slate-800 dark:text-slate-100">Meus ministérios</span><span class="block text-xs text-slate-500">Trocar, entrar ou cadastrar outra</span></span>
+          <span class="flex-1"><span class="block text-sm font-semibold text-slate-800 dark:text-slate-100">Minhas igrejas</span><span class="block text-xs text-slate-500">Trocar, entrar ou cadastrar outra</span></span>
           ${icon("chevron", "h-4 w-4 text-slate-400")}
         </button>
         <button data-go data-action="theme" class="flex w-full items-center gap-3 rounded-2xl p-3 hover:bg-slate-50 dark:hover:bg-slate-800">
@@ -1689,7 +1739,7 @@ function openMoreMenu() {
   });
   $$("[data-go]", m.el).forEach((a) => a.addEventListener("click", () => setTimeout(m.close, 0)));
   updateConflictBadge();
-  updateAudioBadge();
+  updateMinBadge();
 }
 
 /** Convite para a equipe: código e link (Admin vê no topo de Membros). */
@@ -1733,7 +1783,7 @@ function planBannerInner() {
       : link;
     return `
     <div class="border-b border-rose-200 bg-rose-50 px-4 py-2 text-center text-xs font-semibold text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
-      ⚠️ O pagamento do plano não foi aprovado. Pague${pl.ate ? ` até <b>${new Date(pl.ate).toLocaleDateString("pt-BR")}</b>` : ""} para não perder o acesso (depois disso, o ministério volta ao grátis de ${FAIXAS[0].ate} usuários). ${pagar}
+      ⚠️ O pagamento do plano não foi aprovado. Pague${pl.ate ? ` até <b>${new Date(pl.ate).toLocaleDateString("pt-BR")}</b>` : ""} para não perder o acesso (depois disso, a igreja volta ao grátis de ${FAIXAS[0].ate} usuários). ${pagar}
     </div>`;
   }
   const n = state.loaded.users ? usuariosAtivos() : 0;
@@ -1751,7 +1801,7 @@ function planBannerInner() {
   if (!state.loaded.users) return "";
   if (pl.status === "carencia" && n > FAIXAS[0].ate) return `
     <div class="border-b border-amber-300 bg-amber-100 px-4 py-2 text-center text-xs font-semibold text-amber-950 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-50">
-      ⏳ O teste grátis acabou. Assine até <b>${new Date(pl.ate).toLocaleDateString("pt-BR")}</b> para seguir com ${n} usuários (${brl(faixa.preco)}/mês). Depois disso, o ministério fica somente leitura. ${link}
+      ⏳ O teste grátis acabou. Assine até <b>${new Date(pl.ate).toLocaleDateString("pt-BR")}</b> para seguir com ${n} usuários (${brl(faixa.preco)}/mês). Depois disso, a igreja fica somente leitura. ${link}
     </div>`;
   const lim = limiteUsuarios();
   if (n > lim) return `
@@ -1824,7 +1874,7 @@ function assinaturaHTML({ precisa, alvo, n, msg }) {
   if (!cartaoLiberado()) return box(`
       <p class="text-sm font-bold text-slate-900 dark:text-white">Assinar ${faixaLabel(f)} · ${brl(f.preco)}/mês</p>
       ${precisa && alvo !== faixaPara(Math.max(n, 1)) ? `<p class="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">Necessário para aprovar mais pessoas.</p>` : ""}
-      <p class="mt-1 text-xs text-slate-500">O pagamento é por Pix. Envie seu pedido: respondemos com os dados do Pix e ativamos seu ministério assim que o pagamento for confirmado.</p>
+      <p class="mt-1 text-xs text-slate-500">O pagamento é por Pix. Envie seu pedido: respondemos com os dados do Pix e ativamos sua igreja assim que o pagamento for confirmado.</p>
       <div class="mt-3 flex flex-wrap gap-2">
         <a class="${UI.primary}" href="mailto:contato@escalasim.com.br?subject=${encodeURIComponent(`Assinatura Escala Sim - ${igrejaNome()}`)}&body=${encodeURIComponent(msg)}">✉️ Pedir assinatura por e-mail</a>
       </div>`);
@@ -1961,7 +2011,7 @@ function openTrocarFaixa() {
 
 async function cancelarAssinatura(btn) {
   const pl = igrejaPlano();
-  const ok = await confirmDialog(`Cancelar a assinatura? Não haverá novas cobranças.${pl.ate ? ` O plano pago vale até <b>${new Date(pl.ate).toLocaleDateString("pt-BR")}</b>;` : ""} depois disso o ministério volta para o plano grátis (até ${FAIXAS[0].ate} usuários). Nenhum dado é apagado.`, { title: "Cancelar assinatura", confirmText: "Cancelar assinatura", danger: true });
+  const ok = await confirmDialog(`Cancelar a assinatura? Não haverá novas cobranças.${pl.ate ? ` O plano pago vale até <b>${new Date(pl.ate).toLocaleDateString("pt-BR")}</b>;` : ""} depois disso a igreja volta para o plano grátis (até ${FAIXAS[0].ate} usuários). Nenhum dado é apagado.`, { title: "Cancelar assinatura", confirmText: "Cancelar assinatura", danger: true });
   if (!ok) return;
   try {
     await withBusy(btn, () => (DEMO ? demoAssinatura("cancelar") : callFn("assinaturaCancelar", {})));
@@ -2007,7 +2057,7 @@ const planoRoute = {
       : `Plano grátis · até ${FAIXAS[0].ate} usuários`;
     const pct = lim === Infinity ? 0 : Math.min(100, (n / lim) * 100);
     const over = n > lim;
-    const msg = `Olá! Quero assinar o Escala Sim.\nMinistério: ${igrejaNome()} (${[state.igreja?.cidade, state.igreja?.uf].filter(Boolean).join("/")})\nCódigo: ${state.igreja?.codigo || ""}\nUsuários ativos: ${n}\nFaixa: ${faixaLabel(alvo)} · ${brl(alvo.preco)}/mês`;
+    const msg = `Olá! Quero assinar o Escala Sim.\nIgreja: ${igrejaNome()} (${[state.igreja?.cidade, state.igreja?.uf].filter(Boolean).join("/")})\nCódigo: ${state.igreja?.codigo || ""}\nUsuários ativos: ${n}\nFaixa: ${faixaLabel(alvo)} · ${brl(alvo.preco)}/mês`;
     el.innerHTML = `
       ${pageHeader("Plano", `Assinatura · ${esc(igrejaNome())}`)}
       <div class="grid gap-5 lg:grid-cols-5">
@@ -2021,10 +2071,10 @@ const planoRoute = {
           <div class="mt-2 h-2.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800"><div class="h-full rounded-full ${over ? "bg-amber-500" : "bg-brand-600"}" style="width:${pct}%"></div></div>
           <p class="mt-3 text-xs text-slate-500">Contam só membros <b>aprovados e ativos</b>. Pedidos em análise, recusados e desativados não contam.${convitesReservados() ? ` Convites aguardando primeiro acesso: ${convitesReservados()}.` : ""}</p>
           ${over ? `<p class="mt-3 rounded-xl bg-amber-50 p-3 text-xs font-semibold text-amber-900 dark:bg-amber-500/10 dark:text-amber-100">${
-            igrejaReadOnly() ? `O ministério está <b>somente leitura</b>. Para voltar a editar, assine a faixa ao lado ou desative membros até ficar com ${FAIXAS[0].ate}. Nenhum dado é perdido.`
-            : pl.status === "carencia" ? `Assine até ${new Date(pl.ate).toLocaleDateString("pt-BR")}. Depois disso, com mais de ${FAIXAS[0].ate} usuários, o ministério fica <b>somente leitura</b> até assinar.`
+            igrejaReadOnly() ? `A igreja está <b>somente leitura</b>. Para voltar a editar, assine a faixa ao lado ou desative membros até ficar com ${FAIXAS[0].ate}. Nenhum dado é perdido.`
+            : pl.status === "carencia" ? `Assine até ${new Date(pl.ate).toLocaleDateString("pt-BR")}. Depois disso, com mais de ${FAIXAS[0].ate} usuários, a igreja fica <b>somente leitura</b> até assinar.`
             : "Novas aprovações estão pausadas. Quem já está na equipe continua usando normalmente."}</p>` : ""}
-          ${pl.status === "teste" ? `<p class="mt-3 rounded-xl bg-brand-50 p-3 text-xs text-brand-800 dark:bg-brand-500/10 dark:text-brand-200">Depois do teste, ministérios com até ${FAIXAS[0].ate} usuários continuam <b>grátis para sempre</b>. Com mais gente, há ${CARENCIA_DIAS} dias para assinar a faixa; depois disso, o ministério fica somente leitura até assinar.</p>` : ""}
+          ${pl.status === "teste" ? `<p class="mt-3 rounded-xl bg-brand-50 p-3 text-xs text-brand-800 dark:bg-brand-500/10 dark:text-brand-200">Depois do teste, igrejas com até ${FAIXAS[0].ate} usuários continuam <b>grátis para sempre</b>. Com mais gente, há ${CARENCIA_DIAS} dias para assinar a faixa; depois disso, a igreja fica somente leitura até assinar.</p>` : ""}
         </section>
         <section class="${UI.card} p-5 lg:col-span-3">
           <p class="text-xs font-bold uppercase tracking-wider text-slate-400">Faixas</p>
@@ -2034,7 +2084,7 @@ const planoRoute = {
             <li class="flex flex-wrap items-center gap-3 rounded-2xl border p-3 sm:flex-nowrap ${isAtual ? "border-brand-400 bg-brand-50 dark:border-brand-500/50 dark:bg-brand-500/10" : "border-slate-200 dark:border-slate-700"}">
               <span class="min-w-0 flex-1">
                 <span class="block text-sm font-bold text-slate-900 dark:text-white">${faixaLabel(f, i)}</span>
-                ${isAtual ? `<span class="block text-xs font-semibold text-brand-700 dark:text-brand-300">Faixa do seu ministério hoje (${n} usuário${n === 1 ? "" : "s"})</span>` : ""}
+                ${isAtual ? `<span class="block text-xs font-semibold text-brand-700 dark:text-brand-300">Faixa da sua igreja hoje (${n} usuário${n === 1 ? "" : "s"})</span>` : ""}
                 ${isPago && !isAtual && !temAssinatura() ? `<span class="block text-xs text-slate-500">Faixa assinada</span>` : ""}
               </span>
               <span class="text-right"><span class="block text-base font-extrabold text-slate-900 dark:text-white">${brl(f.preco)}</span>${f.preco ? `<span class="block text-[11px] text-slate-500">por mês</span>` : ""}</span>
@@ -2127,7 +2177,7 @@ const plataformaRoute = {
   render(el) {
     state.plat ||= { tab: "ministerios", filtro: "todos", busca: "", buscaPessoa: "", loaded: false };
     el.innerHTML = `
-      ${pageHeader("Painel do Escala Sim", "Todos os ministérios e pessoas · só o dono vê esta página", `<button data-plat-reload class="${UI.secondary}">↻ Atualizar</button>`)}
+      ${pageHeader("Painel do Escala Sim", "Todas as igrejas e pessoas · só o dono vê esta página", `<button data-plat-reload class="${UI.secondary}">↻ Atualizar</button>`)}
       <div data-plat-body>${loadingBlock()}</div>`;
     $("[data-plat-reload]", el).addEventListener("click", () => this.load(el));
     if (state.plat.loaded) this.draw(el); else this.load(el);
@@ -2202,7 +2252,7 @@ const plataformaRoute = {
             <span class="block text-[11px] text-slate-500">ativos${ig.pendentes ? ` · <b class="text-amber-600">${ig.pendentes} pend.</b>` : ""}</span>
           </span>
           ${icon("chevron", "h-4 w-4 shrink-0 text-slate-400")}
-        </button>`).join("") : emptyState("🔎", "Nenhum ministério encontrado", "Mude a busca ou o filtro.");
+        </button>`).join("") : emptyState("🔎", "Nenhuma igreja encontrada", "Mude a busca ou o filtro.");
       $$("[data-plat-ig]", list).forEach((b) => b.addEventListener("click", () => openPlatIgreja(b.dataset.platIg)));
     };
     $("[data-plat-q]", tb).addEventListener("input", (e) => { P.busca = e.target.value; draw(); });
@@ -2298,7 +2348,7 @@ function openPlatIgreja(id) {
             ${act("gratis", `Plano grátis (até ${FAIXAS[0].ate})`)}
             ${ig.pl.status === "bloqueada" ? "" : act("bloquear", "🔒 Bloquear", UI.danger)}
           </div>
-          <p class="mt-3 text-[11px] text-slate-400">"26 ou mais" ativa sem limite de usuários (como a BDN). Bloquear deixa o ministério somente leitura; nenhum dado é apagado.</p>
+          <p class="mt-3 text-[11px] text-slate-400">"101 ou mais" ativa sem limite de usuários (como a BDN). Bloquear deixa a igreja somente leitura; nenhum dado é apagado.</p>
         </section>
 
         <section>
@@ -2306,7 +2356,7 @@ function openPlatIgreja(id) {
           <ul class="mt-2 divide-y divide-slate-100 dark:divide-slate-800">${ms.map((p) => `
             <li class="flex items-center gap-3 py-2">
               ${avatar({ id: p.uid, name: p.name }, "h-8 w-8 text-[10px]")}
-              <span class="min-w-0 flex-1"><span class="block truncate text-sm font-semibold text-slate-800 dark:text-slate-100">${esc(p.name || "(sem nome)")}${p.uid === ig.criadoPor ? ` <span class="text-[11px] font-normal text-slate-400">· criou o ministério</span>` : ""}</span><span class="block truncate text-xs text-slate-500">${esc(p.email || "")}</span></span>
+              <span class="min-w-0 flex-1"><span class="block truncate text-sm font-semibold text-slate-800 dark:text-slate-100">${esc(p.name || "(sem nome)")}${p.uid === ig.criadoPor ? ` <span class="text-[11px] font-normal text-slate-400">· criou a igreja</span>` : ""}</span><span class="block truncate text-xs text-slate-500">${esc(p.email || "")}</span></span>
               ${roleBadge(p.role)}
               ${p.status === "pending" ? `<span class="${UI.chip} bg-amber-100 text-amber-800">pendente</span>` : p.active === false ? `<span class="${UI.chip} bg-slate-200 text-slate-600">desativado</span>` : p.status === "rejected" ? `<span class="${UI.chip} bg-rose-100 text-rose-700">recusado</span>` : ""}
             </li>`).join("") || `<li class="py-2 text-sm text-slate-500">Sem membros.</li>`}</ul>
@@ -2314,8 +2364,8 @@ function openPlatIgreja(id) {
 
         <section class="rounded-2xl border border-rose-200 p-4 dark:border-rose-500/30">
           <p class="text-xs font-bold uppercase tracking-wider text-rose-500">Zona de perigo</p>
-          <p class="mt-1 text-xs text-slate-500">Apaga o ministério e tudo dele, cancela a assinatura no cartão (se houver) e o tira de "meus ministérios" de cada pessoa.</p>
-          <button data-plat-excluir class="${UI.danger} mt-3 px-3 py-2 text-xs">🗑️ Excluir ministério</button>
+          <p class="mt-1 text-xs text-slate-500">Apaga a igreja e tudo dela, cancela a assinatura no cartão (se houver) e a tira de "minhas igrejas" de cada pessoa.</p>
+          <button data-plat-excluir class="${UI.danger} mt-3 px-3 py-2 text-xs">🗑️ Excluir igreja</button>
         </section>
       </div>`
   });
@@ -2345,7 +2395,7 @@ function openPlatIgreja(id) {
       txt = `Ativar <b>${esc(ig.nome)}</b> na faixa <b>${faixaLabel(f)}</b> (${brl(f.preco)}/mês)?<br>Use depois de confirmar o pagamento.${lim && ig.ativos > lim ? `<br><br>⚠️ Hoje eles têm <b>${ig.ativos}</b> usuários ativos, acima dessa faixa: novas aprovações ficam pausadas.` : ""}`;
     } else if (a === "gratis") {
       plano = { status: "teste", testeAte: Timestamp.fromMillis(Date.now() - (CARENCIA_DIAS + 1) * DAY) };
-      txt = `Colocar <b>${esc(ig.nome)}</b> no <b>plano grátis</b> (até ${FAIXAS[0].ate} usuários)?${ig.ativos > FAIXAS[0].ate ? `<br><br>⚠️ Eles têm <b>${ig.ativos}</b> usuários ativos: o ministério fica <b>somente leitura</b> até assinar ou desativar membros.` : ""}`;
+      txt = `Colocar <b>${esc(ig.nome)}</b> no <b>plano grátis</b> (até ${FAIXAS[0].ate} usuários)?${ig.ativos > FAIXAS[0].ate ? `<br><br>⚠️ Eles têm <b>${ig.ativos}</b> usuários ativos: a igreja fica <b>somente leitura</b> até assinar ou desativar membros.` : ""}`;
     } else if (a === "bloquear") {
       plano = { status: "bloqueada" };
       txt = `Bloquear <b>${esc(ig.nome)}</b>?<br>Todos continuam vendo os dados, mas ninguém consegue criar ou editar nada até você liberar de novo.`;
@@ -2404,16 +2454,16 @@ const normNome = (v) => String(v || "").trim().toLowerCase().replace(/\s+/g, " "
 /** Confirmação forte: a pessoa digita o nome do ministério. */
 function openExcluirMinisterio({ id, nome, ativos = 0, porDono = false, onDone }) {
   const m = openModal({
-    title: "Excluir ministério",
+    title: "Excluir igreja",
     size: "sm",
     body: `
       <div class="space-y-4 text-sm text-slate-600 dark:text-slate-300">
-        <p class="rounded-xl bg-rose-50 p-3 font-semibold text-rose-800 dark:bg-rose-500/10 dark:text-rose-200">⚠️ Isso apaga <b>para sempre</b> o ministério <b>${esc(nome)}</b>: escalas, músicas, chat, agenda, áudio, membros, convites e o código de entrada. Não dá para desfazer.</p>
+        <p class="rounded-xl bg-rose-50 p-3 font-semibold text-rose-800 dark:bg-rose-500/10 dark:text-rose-200">⚠️ Isso apaga <b>para sempre</b> a igreja <b>${esc(nome)}</b>: escalas de todos os ministérios, músicas, chat, agenda, membros, convites e o código de entrada. Não dá para desfazer.</p>
         <ul class="list-disc space-y-1 pl-5 text-xs">
-          <li>${ativos ? `As <b>${ativos}</b> pessoas da equipe perdem o acesso a este ministério` : "A equipe perde o acesso a este ministério"} (as contas delas continuam, para usar outros ministérios).</li>
+          <li>${ativos ? `As <b>${ativos}</b> pessoas da equipe perdem o acesso a esta igreja` : "A equipe perde o acesso a esta igreja"} (as contas delas continuam, para usar outras igrejas).</li>
           <li>Se houver assinatura no cartão, ela é cancelada e não há novas cobranças.</li>
         </ul>
-        <div><label class="${UI.label}" for="ex-nome">Para confirmar, digite o nome do ministério</label>
+        <div><label class="${UI.label}" for="ex-nome">Para confirmar, digite o nome da igreja</label>
           <input id="ex-nome" class="${UI.input}" autocomplete="off" placeholder="${esc(nome)}"></div>
       </div>`,
     footer: `<button class="${UI.secondary}" data-close>Cancelar</button><button class="${UI.btn} bg-rose-600 text-white hover:bg-rose-700" data-go disabled>Excluir para sempre</button>`
@@ -2429,8 +2479,8 @@ function openExcluirMinisterio({ id, nome, ativos = 0, porDono = false, onDone }
         return callFn("excluirMinisterio", { igrejaId: id, confirmacao: inp.value });
       });
       m.close();
-      if (res?.data?.demo) return toast("🧪 Demonstração: nada foi apagado. No app de verdade, o ministério seria excluído agora.", "info", 7000);
-      toast(`Ministério "${nome}" excluído.`, "success", 6000);
+      if (res?.data?.demo) return toast("🧪 Demonstração: nada foi apagado. No app de verdade, a igreja seria excluída agora.", "info", 7000);
+      toast(`Igreja "${nome}" excluída.`, "success", 6000);
       onDone?.();
       // Era o ministério aberto: volta para a escolha de ministérios
       if (state.igrejaId === id && state.authUser) leaveIgreja(state.authUser, id, "");
@@ -2452,10 +2502,10 @@ function openExcluirPessoa(p, igNome, onDone) {
         <p>Excluir <b>${esc(p.name || p.email || "esta pessoa")}</b>${p.email ? ` (${esc(p.email)})` : ""}?</p>
         <ul class="list-disc space-y-1 pl-5 text-xs">
           <li>Apaga o <b>login</b> e os dados da conta. Ela não consegue mais entrar (pode criar uma conta nova depois).</li>
-          <li>Sai de <b>${p.igs.length}</b> ministério${p.igs.length === 1 ? "" : "s"}: ${p.igs.map((x) => esc(igNome[x.igrejaId] || x.igrejaId)).join(", ")}.</li>
+          <li>Sai de <b>${p.igs.length}</b> igreja${p.igs.length === 1 ? "" : "s"}: ${p.igs.map((x) => esc(igNome[x.igrejaId] || x.igrejaId)).join(", ")}.</li>
           <li>Escalas antigas continuam mostrando o nome dela, para o histórico não quebrar.</li>
         </ul>
-        ${unicaAdmin.length ? `<p class="rounded-xl bg-amber-50 p-3 text-xs font-semibold text-amber-900 dark:bg-amber-500/10 dark:text-amber-100">Ela é Admin em: ${unicaAdmin.map(esc).join(", ")}. Confira se esses ministérios têm outra pessoa Admin.</p>` : ""}
+        ${unicaAdmin.length ? `<p class="rounded-xl bg-amber-50 p-3 text-xs font-semibold text-amber-900 dark:bg-amber-500/10 dark:text-amber-100">Ela é Admin em: ${unicaAdmin.map(esc).join(", ")}. Confira se essas igrejas têm outra pessoa Admin.</p>` : ""}
         <p class="text-xs font-semibold text-rose-600">Não dá para desfazer.</p>
       </div>`,
     footer: `<button class="${UI.secondary}" data-close>Cancelar</button><button class="${UI.btn} bg-rose-600 text-white hover:bg-rose-700" data-go>Excluir pessoa</button>`
@@ -2484,9 +2534,9 @@ function openExcluirConta() {
       <div class="space-y-3 text-sm text-slate-600 dark:text-slate-300">
         <p class="rounded-xl bg-rose-50 p-3 font-semibold text-rose-800 dark:bg-rose-500/10 dark:text-rose-200">⚠️ Sua conta e seus dados pessoais são apagados <b>para sempre</b>. Não dá para desfazer.</p>
         <ul class="list-disc space-y-1 pl-5 text-xs">
-          <li>Você sai de ${minhas.length > 1 ? `todos os seus <b>${minhas.length}</b> ministérios` : "seu ministério"} e não consegue mais entrar com este e-mail (pode criar uma conta nova depois).</li>
+          <li>Você sai de ${minhas.length > 1 ? `todas as suas <b>${minhas.length}</b> igrejas` : "sua igreja"} e não consegue mais entrar com este e-mail (pode criar uma conta nova depois).</li>
           <li>Escalas antigas continuam mostrando seu nome, para o histórico da equipe.</li>
-          <li>Se você for a <b>única pessoa Admin</b> de um ministério com mais gente, torne outra pessoa Admin antes (em Membros). Se estiver sozinha num ministério, ele é excluído junto.</li>
+          <li>Se você for a <b>única pessoa Admin</b> de uma igreja com mais gente, torne outra pessoa Admin antes (em Membros). Se estiver sozinha numa igreja, ela é excluída junto.</li>
         </ul>
         <div><label class="${UI.label}" for="ex-conta">Para confirmar, digite EXCLUIR</label>
           <input id="ex-conta" class="${UI.input}" autocomplete="off" placeholder="EXCLUIR"></div>
@@ -2522,7 +2572,7 @@ function openIgrejaForm() {
   const ig = state.igreja;
   let logo = ig.logo || "";
   const m = openModal({
-    title: "Dados do ministério",
+    title: "Dados da igreja",
     body: `
       <form id="igEditForm" class="space-y-4" novalidate>
         <div class="flex items-center gap-4">
@@ -2533,13 +2583,13 @@ function openIgrejaForm() {
           </div>
         </div>
         <p class="-mt-2 text-xs text-slate-500">Aparece no topo do app para toda a equipe. Use uma imagem quadrada; ela é recortada no centro.</p>
-        <div><label class="${UI.label}">Nome do ministério *</label><input name="igNome" required maxlength="80" class="${UI.input}" value="${esc(ig.nome || "")}"></div>
+        <div><label class="${UI.label}">Nome da igreja *</label><input name="igNome" required maxlength="80" class="${UI.input}" value="${esc(ig.nome || "")}"></div>
         <div class="grid grid-cols-[1fr_6rem] gap-3">
           <div><label class="${UI.label}">Cidade *</label><input name="cidade" required maxlength="60" class="${UI.input}" value="${esc(ig.cidade || "")}"></div>
           <div><label class="${UI.label}">UF *</label><select name="uf" required class="${UI.input}"><option value="">—</option>${UFS.map((u) => `<option ${u === ig.uf ? "selected" : ""}>${u}</option>`).join("")}</select></div>
         </div>
       </form>`,
-    footer: `<button type="button" class="${UI.ghost} mr-auto px-3 text-rose-600 dark:text-rose-400" data-excluir>Excluir ministério</button><button class="${UI.secondary}" data-cancel>Cancelar</button><button class="${UI.primary}" data-save>${icon("check", "h-4 w-4")} Salvar</button>`
+    footer: `<button type="button" class="${UI.ghost} mr-auto px-3 text-rose-600 dark:text-rose-400" data-excluir>Excluir igreja</button><button class="${UI.secondary}" data-cancel>Cancelar</button><button class="${UI.primary}" data-save>${icon("check", "h-4 w-4")} Salvar</button>`
   });
   const f = $("#igEditForm", m.el);
   $("[data-excluir]", m.el).addEventListener("click", () => {
@@ -2561,17 +2611,17 @@ function openIgrejaForm() {
   $("[data-cancel]", m.el).addEventListener("click", m.close);
   $("[data-save]", m.el).addEventListener("click", async (e) => {
     const data = { nome: f.igNome.value.trim(), cidade: f.cidade.value.trim(), uf: f.uf.value };
-    if (!data.nome || !data.cidade || !data.uf) return toast("Informe o nome do ministério, a cidade e a UF.", "warning");
+    if (!data.nome || !data.cidade || !data.uf) return toast("Informe o nome da igreja, a cidade e a UF.", "warning");
     try {
       await withBusy(e.currentTarget, async () => {
         const batch = writeBatch(db);
         batch.update(doc(db, "igrejas", state.igrejaId), { ...data, logo: logo || deleteField(), atualizadoEm: serverTimestamp() });
         batch.set(doc(db, "contas", myId(), "igrejas", state.igrejaId), { nome: data.nome, cidade: data.cidade }, { merge: true });
-        if (ig.codigo) batch.set(doc(db, "codigos", ig.codigo), { igrejaId: state.igrejaId, nome: data.nome });
+        if (ig.codigo) batch.set(doc(db, "codigos", ig.codigo), { igrejaId: state.igrejaId, nome: data.nome, ministerios: ministerios().map((m) => ({ id: m.id, nome: m.nome, emoji: m.emoji || "" })) });
         await batch.commit();
       });
       m.close();
-      toast("Dados do ministério salvos!");
+      toast("Dados da igreja salvos!");
     } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
   });
 }
@@ -2580,7 +2630,7 @@ function openIgrejaForm() {
 function openIgrejasMenu() {
   const user = state.authUser;
   const m = openModal({
-    title: "Meus ministérios",
+    title: "Minhas igrejas",
     size: "sm",
     body: `
       <div class="space-y-2">
@@ -2589,15 +2639,15 @@ function openIgrejasMenu() {
           return `
           <button data-ig="${esc(ig.id)}" class="flex w-full items-center gap-3 rounded-2xl border p-3 text-left transition ${cur ? "border-brand-400 bg-brand-50 dark:border-brand-500/50 dark:bg-brand-500/10" : "border-slate-200 hover:border-brand-300 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"}">
             ${cur && state.igreja?.logo ? logoMark("h-10 w-10", state.igreja.logo) : `<span class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-slate-100 text-lg dark:bg-slate-800">⛪</span>`}
-            <span class="min-w-0 flex-1"><span class="block truncate text-sm font-bold text-slate-900 dark:text-white">${esc(cur ? igrejaNome() : ig.nome || "Ministério")}</span>${ig.cidade ? `<span class="block truncate text-xs text-slate-500">${esc(ig.cidade)}</span>` : ""}</span>
+            <span class="min-w-0 flex-1"><span class="block truncate text-sm font-bold text-slate-900 dark:text-white">${esc(cur ? igrejaNome() : ig.nome || "Igreja")}</span>${ig.cidade ? `<span class="block truncate text-xs text-slate-500">${esc(ig.cidade)}</span>` : ""}</span>
             ${cur ? `<span class="rounded-full bg-brand-600 px-2 py-0.5 text-[11px] font-bold text-white">Aberta</span>` : icon("chevron", "h-4 w-4 text-slate-400")}
           </button>`;
         }).join("")}
         <button data-other class="flex w-full items-center gap-3 rounded-2xl border border-dashed border-slate-300 p-3 text-left text-sm font-semibold text-slate-600 hover:border-brand-400 hover:text-brand-700 dark:border-slate-600 dark:text-slate-300">
           <span class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-slate-50 dark:bg-slate-800">${icon("plus", "h-5 w-5")}</span>
-          Entrar ou cadastrar outro ministério
+          Entrar ou cadastrar outra igreja
         </button>
-        ${isAdmin() && state.profile && isApproved(state.profile) ? `<button data-edit-ig class="${UI.secondary} mt-2 w-full">⚙️ Logo e dados do ministério</button>` : ""}
+        ${isAdmin() && state.profile && isApproved(state.profile) ? `<button data-edit-ig class="${UI.secondary} mt-2 w-full">⚙️ Logo e dados da igreja</button>` : ""}
       </div>`
   });
   $("[data-edit-ig]", m.el)?.addEventListener("click", () => { m.close(); openIgrejaForm(); });
@@ -2613,6 +2663,8 @@ function router() {
   if (!state.shellRendered) return;
   const [, route = "dashboard", param] = (location.hash || "#/dashboard").split("/");
   const view = routes[route] || routes.dashboard;
+  if (route === "audio") { location.hash = "#/ministerio/audio"; return; } // endereço antigo da aba Áudio
+  if (["escalas", "escala", "repertorio", "relatorios"].includes(route) && !isLouvor()) { location.hash = "#/ministerios"; return; }
   if (route === "relatorios" && !can.viewReports()) { location.hash = "#/dashboard"; return; }
   if (route === "plano" && !isAdmin()) { location.hash = "#/dashboard"; return; }
   if (route === "plataforma" && !state.dono) { location.hash = "#/dashboard"; return; }
@@ -2856,6 +2908,7 @@ routes.dashboard = {
           <span class="min-w-0 flex-1"><b>${pendingCount} novo${pendingCount > 1 ? "s" : ""} cadastro${pendingCount > 1 ? "s" : ""} aguardando aprovação</b><span class="block text-xs opacity-80">Toque para revisar em Membros</span></span>
           ${icon("chevron", "h-5 w-5 shrink-0")}
         </a>` : ""}
+      ${choquesHTML(choquesEscalas())}
       ${conflicts.length ? `
         <section class="mb-6 overflow-hidden rounded-3xl border-2 border-rose-300 bg-rose-50 shadow-lg shadow-rose-500/10 dark:border-rose-500/50 dark:bg-rose-500/10" role="alert">
           <div class="flex items-center gap-3 bg-rose-600 px-5 py-3 text-white">
@@ -2885,18 +2938,20 @@ routes.dashboard = {
       <div class="mb-6">
         <p class="text-sm text-slate-500 dark:text-slate-400">${capitalize(fmtLong(today))}</p>
         <h1 class="mt-1 text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white sm:text-3xl">${greet}, ${esc(firstName(me.name))} 👋</h1>
-        <div class="mt-2 flex flex-wrap gap-1.5">${roleBadge(me.role)}${(me.functions || []).map(fnBadge).join("")}</div>
+        <div class="mt-2 flex flex-wrap gap-1.5">${roleBadge(me.role)}${isLouvor() ? (me.functions || []).map(fnBadge).join("") : minVisiveis().filter((m) => participa(m.id) && m.id !== LOUVOR_ID).map((m) => `<span class="${UI.chip} bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200">${esc(m.emoji || "⛪")} ${esc(m.nome)}</span>`).join("")}</div>
       </div>
-      ${dashAudioHTML()}
+      ${dashMinHTML()}
 
-      <div class="grid grid-cols-3 gap-3">
+      ${isLouvor() ? `<div class="grid grid-cols-3 gap-3">
         ${stat(upcoming.length, "Próximas escalas", "calendar", "bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300")}
         ${stat(monthCount, "Neste mês", "clock", "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300")}
         ${stat(yearCount, `Em ${today.slice(0, 4)}`, "chart", "bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-300")}
-      </div>
+      </div>` : ""}
 
-      <div class="mt-6 grid gap-6 lg:grid-cols-3">
+      <div class="${isLouvor() ? "mt-6" : ""} grid gap-6 lg:grid-cols-3">
         <section class="min-w-0 lg:col-span-2">
+          ${isLouvor() ? "" : dashMinOutrosHTML()}
+          <div class="${isLouvor() ? "" : "hidden"}">
           <h2 class="mb-3 text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Sua próxima escala</h2>
           ${next ? `
             <div class="overflow-hidden rounded-3xl bg-gradient-to-br from-brand-600 via-brand-700 to-indigo-700 p-5 text-white shadow-xl shadow-brand-700/20 sm:p-6">
@@ -2921,8 +2976,9 @@ routes.dashboard = {
             <div class="space-y-3">${upcoming.slice(1, 4).map(scheduleCard).join("")}</div>` : ""}
 
           ${nextAll.length ? `
-            <h2 class="mb-3 mt-6 text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Próximas do ministério</h2>
+            <h2 class="mb-3 mt-6 text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Próximas do louvor</h2>
             <div class="space-y-3">${nextAll.map(scheduleCard).join("")}</div>` : ""}
+          </div>
         </section>
 
         <aside class="min-w-0 space-y-4">
@@ -2950,7 +3006,7 @@ routes.dashboard = {
               </a></li>`).join("")}</ul>` : `<p class="text-xs text-slate-500">Nenhum evento agendado.</p>`}
           </div>
 
-          <div class="grid grid-cols-2 gap-3">
+          <div class="grid grid-cols-2 gap-3 ${isLouvor() ? "" : "hidden"}">
             <button data-action="metronome" class="${UI.card} flex flex-col items-start gap-2 p-4 text-left transition hover:shadow-md"><span class="grid h-9 w-9 place-items-center rounded-xl bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300">${icon("metronome")}</span><span class="text-sm font-bold">Metrônomo</span></button>
             <a href="#/repertorio" class="${UI.card} flex flex-col items-start gap-2 p-4 transition hover:shadow-md"><span class="grid h-9 w-9 place-items-center rounded-xl bg-orange-50 text-orange-600 dark:bg-orange-500/15 dark:text-orange-300">${icon("music")}</span><span class="text-sm font-bold">Repertório</span></a>
           </div>
@@ -2977,7 +3033,7 @@ routes.escalas = {
   render(el) {
     const f = state.filters.escalas;
     el.innerHTML = `
-      ${pageHeader("Escalas", "Cultos, ensaios e eventos do ministério", can.createSchedule() ? `<button data-action="new-schedule" class="${UI.primary}">${icon("plus", "h-4 w-4")} Nova escala</button>` : "")}
+      ${pageHeader("Escalas", "Cultos, ensaios e eventos do louvor", can.createSchedule() ? `<button data-action="new-schedule" class="${UI.primary}">${icon("plus", "h-4 w-4")} Nova escala</button>` : "")}
       <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between" data-no-print>
         <div class="no-scrollbar flex gap-2 overflow-x-auto" data-scope>
           <button data-v="all" class="${UI.pill(f.scope === "all")}">Todas as escalas</button>
@@ -2993,7 +3049,8 @@ routes.escalas = {
         <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400">${icon("search", "h-4 w-4")}</span>
         <input data-q type="search" value="${esc(f.q)}" placeholder="Buscar por título, música ou membro…" class="${UI.input} pl-10">
       </div>
-      <div data-list></div>`;
+      <div data-list></div>
+      <div class="mt-6" data-no-print>${pendCardHTML(LOUVOR_ID)}</div>`;
     $$("[data-scope] button", el).forEach((b) => b.addEventListener("click", () => { f.scope = b.dataset.v; this.render(el); }));
     $$("[data-when] button", el).forEach((b) => b.addEventListener("click", () => { f.when = b.dataset.v; this.render(el); }));
     $("[data-q]", el).addEventListener("input", debounce((e) => { f.q = e.target.value; this.refresh(el); }, 150));
@@ -3002,6 +3059,7 @@ routes.escalas = {
   refresh(el) {
     const list = $("[data-list]", el);
     if (!list) return this.render(el);
+    refreshPend(el);
     if (!state.loaded.schedules) { list.innerHTML = loadingBlock(); return; }
     const f = state.filters.escalas;
     const today = todayISO();
@@ -3330,7 +3388,7 @@ routes.escala = {
 // ---------------------------------------------------------------------
 // Componente: Seletor de participantes (agrupado por função)
 // ---------------------------------------------------------------------
-function createParticipantPicker(host, initial, getDate) {
+function createParticipantPicker(host, initial, getDate, getRef = () => ({})) {
   const sel = new Map(); // key "uid|fn" -> {uid,name,function}
   for (const p of initial || []) sel.set(`${p.uid}|${p.function}`, { ...p });
   let showAll = false;
@@ -3341,6 +3399,8 @@ function createParticipantPicker(host, initial, getDate) {
   function optionHTML(u, fn, date) {
     const un = unavailabilityFor(u.id, date);
     const other = [...sel.values()].filter((p) => p.uid === u.id && p.function !== fn).map((p) => p.function);
+    const oc = ocupacoesDe(u.id, date, { mid: LOUVOR_ID, ...getRef() });
+    const choque = oc.filter((x) => x.conflito), dia = oc.filter((x) => !x.conflito);
     return `
       <li role="option">
         <button type="button" data-pick-uid="${esc(u.id)}" data-search="${esc((u.name || "").toLowerCase())}"
@@ -3348,9 +3408,11 @@ function createParticipantPicker(host, initial, getDate) {
           ${avatar(u, "h-8 w-8 text-[10px] !ring-0")}
           <span class="min-w-0 flex-1">
             <span class="block truncate text-sm font-semibold text-slate-800 group-hover:text-brand-700 dark:text-slate-100 dark:group-hover:text-brand-200">${esc(u.name)}</span>
-            ${un || other.length ? `<span class="mt-0.5 flex flex-wrap gap-1">
+            ${un || other.length || oc.length ? `<span class="mt-0.5 flex flex-wrap gap-1">
               ${un ? `<span class="rounded-full bg-rose-100 px-1.5 text-[10.5px] font-bold leading-[18px] text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">⚠ Indisponível${un.reason ? `: ${esc(un.reason)}` : ""}</span>` : ""}
               ${other.length ? `<span class="rounded-full bg-slate-100 px-1.5 text-[10.5px] font-semibold leading-[18px] text-slate-600 dark:bg-slate-700 dark:text-slate-300">Já está como ${esc(other.join(", "))}</span>` : ""}
+              ${choque.length ? `<span class="rounded-full bg-rose-100 px-1.5 text-[10.5px] font-bold leading-[18px] text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">⚠ Mesmo horário: ${esc(choque.map((x) => x.label).join(", "))}</span>` : ""}
+              ${dia.length ? `<span class="rounded-full bg-amber-100 px-1.5 text-[10.5px] font-semibold leading-[18px] text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">Neste dia: ${esc(dia.map((x) => x.label).join(", "))}</span>` : ""}
             </span>` : ""}
           </span>
           <span class="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-brand-600 text-white opacity-0 shadow-sm transition group-hover:opacity-100 group-focus-visible:opacity-100">${icon("plus", "h-4 w-4")}</span>
@@ -3402,11 +3464,15 @@ function createParticipantPicker(host, initial, getDate) {
     const selectedUnav = [...new Set([...sel.values()].map((p) => p.uid))]
       .map((uid) => ({ uid, un: unavailabilityFor(uid, date), name: (userById(uid) || {}).name }))
       .filter((x) => x.un);
+    const selectedChoque = [...new Set([...sel.values()].map((p) => p.uid))]
+      .map((uid) => ({ uid, name: (userById(uid) || {}).name, oc: ocupacoesDe(uid, date, { mid: LOUVOR_ID, ...getRef() }).filter((x) => x.conflito) }))
+      .filter((x) => x.oc.length);
     host.innerHTML = `
       <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
         <p class="text-xs text-slate-500"><b data-count>${new Set([...sel.values()].map((p) => p.uid)).size}</b> pessoa(s) selecionada(s) ${date ? "" : "· <span class='text-amber-600'>defina a data para checar indisponibilidades</span>"}</p>
         <label class="flex items-center gap-2 text-xs font-medium text-slate-500"><input type="checkbox" data-showall ${showAll ? "checked" : ""} class="rounded accent-brand-600"> Listar todos os membros em cada função</label>
       </div>
+      ${selectedChoque.length ? `<div class="mb-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">⚠ <b>Escalados em outro ministério no mesmo horário:</b> ${selectedChoque.map((x) => `${esc(x.name)} (${esc(x.oc.map((o) => o.label).join(", "))})`).join("; ")}</div>` : ""}
       ${selectedUnav.length ? `<div class="mb-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">⚠ <b>Indisponíveis nesta data:</b> ${selectedUnav.map((x) => `${esc(x.name)}${x.un.reason ? ` (${esc(x.un.reason)})` : ""}`).join(", ")}</div>` : ""}
       <div class="rounded-2xl border border-slate-200 shadow-sm dark:border-slate-700">
         ${FUNCTIONS.map((fn, i) => {
@@ -3428,7 +3494,7 @@ function createParticipantPicker(host, initial, getDate) {
                 ${chosen.length ? `<div class="flex flex-wrap gap-2">${chosen.map((p) => {
                   const u = userById(p.uid);
                   const nm = u?.name || p.name;
-                  const un = unavailabilityFor(p.uid, date);
+                  const un = unavailabilityFor(p.uid, date) || ocupacoesDe(p.uid, date, { mid: LOUVOR_ID, ...getRef() }).some((x) => x.conflito);
                   return `<span class="inline-flex max-w-full items-center gap-2 rounded-full border py-1 pl-1 pr-1.5 text-sm font-semibold shadow-sm ${un ? "border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-300" : "border-brand-200 bg-white text-slate-800 dark:border-brand-500/30 dark:bg-slate-800 dark:text-slate-100"}" title="${un ? "Indisponível" + (un.reason ? ": " + esc(un.reason) : "") : ""}">
                     ${avatar({ id: p.uid, name: nm }, "h-7 w-7 text-[10px] !ring-0")}
                     <span class="truncate">${esc(nm)}${un ? " ⚠" : ""}</span>
@@ -3694,9 +3760,10 @@ function openScheduleForm(existing = null, prefill = {}) {
     footer: `<button class="${UI.secondary}" data-cancel>Cancelar</button><button class="${UI.primary}" data-save>${icon("check", "h-4 w-4")} ${existing ? "Salvar alterações" : "Criar escala"}</button>`
   });
   const form = $("#schedForm", m.el);
-  const picker = createParticipantPicker($("[data-participants]", m.el), s.participants, () => form.date.value);
+  const picker = createParticipantPicker($("[data-participants]", m.el), s.participants, () => form.date.value, () => ({ id: existing?.id, hora: form.time.value }));
   const setlist = createSetlistEditor($("[data-setlist]", m.el), s.songs);
   form.date.addEventListener("change", () => picker.refresh());
+  form.time.addEventListener("change", () => picker.refresh());
   $("[data-template]", m.el).addEventListener("click", () => { if (!form.roteiro.value.trim() || confirm("Substituir os comentários atuais pelo modelo?")) form.roteiro.value = ROTEIRO_TEMPLATE; });
   $("[data-cancel]", m.el).addEventListener("click", m.close);
   $("[data-save]", m.el).addEventListener("click", async (e) => {
@@ -4034,7 +4101,7 @@ routes.repertorio = {
       (!f.tag || (s.tags || []).includes(f.tag)));
     if (!items.length) {
       list.innerHTML = emptyState("🎵", state.songs.length ? "Nenhuma música encontrada" : "Repertório vazio",
-        state.songs.length ? "Tente outro filtro." : "Cadastre as músicas que o ministério toca.",
+        state.songs.length ? "Tente outro filtro." : "Cadastre as músicas que o louvor toca.",
         can.createSong() && !state.songs.length ? `<button data-action="new-song" class="${UI.primary}">${icon("plus", "h-4 w-4")} Cadastrar música</button>` : "");
       return;
     }
@@ -4166,12 +4233,17 @@ routes.membros = {
         <input data-q type="search" value="${esc(f.q)}" placeholder="Buscar membro…" class="${UI.input} pl-10">
       </div>
       <div class="no-scrollbar mb-5 flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible">
-        <button data-fn="" class="${UI.pill(!f.fn)}">Todos</button>
-        ${FUNCTIONS.map((fn) => `<button data-fn="${esc(fn)}" class="${UI.pill(f.fn === fn)}">${FUNCTION_STYLE[fn].icon} ${esc(fn)}</button>`).join("")}
+        <button data-min="" class="${UI.pill(!f.min)}">Todos</button>
+        ${ministerios().map((m) => `<button data-min="${esc(m.id)}" class="${UI.pill(f.min === m.id)}">${esc(m.emoji || "⛪")} ${esc(m.nome)}</button>`).join("")}
       </div>
+      ${f.min === LOUVOR_ID ? `<div class="no-scrollbar -mt-3 mb-5 flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible">
+        <button data-fn="" class="${UI.pill(!f.fn)} !py-1 text-xs">Todas as funções</button>
+        ${FUNCTIONS.map((fn) => `<button data-fn="${esc(fn)}" class="${UI.pill(f.fn === fn)} !py-1 text-xs">${FUNCTION_STYLE[fn].icon} ${esc(fn)}</button>`).join("")}
+      </div>` : ""}
       <div data-list></div>`;
     $("[data-q]", el).addEventListener("input", debounce((e) => { f.q = e.target.value; this.refresh(el); }, 150));
     $$("[data-fn]", el).forEach((b) => b.addEventListener("click", () => { f.fn = b.dataset.fn; this.render(el); }));
+    $$("[data-min]", el).forEach((b) => b.addEventListener("click", () => { f.min = b.dataset.min; f.fn = ""; this.render(el); }));
     this.refresh(el);
   },
   refresh(el) {
@@ -4184,7 +4256,8 @@ routes.membros = {
     const items = state.users.filter((u) =>
       (isAdmin() || u.active !== false) && isApproved(u) &&
       (!q || norm(`${u.name} ${u.email} ${u.phone}`).includes(q)) &&
-      (!f.fn || (u.functions || []).includes(f.fn)));
+      (!f.min || participa(f.min, u) || lideraMin(f.min, u)) &&
+      (!f.fn || f.min !== LOUVOR_ID || (u.functions || []).includes(f.fn)));
     const invites = isAdmin() ? state.invites.filter((i) => !q || norm(`${i.name} ${i.email}`).includes(q)) : [];
     const pend = isAdmin() ? pendingUsers().filter((u) => !q || norm(`${u.name} ${u.email}`).includes(q))
       .sort((a, b) => (userStatus(a) === "pending" ? 0 : 1) - (userStatus(b) === "pending" ? 0 : 1) || byName(a, b)) : [];
@@ -4201,7 +4274,7 @@ routes.membros = {
             <div class="min-w-0 flex-1">
               <p class="flex flex-wrap items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-white">${esc(u.name)}${rej ? `<span class="${UI.chip} bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">Recusado</span>` : ""}</p>
               <p class="truncate text-xs text-slate-500">${esc(u.email || "")}${u.phone ? ` · ${esc(u.phone)}` : ""}${u.birthday ? ` · 🎂 ${esc(fmtDate(u.birthday, { day: "2-digit", month: "2-digit" }))}` : ""}</p>
-              <div class="mt-1 flex flex-wrap gap-1">${(u.functions || []).map(fnBadge).join("")}</div>
+              <div class="mt-1 flex flex-wrap gap-1">${membroMinHTML(u)}</div>
             </div>
             <div class="flex w-full flex-wrap justify-end gap-2 sm:w-auto">
               <select data-approve-role="${u.id}" class="${UI.input} !w-auto !py-1.5 text-xs" title="Perfil de acesso">
@@ -4250,7 +4323,7 @@ routes.membros = {
               </div>
             </div>
           </div>
-          <div class="mt-3 flex flex-wrap gap-1.5">${(u.functions || []).map(fnBadge).join("") || `<span class="text-xs text-slate-400">Sem funções definidas</span>`}</div>
+          <div class="mt-3 flex flex-wrap gap-1.5">${membroMinHTML(u)}</div>
           <div class="mt-3 flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
             ${wa ? `<a href="${wa}" target="_blank" rel="noopener" class="${UI.btn} bg-emerald-50 px-3 py-1.5 text-xs text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:text-emerald-300">${icon("phone", "h-4 w-4")} WhatsApp</a>` : ""}
             ${can.manageMembers() ? `
@@ -4262,6 +4335,19 @@ routes.membros = {
       }).join("")}</div>`;
   }
 };
+
+// Ministérios da pessoa (e as funções no Louvor) nos cartões de Membros
+function membroMinHTML(u) {
+  const ids = [...new Set([...meusMin(u), ...(u.lidera || [])])];
+  const chips = ids.map((id) => {
+    const m = minById(id) || (id === LOUVOR_ID ? MIN_LOUVOR : null);
+    if (!m || m.ativo === false) return "";
+    const lider = id === LOUVOR_ID ? u.role === "ministro" : lideraMin(id, u);
+    const base = `<span class="${UI.chip} bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200">${esc(m.emoji || "⛪")} ${esc(m.nome)}${lider ? " · líder" : ""}</span>`;
+    return id === LOUVOR_ID ? base + (u.functions || []).map(fnBadge).join("") : base;
+  }).join("");
+  return chips || `<span class="text-xs text-slate-400">Sem ministério definido</span>`;
+}
 
 // Chips de seleção múltipla das funções no ministério
 function functionChipsHTML(selected = []) {
@@ -4276,11 +4362,14 @@ function functionChipsHTML(selected = []) {
  * Valida aniversário e funções. Retorna a mensagem de erro ou null.
  * requireAll: true no cadastro de novos usuários (campos obrigatórios).
  */
-function validateMemberData({ birthday, functions }, requireAll = false) {
+function validateMemberData({ birthday, functions, ministerios }, requireAll = false) {
   if (requireAll && !birthday) return "Informe a data de aniversário.";
   if (birthday && !/^\d{4}-\d{2}-\d{2}$/.test(birthday)) return "Data de aniversário inválida.";
   if (birthday && birthday > todayISO()) return "A data de aniversário não pode ser maior que a data atual.";
-  if (requireAll && !(functions || []).length) return "Selecione ao menos uma função no ministério.";
+  if (Array.isArray(ministerios)) {
+    if (!ministerios.length) return "Selecione ao menos um ministério.";
+    if (requireAll && ministerios.includes(LOUVOR_ID) && !(functions || []).length) return "Selecione ao menos uma função no louvor.";
+  } else if (requireAll && !(functions || []).length) return "Selecione ao menos uma função no ministério.";
   return null;
 }
 
@@ -4305,9 +4394,17 @@ function memberFormHTML(u, mode) {
           </div>
           ${u.id === myId() ? `<p class="mt-1 text-xs text-slate-400">Você não pode alterar o seu próprio perfil de acesso.</p>` : `<p class="mt-1 text-xs text-slate-400"><b>Admin:</b> acesso total · <b>Ministro:</b> cria escalas e músicas · <b>User:</b> visualiza e edita músicas/comentários.</p>`}
         </div>` : ""}
-      <div class="sm:col-span-2"><label class="${UI.label}">Funções no ministério${mode === "new" ? " * <span class='normal-case font-normal'>(selecione ao menos uma)</span>" : ""}</label>
+      <div class="sm:col-span-2"><label class="${UI.label}">Ministérios${mode === "new" ? " *" : ""}</label>
+        ${minChipsHTML(ministerios(), mode === "new" ? [] : meusMin(u))}
+      </div>
+      <div data-louvor-fns class="sm:col-span-2 ${mode !== "new" && meusMin(u).includes(LOUVOR_ID) ? "" : "hidden"}"><label class="${UI.label}">Funções no louvor${mode === "new" ? " * <span class='normal-case font-normal'>(selecione ao menos uma)</span>" : ""}</label>
         ${functionChipsHTML(u.functions)}
       </div>
+      ${mode !== "self" && isAdmin() && minSimples().length ? `
+        <div class="sm:col-span-2"><label class="${UI.label}">Líder de <span class="normal-case font-normal">(monta a escala desses ministérios)</span></label>
+          ${minChipsHTML(minSimples(), u.lidera || [], "lidera")}
+          <p class="mt-1 text-xs text-slate-400">O líder do Louvor é quem tem o perfil <b>Ministro</b>.</p>
+        </div>` : ""}
     </form>`;
 }
 
@@ -4316,7 +4413,9 @@ function readMemberForm(form) {
     name: form.name.value.trim(),
     phone: form.phone.value.trim(),
     birthday: form.birthday.value || "",
-    functions: $$("input[name=functions]:checked", form).map((i) => i.value)
+    functions: $$("input[name=functions]:checked", form).map((i) => i.value),
+    ...(form.querySelector("input[name=ministerios]") ? { ministerios: $$("input[name=ministerios]:checked", form).map((i) => i.value) } : {}),
+    ...(form.querySelector("input[name=lidera]") ? { lidera: $$("input[name=lidera]:checked", form).map((i) => i.value) } : {})
   };
 }
 
@@ -4348,6 +4447,8 @@ function openMemberForm(existing = null) {
   $("[data-save]", m.el).addEventListener("click", async (e) => {
     const data = readMemberForm(form);
     if (!data.name) return toast("Informe o nome.", "warning");
+    // Quem lidera um ministério também participa dele
+    if (data.lidera && data.ministerios) data.ministerios = [...new Set([...data.ministerios, ...data.lidera])];
     const invalid = validateMemberData(data, !existing);
     if (invalid) return toast(invalid, "warning");
     const roleInput = $("input[name=role]:checked", form);
@@ -4382,7 +4483,7 @@ function openMemberForm(existing = null) {
       });
       m.close();
       if (reinvited) {
-        await confirmDialog(`O e-mail <b>${esc(reinvited.email)}</b> já tem uma conta no Escala Sim (de outro ministério ou de um cadastro anterior), por isso a senha inicial não foi aplicada.<br><br>
+        await confirmDialog(`O e-mail <b>${esc(reinvited.email)}</b> já tem uma conta no Escala Sim (de outra igreja ou de um cadastro anterior), por isso a senha inicial não foi aplicada.<br><br>
             Peça para a pessoa <b>entrar com a senha que já usa</b> (ou usar "Esqueci minha senha"). Assim que ela entrar, o cadastro em ${esc(igrejaNome())} é ativado com os dados que você informou.`,
           { title: "Convite enviado", confirmText: "Entendi", hideCancel: true });
       } else toast(existing ? "Membro atualizado!" : "Membro cadastrado! 🙌");
@@ -4763,7 +4864,7 @@ routes.perfil = {
   render(el) {
     const p = state.profile;
     el.innerHTML = `
-      ${pageHeader("Meu perfil", "Seus dados e funções no ministério")}
+      ${pageHeader("Meu perfil", "Seus dados e ministérios")}
       <div class="grid gap-5 lg:grid-cols-3">
         <section class="${UI.card} p-5 text-center lg:col-span-1">
           <div class="flex justify-center">${avatar(p, "h-20 w-20 text-2xl")}</div>
@@ -4771,8 +4872,8 @@ routes.perfil = {
           <p class="text-sm text-slate-500">${esc(p.email)}</p>
           <div class="mt-2 flex flex-wrap justify-center gap-1.5">${roleBadge(p.role)}</div>
           <div class="mt-4 space-y-2">
-            <button data-action="igrejas" class="${UI.secondary} w-full">⛪ Meus ministérios</button>
-            ${isAdmin() ? `<button data-action="edit-igreja" class="${UI.secondary} w-full">⚙️ Logo e dados do ministério</button>` : ""}
+            <button data-action="igrejas" class="${UI.secondary} w-full">⛪ Minhas igrejas</button>
+            ${isAdmin() ? `<button data-action="edit-igreja" class="${UI.secondary} w-full">⚙️ Logo e dados da igreja</button>` : ""}
             ${isStandalone() ? "" : `<button data-action="instalar-app" class="${UI.secondary} w-full">📲 Como instalar o app</button>`}
             <button data-action="reset-password" class="${UI.secondary} w-full">Redefinir senha por e-mail</button>
             <button data-action="theme" class="${UI.secondary} w-full"><span data-theme-icon>${icon(isDark() ? "sun" : "moon")}</span><span data-theme-label>${isDark() ? "Modo claro" : "Modo escuro"}</span></button>
@@ -4792,6 +4893,7 @@ routes.perfil = {
     refreshPushUI();
     $("[data-save]", el).addEventListener("click", async (e) => {
       const data = readMemberForm($("#memberForm", el));
+      delete data.lidera; // só o Admin define quem lidera
       if (!data.name) return toast("Informe seu nome.", "warning");
       const invalid = validateMemberData(data);
       if (invalid) return toast(invalid, "warning");
@@ -4901,395 +5003,782 @@ async function refreshPushUI() {
 }
 
 // =====================================================================
-// ÁUDIO: escala do ministério de áudio (antigo site escala-audio)
-// Coleções: audioSchedules, audioConfig/notificacoes, audioPrivate/{uid}
+// MINISTÉRIOS (versão 2.0): a igreja tem vários ministérios.
+//  - Louvor (id "louvor"): escala completa (schedules, songs, chat...).
+//  - Os outros ("simples"): igrejas/{ig}/ministerios/{mid}/escalas/{id}
+//    { date, culto, titulo, obs, pessoas: [{uid, nome, funcao}], pessoaIds,
+//      confirmacoes: {uid: ts}, enviados: {...} (marcas do servidor) }
+//  - membros/{uid}.ministerios: de quais participa (sem o campo = só Louvor)
+//  - membros/{uid}.lidera: de quais é líder (só o Admin muda)
 // =====================================================================
-const AUDIO_FN = "Áudio";
-const AUDIO_TIPOS = ["Quinta", "Domingo Manhã", "Domingo Noite", "Extra"];
-const AUDIO_STATUS = {
-  ok: { label: "Confirmado", emoji: "✅", dot: "bg-emerald-500", bar: "border-l-emerald-500", chip: "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300", cell: "bg-emerald-600 text-white" },
-  pend: { label: "Pendente", emoji: "⏳", dot: "bg-amber-500", bar: "border-l-amber-500", chip: "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300", cell: "bg-amber-500 text-white" },
-  vago: { label: "Vago", emoji: "❌", dot: "bg-rose-500", bar: "border-l-rose-500", chip: "bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300", cell: "bg-rose-600 text-white" }
-};
-const AUDIO_CONFIG_PADRAO = {
-  whatsappAtivo: true,
-  emailAtivo: true,
-  pushAtivo: true,
-  automaticoAtivo: true,
-  lembretesDias: [7, 3],
-  antecedenciaDias: 7,
-  emailsCopia: "",
-  assunto: "Escala Áudio — {data} ({tipo})",
-  link: "",
-  mensagem: "Olá {nome}! 🎧\n\nLembrete da escala do Ministério de Áudio:\n📅 {diaSemana}, {data} — {tipo}\n{titulo}\n\nConfirme sua presença em: {link}\n\nDeus abençoe! 🙌",
-  emailjsServiceId: "",
-  emailjsTemplateId: "",
-  emailjsPublicKey: ""
-};
-// Sistema antigo (somente leitura, para a importação)
-const AUDIO_OLD = { project: "escala-audio-bola-de-neve", key: "AIzaSyCeArSQ8R9W8japktjIfdigLkWldcqTyF0" };
-
-const hasAudio = (p = state.profile) => (p?.functions || []).includes(AUDIO_FN);
-const isAudioLeader = () => isAdmin() || (isMinistro() && hasAudio());
-const audioCfg = () => ({ ...AUDIO_CONFIG_PADRAO, ...(state.audioConfig || {}) });
-const audioLink = () => audioCfg().link || new URL("./", location.href).href + "#/audio";
-const audioTeam = () => activeUsers().filter((u) => hasAudio(u)).sort(byName);
-const isVago = (e) => !e.responsavelId && (!e.responsavel || String(e.responsavel).trim() === "VAGO");
-const audioStatus = (e) => (isVago(e) ? "vago" : e.confirmado ? "ok" : "pend");
-const audioPerson = (e) => (e.responsavelId ? userById(e.responsavelId) : null);
-const audioName = (e) => (isVago(e) ? "VAGO" : audioPerson(e)?.name || String(e.responsavel || "—").trim());
-const isMyAudio = (e) => !!e.responsavelId && e.responsavelId === myId();
-const canConfirmAudio = (e) => !isVago(e) && (isAudioLeader() || isMyAudio(e));
-const audioKey = (e) => `${e.date || ""}-${AUDIO_TIPOS.includes(e.tipo) ? AUDIO_TIPOS.indexOf(e.tipo) : 9}`;
-const audioSorted = () => [...state.audio].sort((a, b) => audioKey(a).localeCompare(audioKey(b)));
-const audioOn = (iso) => audioSorted().filter((e) => e.date === iso);
-const audioUpcoming = () => audioSorted().filter((e) => e.date >= todayISO());
-// Valor gravado nas marcas de envio automático (uid; ou o nome, para escalas antigas sem cadastro)
-const audioMarker = (e) => e.responsavelId || String(e.responsavel || "").trim();
-const normTipo = (t) => {
-  const n = norm(t);
-  if (n.includes("domingo") && n.includes("manha")) return "Domingo Manhã";
-  if (n.includes("domingo") && n.includes("noite")) return "Domingo Noite";
-  if (n.startsWith("quinta")) return "Quinta";
-  return String(t || "Extra").trim() || "Extra";
+const LOUVOR_ID = "louvor";
+const MIN_LOUVOR = { id: LOUVOR_ID, nome: "Louvor", emoji: "🎤", tipo: "louvor", ordem: 0 };
+const CULTOS_PADRAO = ["Quinta", "Domingo Manhã", "Domingo Noite", "Extra"];
+const MIN_AVISOS_PADRAO = { emailAtivo: true, pushAtivo: true, whatsappAtivo: true, lembretesDias: [7, 3] };
+const MIN_SUGESTOES = [
+  { nome: "Áudio", emoji: "🎚️", funcoes: ["Mesa de som", "Projeção", "Transmissão"] },
+  { nome: "Recepção", emoji: "🤝", funcoes: ["Porta", "Boas-vindas", "Estacionamento"] },
+  { nome: "Infantil", emoji: "🧸", funcoes: ["Professor(a)", "Auxiliar", "Berçário"] },
+  { nome: "Mídia", emoji: "🎥", funcoes: ["Câmera", "Fotos", "Redes sociais"] },
+  { nome: "Intercessão", emoji: "🙏", funcoes: [] },
+  { nome: "Diaconia", emoji: "🍞", funcoes: ["Ceia", "Ofertas"] },
+  { nome: "Limpeza", emoji: "🧹", funcoes: [] }
+];
+const MIN_STATUS = {
+  ok: { label: "Confirmada", emoji: "✅", dot: "bg-emerald-500", bar: "border-l-emerald-500", chip: "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300", cell: "bg-emerald-600 text-white" },
+  pend: { label: "Aguardando", emoji: "⏳", dot: "bg-amber-500", bar: "border-l-amber-500", chip: "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300", cell: "bg-amber-500 text-white" },
+  vago: { label: "Sem ninguém", emoji: "❌", dot: "bg-rose-500", bar: "border-l-rose-500", chip: "bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300", cell: "bg-rose-600 text-white" }
 };
 
-function audioText(modelo, e) {
-  const d = parseISO(e.date);
-  const vars = {
-    nome: String(audioName(e)).split(" ")[0],
-    data: d.toLocaleDateString("pt-BR"),
-    diaSemana: d.toLocaleDateString("pt-BR", { weekday: "long" }),
-    tipo: e.tipo || "",
-    titulo: e.titulo || "",
-    link: audioLink()
-  };
-  return String(modelo || "").replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m)).replace(/\n{3,}/g, "\n\n").trim();
+// ---- Quem participa / lidera
+const meusMin = (p = state.profile) => (Array.isArray(p?.ministerios) ? p.ministerios : [LOUVOR_ID]);
+const participa = (mid, p = state.profile) => meusMin(p).includes(mid);
+const lideraMin = (mid, p = state.profile) => (p?.lidera || []).includes(mid);
+const isLiderMin = (mid) => isAdmin() || lideraMin(mid) || (mid === LOUVOR_ID && isMinistro());
+const isLouvor = () => isAdmin() || participa(LOUVOR_ID);
+// Lidera algum ministério (vê a ocupação das pessoas em todos, para avisar conflitos)
+const souLider = () => isAdmin() || isMinistro() || (state.profile?.lidera || []).length > 0;
+const podeVerMin = (mid) => (mid === LOUVOR_ID ? isLouvor() : isAdmin() || participa(mid) || lideraMin(mid));
+
+// ---- Lista de ministérios da igreja (Louvor sempre primeiro)
+function ministerios({ todos = false } = {}) {
+  const list = state.ministerios.filter((m) => todos || m.ativo !== false);
+  if (!list.some((m) => m.id === LOUVOR_ID)) list.unshift(MIN_LOUVOR);
+  return list.sort((a, b) => (a.id === LOUVOR_ID ? -1 : b.id === LOUVOR_ID ? 1 : 0)
+    || (a.ordem ?? 99) - (b.ordem ?? 99) || String(a.nome).localeCompare(String(b.nome), "pt-BR"));
 }
+const minById = (id) => state.ministerios.find((m) => m.id === id) || (id === LOUVOR_ID ? MIN_LOUVOR : null);
+const minLabel = (id) => { const m = minById(id); return m ? `${m.emoji || "⛪"} ${m.nome}` : id; };
+const minSimples = () => ministerios().filter((m) => m.tipo !== "louvor");
+const minVisiveis = () => ministerios().filter((m) => podeVerMin(m.id));
+const minEquipe = (mid) => activeUsers().filter((u) => participa(mid, u) || lideraMin(mid, u)).sort(byName);
+const minLideres = (mid) => activeUsers().filter((u) => lideraMin(mid, u) || (mid === LOUVOR_ID && u.role === "ministro")).sort(byName);
+const minCultos = (m) => (m?.cultos?.length ? m.cultos : CULTOS_PADRAO);
+const minAvisos = (m) => ({ ...MIN_AVISOS_PADRAO, ...(m?.avisos || {}) });
+const slugMin = (nome) => norm(nome).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "ministerio";
 
-// ---------------------------------------------------------------------
-// Dados (só para quem tem a função Áudio)
-// ---------------------------------------------------------------------
-function stopAudio() {
-  state.audioUnsubs.forEach((u) => u());
-  state.audioUnsubs = [];
+// ---- Escalas dos ministérios simples
+const cultoOrdem = (e) => { const c = minCultos(minById(e._mid)); const i = c.indexOf(e.culto); return i < 0 ? 9 : i; };
+const escKey = (e) => `${e.date || ""}-${String(cultoOrdem(e)).padStart(2, "0")}`;
+const escalasMin = (mid) => [...(state.minEscalas[mid] || [])].sort((a, b) => escKey(a).localeCompare(escKey(b)));
+const escalasMinOn = (mid, iso) => escalasMin(mid).filter((e) => e.date === iso);
+const escalasMinProximas = (mid) => escalasMin(mid).filter((e) => e.date >= todayISO());
+const naEscala = (e, uid = myId()) => (e.pessoaIds || []).includes(uid);
+const confirmou = (e, uid = myId()) => !!(e.confirmacoes || {})[uid];
+function escStatus(e) {
+  const ids = e.pessoaIds || [];
+  if (!ids.length) return "vago";
+  return ids.every((u) => confirmou(e, u)) ? "ok" : "pend";
 }
-
-function subscribeAudio() {
-  stopAudio();
-  state.audio = []; state.audioConfig = null; state.audioPrivate = {}; state.audioLoaded = false;
-  state.audioAccess = hasAudio() ? (isAudioLeader() ? "leader" : "member") : "";
-  if (!state.audioAccess) { updateAudioBadge(); return; }
-  const warn = (what) => (err) => {
-    console.warn(what, err);
-    if (what === "audioSchedules") {
-      state.audio = []; state.audioLoaded = true; scheduleRefresh();
-      toast(err?.code === "permission-denied"
-        ? "Sem permissão para ler a escala do áudio. Publique o firestore.rules atualizado."
-        : "Erro ao carregar a escala do áudio: " + firebaseErrorMessage(err), "error", 8000);
+// Todas as minhas escalas futuras nos ministérios simples
+const minhasEscalasMin = () => minSimples().flatMap((m) => escalasMinProximas(m.id).filter((e) => naEscala(e)));
+// ---- Ocupação: onde cada pessoa está escalada num dia (todos os ministérios)
+const horaMin = (h) => { const m = /^(\d{1,2}):(\d{2})/.exec(h || ""); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+const cultoHora = (mid, culto) => ((minById(mid)?.cultoHoras || {})[culto] || "");
+function escalasNoDia(iso) {
+  const out = [];
+  const listas = { ...state.ocupMin, ...state.minEscalas };
+  for (const [mid, lista] of Object.entries(listas)) {
+    const m = minById(mid);
+    if (!m || m.ativo === false) continue;
+    for (const e of lista) {
+      if (e.date !== iso) continue;
+      const hora = cultoHora(mid, e.culto);
+      out.push({ mid, id: e.id, culto: e.culto || "", hora, uids: e.pessoaIds || [],
+        label: `${m.emoji || "⛪"} ${m.nome}${e.culto ? ` (${e.culto}${hora ? " · " + hora : ""})` : ""}` });
     }
-  };
-  state.audioUnsubs.push(onSnapshot(igCol("audioSchedules"), (snap) => {
-    state.audio = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-    state.audioLoaded = true;
+  }
+  for (const x of (isLouvor() ? state.schedules : state.ocupLouvor) || []) {
+    if (x.date !== iso) continue;
+    out.push({ mid: LOUVOR_ID, id: x.id, culto: "", hora: x.time || "", uids: x.participantIds || [],
+      label: `🎤 Louvor (${x.title || "escala"}${x.time ? " · " + x.time : ""})` });
+  }
+  return out;
+}
+// Mesmo culto: horários a menos de 2h um do outro; sem horário, mesmo nome de culto
+function mesmoCulto(a, b) {
+  const ha = horaMin(a.hora), hb = horaMin(b.hora);
+  if (ha != null && hb != null) return Math.abs(ha - hb) < 120;
+  return !!a.culto && !!b.culto && norm(a.culto) === norm(b.culto);
+}
+// Onde mais a pessoa está escalada nesse dia. ref = a escala que está sendo montada {mid, id, culto, hora}
+function ocupacoesDe(uid, iso, ref = {}) {
+  if (!iso || !uid) return [];
+  return escalasNoDia(iso)
+    .filter((x) => x.uids.includes(uid) && !(x.mid === ref.mid && x.id && x.id === ref.id))
+    .map((x) => ({ ...x, conflito: mesmoCulto(ref, x) }));
+}
+// Pessoas escaladas em dois lugares no mesmo culto (para quem lidera um dos lados)
+function choquesEscalas(soMid = null) {
+  if (!souLider() || !state.loaded.users) return [];
+  const hoje = todayISO();
+  const dias = new Set();
+  for (const lista of [...Object.values(state.minEscalas), ...Object.values(state.ocupMin)]) for (const e of lista) if (e.date >= hoje) dias.add(e.date);
+  for (const x of (isLouvor() ? state.schedules : state.ocupLouvor) || []) if (x.date >= hoje) dias.add(x.date);
+  const out = [];
+  for (const iso of [...dias].sort()) {
+    const xs = escalasNoDia(iso);
+    for (let i = 0; i < xs.length; i++) {
+      for (let j = i + 1; j < xs.length; j++) {
+        const a = xs[i], b = xs[j];
+        if (!mesmoCulto(a, b)) continue;
+        if (!isLiderMin(a.mid) && !isLiderMin(b.mid)) continue;
+        if (soMid && a.mid !== soMid && b.mid !== soMid) continue;
+        for (const uid of a.uids) {
+          if (!b.uids.includes(uid)) continue;
+          const u = userById(uid);
+          if (u && u.active === false) continue;
+          out.push({ date: iso, uid, name: u?.name || "Alguém", a, b });
+        }
+      }
+    }
+  }
+  return out;
+}
+// Link para ajustar um dos lados (só o que a pessoa lidera)
+function choqueAjusteHTML(x) {
+  if (!isLiderMin(x.mid)) return "";
+  const nome = x.mid === LOUVOR_ID ? "Louvor" : (minById(x.mid)?.nome || "");
+  return x.mid === LOUVOR_ID
+    ? `<a href="#/escala/${esc(x.id)}" class="${UI.secondary} px-3 py-2 text-xs">Ajustar ${esc(nome)}</a>`
+    : `<button data-action="min-edit" data-mid="${esc(x.mid)}" data-id="${esc(x.id)}" class="${UI.secondary} px-3 py-2 text-xs">Ajustar ${esc(nome)}</button>`;
+}
+function choquesHTML(lista) {
+  if (!lista.length) return "";
+  return `
+    <section class="mb-6 overflow-hidden rounded-3xl border-2 border-rose-300 bg-rose-50 shadow-lg shadow-rose-500/10 dark:border-rose-500/50 dark:bg-rose-500/10" role="alert" data-choques>
+      <div class="flex items-center gap-3 bg-rose-600 px-5 py-3 text-white">
+        <span class="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white/20">${icon("alert", "h-5 w-5")}</span>
+        <div class="min-w-0">
+          <p class="font-extrabold">${lista.length} conflito${lista.length > 1 ? "s" : ""} de horário para ajustar</p>
+          <p class="text-xs text-white/85">Pessoas escaladas em dois ministérios no mesmo culto.</p>
+        </div>
+      </div>
+      <ul class="divide-y divide-rose-200 dark:divide-rose-500/20">
+        ${lista.map((c) => `
+          <li class="flex flex-col gap-3 px-5 py-3 sm:flex-row sm:items-center">
+            <div class="flex min-w-0 flex-1 items-center gap-3">
+              ${avatar({ id: c.uid, name: c.name }, "h-9 w-9 text-[10px]")}
+              <div class="min-w-0">
+                <p class="truncate text-sm font-bold text-slate-900 dark:text-white">${esc(c.name)} <span class="font-medium text-slate-500">· ${esc(capitalize(fmtDate(c.date, { weekday: "short", day: "2-digit", month: "2-digit" })))}</span></p>
+                <p class="text-xs text-rose-700 dark:text-rose-300">${esc(c.a.label)} <b>e</b> ${esc(c.b.label)}</p>
+              </div>
+            </div>
+            <div class="flex shrink-0 flex-wrap gap-2">${choqueAjusteHTML(c.a)}${choqueAjusteHTML(c.b)}</div>
+          </li>`).join("")}
+      </ul>
+    </section>`;
+}
+
+// ---------------------------------------------------------------------
+// Dados
+// ---------------------------------------------------------------------
+function stopMinisterios() {
+  state.minListUnsub?.();
+  state.minListUnsub = null;
+  Object.values(state.minUnsubs).forEach((u) => u());
+  state.minUnsubs = {};
+  Object.values(state.pendUnsubs).forEach((u) => u());
+  state.pendUnsubs = {}; state.pendencias = {};
+  Object.values(state.ocupUnsubs).forEach((u) => u());
+  state.ocupUnsubs = {}; state.ocupMin = {}; state.ocupLouvor = [];
+  state.ministerios = []; state.minLoaded = false; state.minEscalas = {}; state.minEscalasLoaded = {};
+}
+function subscribeMinisterios() {
+  stopMinisterios();
+  const igId = state.igrejaId;
+  state.minListUnsub = onSnapshot(igCol("ministerios"), (snap) => {
+    if (state.igrejaId !== igId) return;
+    state.ministerios = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    state.minLoaded = true;
+    if (isAdmin() && !snap.docs.some((d) => d.id === LOUVOR_ID) && !igrejaReadOnly()) {
+      setDoc(igDoc("ministerios", LOUVOR_ID), { nome: "Louvor", emoji: "🎤", tipo: "louvor", ordem: 0, criadoEm: serverTimestamp() }).catch(() => {});
+    }
+    syncMinEscalas();
+    syncCodigoMinisterios();
     scheduleRefresh();
-    updateAudioBadge();
-  }, warn("audioSchedules")));
-  state.audioUnsubs.push(onSnapshot(igDoc("audioConfig", "notificacoes"), (snap) => {
-    state.audioConfig = snap.exists() ? snap.data() : null;
+  }, (err) => {
+    console.warn("ministerios", err);
+    state.minLoaded = true;
     scheduleRefresh();
-  }, warn("audioConfig")));
-  if (state.audioAccess === "leader") {
-    state.audioUnsubs.push(onSnapshot(igCol("audioPrivate"), (snap) => {
-      state.audioPrivate = Object.fromEntries(snap.docs.map((d) => [d.id, d.data()]));
+  });
+}
+// Assina as escalas só dos ministérios que a pessoa pode ver
+function syncMinEscalas() {
+  syncPendencias();
+  syncOcupacoes();
+  const want = new Set(minSimples().filter((m) => podeVerMin(m.id)).map((m) => m.id));
+  for (const mid of Object.keys(state.minUnsubs)) {
+    if (!want.has(mid)) { state.minUnsubs[mid](); delete state.minUnsubs[mid]; delete state.minEscalas[mid]; delete state.minEscalasLoaded[mid]; }
+  }
+  for (const mid of want) {
+    if (state.minUnsubs[mid]) continue;
+    state.minUnsubs[mid] = onSnapshot(igCol("ministerios", mid, "escalas"), (snap) => {
+      state.minEscalas[mid] = snap.docs.map((d) => ({ id: d.id, _mid: mid, ...d.data() }));
+      state.minEscalasLoaded[mid] = true;
       scheduleRefresh();
-    }, warn("audioPrivate")));
-  } else {
-    state.audioUnsubs.push(onSnapshot(igDoc("audioPrivate", myId()), (snap) => {
-      state.audioPrivate = snap.exists() ? { [myId()]: snap.data() } : {};
+      updateMinBadge();
+    }, (err) => {
+      console.warn("escalas", mid, err);
+      state.minEscalas[mid] = []; state.minEscalasLoaded[mid] = true;
       scheduleRefresh();
-    }, warn("audioPrivate")));
+    });
+  }
+}
+// Ocupação (só para líderes): escalas futuras dos ministérios que a pessoa não vê,
+// usadas apenas para avisar conflitos de horário. Nada disso aparece nas telas.
+function syncOcupacoes() {
+  const lider = souLider();
+  const want = new Set(lider ? minSimples().filter((m) => !podeVerMin(m.id)).map((m) => m.id) : []);
+  if (lider && !isLouvor()) want.add("@louvor");
+  for (const k of Object.keys(state.ocupUnsubs)) {
+    if (!want.has(k)) { state.ocupUnsubs[k](); delete state.ocupUnsubs[k]; if (k === "@louvor") state.ocupLouvor = []; else delete state.ocupMin[k]; }
+  }
+  const desde = addDays(todayISO(), -1);
+  for (const k of want) {
+    if (state.ocupUnsubs[k]) continue;
+    const ref = k === "@louvor" ? igCol("schedules") : igCol("ministerios", k, "escalas");
+    state.ocupUnsubs[k] = onSnapshot(query(ref, where("date", ">=", desde)), (snap) => {
+      const docs = snap.docs.map((d) => ({ id: d.id, _mid: k === "@louvor" ? LOUVOR_ID : k, ...d.data() }));
+      if (k === "@louvor") state.ocupLouvor = docs; else state.ocupMin[k] = docs;
+      scheduleRefresh();
+    }, (err) => { console.warn("ocupacao", k, err); });
+  }
+}
+// Pendências: de cada ministério que a pessoa pode ver (Louvor incluído)
+function syncPendencias() {
+  const want = new Set(ministerios().filter((m) => podeVerMin(m.id)).map((m) => m.id));
+  for (const mid of Object.keys(state.pendUnsubs)) {
+    if (!want.has(mid)) { state.pendUnsubs[mid](); delete state.pendUnsubs[mid]; delete state.pendencias[mid]; }
+  }
+  for (const mid of want) {
+    if (state.pendUnsubs[mid]) continue;
+    state.pendUnsubs[mid] = onSnapshot(igCol("ministerios", mid, "pendencias"), (snap) => {
+      state.pendencias[mid] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      scheduleRefresh();
+    }, (err) => { console.warn("pendencias", mid, err); state.pendencias[mid] = []; scheduleRefresh(); });
   }
 }
 
-// Selo no menu: minhas escalas do áudio nos próximos 30 dias ainda sem confirmação
-function updateAudioBadge() {
+// O código de convite leva a lista de ministérios (para quem vai entrar escolher)
+function syncCodigoMinisterios() {
+  if (!isAdmin() || !state.igreja?.codigo || DEMO) return;
+  const lista = ministerios().map((m) => ({ id: m.id, nome: m.nome, emoji: m.emoji || "" }));
+  const key = JSON.stringify(lista);
+  if (state.minCodigoSync === key) return;
+  state.minCodigoSync = key;
+  setDoc(doc(db, "codigos", state.igreja.codigo), { igrejaId: state.igrejaId, nome: state.igreja.nome, ministerios: lista }).catch((err) => console.warn("codigo", err));
+}
+// Selo: minhas escalas (ministérios simples) nos próximos 30 dias sem confirmar
+function updateMinBadge() {
   const limit = addDays(todayISO(), 30);
-  const n = hasAudio() ? state.audio.filter((e) => isMyAudio(e) && !e.confirmado && e.date >= todayISO() && e.date <= limit).length : 0;
-  $$("[data-audio-badge]").forEach((el) => { el.textContent = n; el.classList.toggle("hidden", !n); });
+  const n = minhasEscalasMin().filter((e) => !confirmou(e) && e.date <= limit).length;
+  $$("[data-min-badge]").forEach((el) => { el.textContent = n; el.classList.toggle("hidden", !n); });
 }
 
 // ---------------------------------------------------------------------
 // Componentes
 // ---------------------------------------------------------------------
-function audioSentMarks(e) {
-  const dias = audioCfg().lembretesDias || [];
-  const mk = audioMarker(e);
-  const auto = dias.flatMap((n) => [
-    e[`autoEmail${n}d`] === mk ? `✉️${n}d` : "",
-    e[`autoWhats${n}d`] === mk ? `💬${n}d` : "",
-    e[`autoPush${n}d`] === mk ? `📱${n}d` : ""
-  ]).filter(Boolean);
-  const manual = [e.avisadoWhatsEm ? "💬 avisado" : "", e.avisadoEmailEm ? "✉️ avisado" : ""].filter(Boolean);
-  return [
-    auto.length ? `<span class="${UI.chip} bg-fuchsia-100 text-fuchsia-700 dark:bg-fuchsia-500/15 dark:text-fuchsia-300" title="Lembretes automáticos já enviados">🤖 ${auto.join(" ")}</span>` : "",
-    manual.length ? `<span class="${UI.chip} bg-sky-100 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300" title="Avisos manuais já enviados">${manual.join(" · ")}</span>` : ""
-  ].join("");
+function minPessoasHTML(e, { mini = false } = {}) {
+  const ps = e.pessoas || [];
+  if (!ps.length) return `<span class="text-sm font-bold text-rose-600 dark:text-rose-400">❌ Ninguém escalado</span>`;
+  return `<span class="flex flex-wrap gap-1">${ps.map((p) => {
+    const ok = confirmou(e, p.uid);
+    const me = p.uid === myId();
+    return `<span class="${UI.chip} whitespace-nowrap ${ok ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300" : "bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200"} ${me ? "ring-2 ring-brand-400" : ""}" title="${ok ? "Confirmou" : "Ainda não confirmou"}">${ok ? "✅" : "⏳"} ${esc(mini ? firstName(p.nome) : p.nome)}${p.funcao ? ` <span class="opacity-70">· ${esc(p.funcao)}</span>` : ""}</span>`;
+  }).join("")}</span>`;
 }
 
-function audioRowHTML(e, { marks = false } = {}) {
-  const st = audioStatus(e);
-  const S = AUDIO_STATUS[st];
-  const p = audioPerson(e);
-  const leader = isAudioLeader();
-  const unav = p && unavailabilityFor(p.id, e.date);
+function minRowHTML(e, { showMin = false } = {}) {
+  const m = minById(e._mid);
+  const S = MIN_STATUS[escStatus(e)];
+  const mine = naEscala(e);
+  const leader = isLiderMin(e._mid);
+  const unav = (e.pessoaIds || []).some((u) => unavailabilityFor(u, e.date));
   return `
-    <div class="flex items-center gap-3 rounded-2xl border-l-4 ${S.bar} bg-slate-50 p-2.5 dark:bg-slate-800/60">
-      ${dateBlock(e.date, isMyAudio(e) && e.date >= todayISO())}
+    <div class="flex items-start gap-3 rounded-2xl border-l-4 ${S.bar} bg-slate-50 p-2.5 dark:bg-slate-800/60">
+      ${dateBlock(e.date, mine && e.date >= todayISO())}
       <div class="min-w-0 flex-1">
-        <p class="truncate text-xs font-semibold text-slate-500 dark:text-slate-400">${esc(e.tipo || "")}${e.titulo ? ` · <span class="italic">${esc(e.titulo)}</span>` : ""}</p>
-        <p class="mt-0.5 flex min-w-0 items-center gap-2 text-sm font-bold ${st === "vago" ? "text-rose-600 dark:text-rose-400" : "text-slate-900 dark:text-white"}">
-          ${st !== "vago" ? avatar(p || { name: audioName(e) }, "h-6 w-6 text-[9px]") : ""}
-          <span class="truncate">${esc(audioName(e))}</span>${isMyAudio(e) ? `<span class="shrink-0 text-[10px] font-bold text-brand-600 dark:text-brand-400">você</span>` : ""}
-        </p>
-        <p class="mt-1 flex flex-wrap items-center gap-1">
-          <span class="${UI.chip} ${S.chip}">${S.emoji} ${S.label}</span>
-          ${!p && st !== "vago" ? `<span class="${UI.chip} bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300" title="Nome vindo do sistema antigo, sem cadastro no app">sem cadastro</span>` : ""}
-          ${unav ? `<span class="${UI.chip} bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">⚠ indisponível</span>` : ""}
-          ${marks && leader ? audioSentMarks(e) : ""}
-        </p>
+        <p class="truncate text-xs font-semibold text-slate-500 dark:text-slate-400">${showMin && m ? `${esc(m.emoji || "⛪")} ${esc(m.nome)} · ` : ""}${esc(e.culto || "")}${e.titulo ? ` · <span class="italic">${esc(e.titulo)}</span>` : ""}</p>
+        <div class="mt-1">${minPessoasHTML(e, { mini: true })}</div>
+        ${e.obs ? `<p class="mt-1 text-xs text-slate-500">📝 ${esc(e.obs)}</p>` : ""}
+        ${unav && leader ? `<p class="mt-1"><span class="${UI.chip} bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">⚠ alguém marcou indisponível</span></p>` : ""}
       </div>
       <div class="flex shrink-0 flex-col items-end gap-1">
-        ${canConfirmAudio(e) ? `<button data-action="audio-confirm" data-id="${e.id}" class="rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${e.confirmado ? "bg-slate-200 text-slate-600 hover:bg-slate-300 dark:bg-slate-700 dark:text-slate-200" : "bg-emerald-600 text-white hover:bg-emerald-700"}">${e.confirmado ? "Desfazer" : "Confirmar"}</button>` : ""}
+        ${mine && e.date >= todayISO() ? `<button data-action="min-confirm" data-mid="${e._mid}" data-id="${e.id}" class="rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${confirmou(e) ? "bg-slate-200 text-slate-600 hover:bg-slate-300 dark:bg-slate-700 dark:text-slate-200" : "bg-emerald-600 text-white hover:bg-emerald-700"}">${confirmou(e) ? "Desfazer" : "Confirmar"}</button>` : ""}
         ${leader ? `<div class="flex">
-          ${st !== "vago" ? `<button data-action="audio-aviso" data-id="${e.id}" class="${UI.iconBtn} h-8 w-8" title="Enviar aviso" aria-label="Enviar aviso">${icon("bell", "h-4 w-4")}</button>` : ""}
-          <button data-action="audio-edit" data-id="${e.id}" class="${UI.iconBtn} h-8 w-8" title="Editar" aria-label="Editar">${icon("edit", "h-4 w-4")}</button>
+          ${(e.pessoas || []).length ? `<button data-action="min-aviso" data-mid="${e._mid}" data-id="${e.id}" class="${UI.iconBtn} h-8 w-8" title="Avisar pelo WhatsApp" aria-label="Avisar">${icon("bell", "h-4 w-4")}</button>` : ""}
+          <button data-action="min-edit" data-mid="${e._mid}" data-id="${e.id}" class="${UI.iconBtn} h-8 w-8" title="Editar" aria-label="Editar">${icon("edit", "h-4 w-4")}</button>
         </div>` : ""}
       </div>
     </div>`;
 }
 
-function audioMineCardHTML() {
-  const mine = audioUpcoming().filter(isMyAudio);
+// Cartões do Início: minhas próximas escalas nos outros ministérios (até 14 dias)
+function dashMinHTML() {
+  const mine = minhasEscalasMin().filter((e) => daysUntil(e.date) <= 14).sort((a, b) => escKey(a).localeCompare(escKey(b)));
   if (!mine.length) return "";
-  const e = mine[0];
-  const st = audioStatus(e);
-  const pend = mine.filter((x) => !x.confirmado).length;
-  const d = daysUntil(e.date);
-  return `
-    <section class="mb-5 overflow-hidden rounded-3xl bg-gradient-to-br from-slate-800 to-slate-950 p-5 text-white shadow-lg dark:from-slate-800 dark:to-black">
-      <p class="text-xs font-semibold uppercase tracking-wider text-white/60">🎧 Sua próxima escala no áudio</p>
-      <div class="mt-2 flex items-center gap-4">
-        <div class="min-w-0 flex-1">
-          <p class="text-xl font-extrabold">${esc(capitalize(fmtLong(e.date)))}</p>
-          <p class="text-sm text-white/80">${esc(e.tipo || "")}${e.titulo ? " · " + esc(e.titulo) : ""}</p>
-          <p class="mt-2"><span class="${UI.chip} ${AUDIO_STATUS[st].chip}">${AUDIO_STATUS[st].emoji} ${AUDIO_STATUS[st].label}</span>${pend > 1 ? ` <span class="text-xs text-white/70">· ${pend} escalas sem confirmar</span>` : ""}</p>
+  return `<div class="mb-6 space-y-2">${mine.slice(0, 4).map((e) => {
+    const m = minById(e._mid) || {};
+    const d = daysUntil(e.date);
+    const ok = confirmou(e);
+    const minha = (e.pessoas || []).find((p) => p.uid === myId());
+    return `
+      <a href="#/ministerio/${e._mid}" class="flex items-center gap-3 rounded-2xl border-l-4 ${ok ? "border-l-emerald-500" : "border-l-amber-500"} bg-white p-3 shadow-sm ring-1 ring-slate-200/70 transition hover:bg-slate-50 dark:bg-slate-900 dark:ring-slate-800 dark:hover:bg-slate-800/60">
+        <span class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-slate-900 text-lg text-white dark:bg-slate-700">${esc(m.emoji || "⛪")}</span>
+        <span class="min-w-0 flex-1">
+          <span class="block text-xs font-semibold text-slate-500">${esc(m.nome || "Ministério")} · ${d === 0 ? "hoje" : d === 1 ? "amanhã" : `em ${d} dias`}${minha?.funcao ? ` · ${esc(minha.funcao)}` : ""}</span>
+          <span class="block truncate text-sm font-bold text-slate-900 dark:text-white">${esc(capitalize(fmtDate(e.date, { weekday: "long", day: "2-digit", month: "2-digit" })))} · ${esc(e.culto || "")}</span>
+        </span>
+        ${ok ? `<span class="${UI.chip} ${MIN_STATUS.ok.chip}">✅ Confirmado</span>`
+          : `<button data-action="min-confirm" data-mid="${e._mid}" data-id="${e.id}" class="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700">Confirmar</button>`}
+      </a>`;
+  }).join("")}</div>`;
+}
+
+// Início de quem não é do Louvor: próximas escalas dos seus ministérios
+function dashMinOutrosHTML() {
+  const mins = minVisiveis().filter((m) => m.tipo !== "louvor");
+  if (!mins.length) return emptyState("⛪", "Você ainda não participa de nenhum ministério", "Escolha os seus em Meu perfil.", `<a href="#/perfil" class="${UI.primary}">Ir para Meu perfil</a>`);
+  return mins.map((m) => {
+    const prox = escalasMinProximas(m.id).sort((a, b) => escKey(a).localeCompare(escKey(b))).slice(0, 3);
+    return `
+      <div class="mb-6">
+        <div class="mb-3 flex items-center justify-between">
+          <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">${esc(m.emoji || "⛪")} Próximas · ${esc(m.nome)}</h2>
+          <a href="#/ministerio/${esc(m.id)}" class="text-xs font-semibold text-brand-600 hover:underline dark:text-brand-400">Ver tudo</a>
         </div>
-        <span class="shrink-0 rounded-2xl bg-white/10 px-3 py-2 text-center">${d === 0 ? `<span class="block text-base font-extrabold">HOJE</span>` : `<span class="block text-2xl font-extrabold leading-none">${d}</span><span class="text-[10px] font-semibold uppercase">${d === 1 ? "dia" : "dias"}</span>`}</span>
+        ${prox.length ? `<div class="space-y-2">${prox.map((e) => minRowHTML(e)).join("")}</div>`
+          : `<p class="${UI.card} p-4 text-sm text-slate-500">Nenhuma escala marcada ainda.</p>`}
+      </div>`;
+  }).join("");
+}
+
+// ---- Pendências do ministério (lista de tarefas com checkbox)
+//   Admin, o líder do ministério (e o Ministro, no Louvor) cadastram e gerenciam; quem participa só vê.
+const podeGerirPend = (mid) => isLiderMin(mid) && !igrejaReadOnly();
+const tsMsPend = (t) => (t?.toMillis ? t.toMillis() : typeof t === "number" ? t : 0);
+function pendOrdenadas(mid) {
+  const l = state.pendencias[mid] || [];
+  const abertas = l.filter((x) => !x.feito).sort((a, b) => (a.prazo || "9999").localeCompare(b.prazo || "9999") || tsMsPend(a.criadoEm) - tsMsPend(b.criadoEm));
+  const feitas = l.filter((x) => x.feito).sort((a, b) => tsMsPend(b.feitoEm) - tsMsPend(a.feitoEm));
+  return { abertas, feitas };
+}
+// Moldura (fixa): o campo de digitar não se perde quando a lista atualiza
+function pendCardHTML(mid) {
+  return `
+    <section class="${UI.card} p-5" data-pend="${esc(mid)}">
+      <div class="mb-3 flex items-center justify-between gap-2">
+        <h2 class="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">📋 Pendências <span data-pend-count class="hidden rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold normal-case tracking-normal text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"></span></h2>
+        ${podeGerirPend(mid) ? "" : `<span class="text-xs text-slate-400">Só a liderança edita</span>`}
       </div>
-      ${!e.confirmado ? `<button data-action="audio-confirm" data-id="${e.id}" class="${UI.btn} mt-4 w-full bg-emerald-500 text-white hover:bg-emerald-600">${icon("check", "h-4 w-4")} Confirmar presença</button>` : ""}
+      ${podeGerirPend(mid) ? `
+        <form data-pend-form class="mb-3 flex flex-wrap gap-2" novalidate>
+          <input name="texto" maxlength="300" autocomplete="off" placeholder="Nova pendência (ex.: comprar pilhas)" class="${UI.input} min-w-[12rem] flex-1">
+          <input name="prazo" type="date" title="Prazo (opcional)" class="${UI.input} !w-auto">
+          <button type="submit" class="${UI.primary}">${icon("plus", "h-4 w-4")} Adicionar</button>
+        </form>` : ""}
+      <div data-pend-list></div>
     </section>`;
+}
+function pendItemHTML(mid, x, gerir) {
+  const atrasada = !x.feito && x.prazo && x.prazo < todayISO();
+  const prazo = x.prazo ? `<span class="${UI.chip} ${atrasada ? "bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300" : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"}">${atrasada ? "⚠ venceu " : "até "}${esc(fmtDate(x.prazo, { day: "2-digit", month: "2-digit" }))}</span>` : "";
+  const quem = x.feito && x.feitoPorNome ? `<span class="block text-[11px] text-slate-400">Concluída por ${esc(firstName(x.feitoPorNome))}${x.feitoEm ? ` em ${esc(new Date(tsMsPend(x.feitoEm)).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" }))}` : ""}</span>` : "";
+  return `
+    <li class="group flex items-start gap-3 rounded-xl px-2 py-2 hover:bg-slate-50 dark:hover:bg-slate-800/60">
+      <input type="checkbox" data-pend-check="${esc(x.id)}" data-mid="${esc(mid)}" ${x.feito ? "checked" : ""} ${gerir ? "" : "disabled"}
+        aria-label="${x.feito ? "Reabrir" : "Concluir"}: ${esc(x.texto)}"
+        class="mt-0.5 h-5 w-5 shrink-0 rounded-md accent-emerald-600 ${gerir ? "cursor-pointer" : "cursor-not-allowed opacity-70"}">
+      <span class="min-w-0 flex-1">
+        <span class="text-sm ${x.feito ? "text-slate-400 line-through" : "font-medium text-slate-800 dark:text-slate-100"}">${esc(x.texto)}</span>
+        ${prazo ? ` ${prazo}` : ""}${quem}
+      </span>
+      ${gerir ? `
+        <span class="flex shrink-0 gap-1 opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
+          <button type="button" data-action="pend-edit" data-mid="${esc(mid)}" data-id="${esc(x.id)}" class="${UI.iconBtn} h-8 w-8" aria-label="Editar">${icon("edit", "h-4 w-4")}</button>
+          <button type="button" data-action="pend-del" data-mid="${esc(mid)}" data-id="${esc(x.id)}" class="${UI.iconBtn} h-8 w-8 hover:text-rose-600" aria-label="Excluir">${icon("trash", "h-4 w-4")}</button>
+        </span>` : ""}
+    </li>`;
+}
+// Atualiza a lista dentro da moldura (e liga o formulário uma vez)
+function refreshPend(root) {
+  const box = root?.querySelector("[data-pend]");
+  if (!box) return;
+  const mid = box.dataset.pend;
+  const gerir = podeGerirPend(mid);
+  const form = box.querySelector("[data-pend-form]");
+  if (form && !form._ok) {
+    form._ok = true;
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const texto = form.texto.value.trim();
+      if (!texto) return toast("Escreva a pendência.", "warning");
+      const btn = form.querySelector("button[type=submit]");
+      try {
+        await withBusy(btn, () => addDoc(igCol("ministerios", mid, "pendencias"), {
+          texto, feito: false, prazo: form.prazo.value || "",
+          criadoEm: serverTimestamp(), criadoPor: myId(), criadoPorNome: state.profile.name
+        }));
+        form.reset(); form.texto.focus();
+      } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
+    });
+  }
+  const list = box.querySelector("[data-pend-list]");
+  if (!(mid in state.pendencias)) { list.innerHTML = `<p class="text-xs text-slate-400">Carregando…</p>`; return; }
+  const { abertas, feitas } = pendOrdenadas(mid);
+  const cnt = box.querySelector("[data-pend-count]");
+  cnt.textContent = `${abertas.length} aberta${abertas.length === 1 ? "" : "s"}`;
+  cnt.classList.toggle("hidden", !abertas.length);
+  state.filters.pendFeitas ||= {};
+  list.innerHTML = `
+    ${abertas.length ? `<ul class="-mx-2 space-y-0.5">${abertas.map((x) => pendItemHTML(mid, x, gerir)).join("")}</ul>`
+      : `<p class="rounded-xl border border-dashed border-slate-300 p-3 text-center text-xs text-slate-500 dark:border-slate-700">${feitas.length ? "Tudo em dia! 🎉" : gerir ? "Nenhuma pendência. Use o campo acima para anotar o que precisa ser feito." : "Nenhuma pendência no momento."}</p>`}
+    ${feitas.length ? `
+      <details data-pend-feitas class="mt-3" ${state.filters.pendFeitas[mid] ? "open" : ""}>
+        <summary class="cursor-pointer select-none text-xs font-semibold text-slate-500 hover:text-brand-600">Concluídas (${feitas.length})</summary>
+        <ul class="-mx-2 mt-1 space-y-0.5">${feitas.map((x) => pendItemHTML(mid, x, gerir)).join("")}</ul>
+      </details>` : ""}`;
+  list.querySelector("[data-pend-feitas]")?.addEventListener("toggle", (ev) => { state.filters.pendFeitas[mid] = ev.target.open; });
+}
+// Marcar / desmarcar
+document.addEventListener("change", async (ev) => {
+  const cb = ev.target.closest?.("[data-pend-check]");
+  if (!cb) return;
+  const mid = cb.dataset.mid, id = cb.dataset.pendCheck;
+  if (!podeGerirPend(mid)) { cb.checked = !cb.checked; return; }
+  cb.disabled = true;
+  try {
+    await updateDoc(igDoc("ministerios", mid, "pendencias", id), cb.checked
+      ? { feito: true, feitoEm: serverTimestamp(), feitoPor: myId(), feitoPorNome: state.profile.name }
+      : { feito: false, feitoEm: deleteField(), feitoPor: deleteField(), feitoPorNome: deleteField() });
+    if (cb.checked) toast("Pendência concluída ✅");
+  } catch (err) { cb.checked = !cb.checked; cb.disabled = false; console.error(err); toast(firebaseErrorMessage(err), "error"); }
+});
+function openPendEdit(mid, id) {
+  const x = (state.pendencias[mid] || []).find((p) => p.id === id);
+  if (!x || !podeGerirPend(mid)) return;
+  const m = openModal({
+    title: "Editar pendência", size: "sm",
+    body: `<form class="space-y-4" novalidate>
+      <div><label class="${UI.label}">Pendência *</label><textarea name="texto" rows="3" maxlength="300" class="${UI.input}">${esc(x.texto)}</textarea></div>
+      <div><label class="${UI.label}">Prazo (opcional)</label><input name="prazo" type="date" value="${esc(x.prazo || "")}" class="${UI.input}"></div>
+    </form>`,
+    footer: `<button data-cancel class="${UI.secondary}">Cancelar</button><button data-save class="${UI.primary}">${icon("check", "h-4 w-4")} Salvar</button>`
+  });
+  const form = $("form", m.el);
+  $("[data-cancel]", m.el).addEventListener("click", m.close);
+  $("[data-save]", m.el).addEventListener("click", async (ev) => {
+    const texto = form.texto.value.trim();
+    if (!texto) return toast("Escreva a pendência.", "warning");
+    try {
+      await withBusy(ev.currentTarget, () => updateDoc(igDoc("ministerios", mid, "pendencias", id), { texto, prazo: form.prazo.value || "", atualizadoEm: serverTimestamp() }));
+      m.close(); toast("Pendência atualizada!");
+    } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
+  });
+}
+async function excluirPend(mid, id) {
+  const x = (state.pendencias[mid] || []).find((p) => p.id === id);
+  if (!x || !podeGerirPend(mid)) return;
+  if (!(await confirmDialog(`Excluir a pendência <b>${esc(x.texto)}</b>?`, { title: "Excluir pendência", confirmText: "Excluir", danger: true }))) return;
+  try { await deleteDoc(igDoc("ministerios", mid, "pendencias", id)); toast("Pendência excluída."); }
+  catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
 }
 
 // ---------------------------------------------------------------------
-// Tela
+// Telas
 // ---------------------------------------------------------------------
-routes.audio = {
+routes.ministerios = {
   render(el) {
-    if (!hasAudio()) {
-      el.innerHTML = pageHeader("🎧 Áudio", "Escala do ministério de áudio") +
-        emptyState("🎧", "Aba do ministério de áudio", "Ela aparece para quem tem a função Áudio no perfil. Peça a um Admin para incluir a função no seu cadastro.");
-      return;
-    }
-    const leader = isAudioLeader();
     el.innerHTML = `
-      ${pageHeader("🎧 Áudio", "Escala do ministério de áudio", leader ? `
-        <button data-action="audio-config" class="${UI.secondary}">${icon("bell", "h-4 w-4")} Notificações</button>
-        <button data-action="audio-new" class="${UI.primary}">${icon("plus", "h-4 w-4")} Nova escala</button>` : "")}
-      <div data-audio-import></div>
-      <div data-audio-mine></div>
-      <div class="grid gap-5 lg:grid-cols-5">
-        <section class="${UI.card} p-3 sm:p-5 lg:col-span-3" data-audio-cal></section>
-        <section class="${UI.card} flex flex-col p-5 lg:col-span-2" data-audio-next></section>
-      </div>
-      ${leader ? `<section class="${UI.card} mt-5 p-5" data-audio-avisos></section>` : ""}
-      <div class="mt-5 grid gap-5 lg:grid-cols-2">
-        <section class="${UI.card} p-5" data-audio-stats></section>
-        <section class="${UI.card} p-5" data-audio-team></section>
-      </div>`;
+      ${pageHeader("Ministérios", `Os ministérios de ${esc(igrejaNome())}`, isAdmin() ? `<button data-action="min-admin" class="${UI.primary}">${icon("edit", "h-4 w-4")} Gerenciar ministérios</button>` : "")}
+      <div data-min-list></div>`;
     this.refresh(el);
   },
   refresh(el) {
-    const cal = $("[data-audio-cal]", el);
-    if (!hasAudio() || !cal || !!$("[data-audio-avisos]", el) !== isAudioLeader()) return this.render(el);
-    if (!state.audioLoaded || !allLoaded()) { cal.innerHTML = loadingBlock(); return; }
-    const f = state.filters.audio;
+    const box = $("[data-min-list]", el);
+    if (!box) return this.render(el);
+    if (!state.minLoaded) { box.innerHTML = loadingBlock(); return; }
+    const vis = minVisiveis();
+    const outros = isAdmin() ? [] : ministerios().filter((m) => !podeVerMin(m.id));
+    box.innerHTML = `
+      ${vis.length ? `<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">${vis.map((m) => {
+        const louvor = m.tipo === "louvor";
+        const prox = louvor
+          ? (state.schedules || []).filter((s) => s.date >= todayISO() && (s.participantIds || []).includes(myId())).sort(bySchedAsc)[0]
+          : escalasMinProximas(m.id).find((e) => naEscala(e));
+        const pend = louvor ? 0 : escalasMinProximas(m.id).filter((e) => naEscala(e) && !confirmou(e) && e.date <= addDays(todayISO(), 30)).length;
+        const lid = minLideres(m.id);
+        return `
+          <a href="${louvor ? "#/escalas" : `#/ministerio/${m.id}`}" class="${UI.card} block p-5 transition hover:-translate-y-0.5 hover:shadow-md">
+            <div class="flex items-center gap-3">
+              <span class="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-brand-50 text-2xl dark:bg-brand-500/10">${esc(m.emoji || "⛪")}</span>
+              <span class="min-w-0 flex-1">
+                <span class="block truncate text-lg font-extrabold text-slate-900 dark:text-white">${esc(m.nome)}</span>
+                <span class="block truncate text-xs text-slate-500">${minEquipe(m.id).length} pessoa(s)${lid.length ? ` · Líder: ${esc(lid.map((u) => firstName(u.name)).join(", "))}` : ""}</span>
+              </span>
+              ${pend ? `<span class="rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white">${pend}</span>` : ""}
+            </div>
+            <p class="mt-3 text-sm ${prox ? "font-semibold text-slate-700 dark:text-slate-200" : "text-slate-400"}">${prox
+              ? `📅 Sua próxima: ${esc(capitalize(fmtDate(prox.date, { weekday: "short", day: "2-digit", month: "2-digit" })))}${louvor ? ` · ${esc(prox.title || "")}` : ` · ${esc(prox.culto || "")}`}`
+              : "Você não tem escala marcada."}</p>
+            ${(() => { const n = (state.pendencias[m.id] || []).filter((x) => !x.feito).length; return n ? `<p class="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">📋 ${n} pendência${n === 1 ? "" : "s"} em aberto</p>` : ""; })()}
+            ${isLiderMin(m.id) ? `<p class="mt-2 text-[11px] font-bold uppercase tracking-wider text-brand-600 dark:text-brand-400">${isAdmin() ? "Admin" : "Você é líder"}</p>` : ""}
+          </a>`;
+      }).join("")}</div>` : emptyState("⛪", "Você ainda não participa de nenhum ministério", "Escolha os seus em Meu perfil.", `<a href="#/perfil" class="${UI.primary}">Ir para Meu perfil</a>`)}
+      ${outros.length ? `<p class="mt-6 text-xs text-slate-500">Outros ministérios da igreja: ${outros.map((m) => esc(`${m.emoji || ""} ${m.nome}`)).join(" · ")}. Para participar, marque em <a href="#/perfil" class="font-semibold text-brand-600 hover:underline dark:text-brand-400">Meu perfil</a>.</p>` : ""}`;
+  }
+};
+
+routes.ministerio = {
+  render(el, mid) {
+    const m = minById(mid);
+    if (state.minLoaded && (!m || m.tipo === "louvor")) { location.hash = m ? "#/escalas" : "#/ministerios"; return; }
+    if (!m) { el.innerHTML = loadingBlock(); return; }
+    if (!podeVerMin(mid)) {
+      el.innerHTML = pageHeader(`${esc(m.emoji || "⛪")} ${esc(m.nome)}`) + emptyState("🔒", "Você não participa deste ministério", "Para ver as escalas, marque este ministério em Meu perfil.", `<a href="#/perfil" class="${UI.primary}">Ir para Meu perfil</a>`);
+      return;
+    }
+    const leader = isLiderMin(mid);
+    state.filters.min[mid] ||= { ym: todayISO().slice(0, 7) };
+    el.innerHTML = `
+      ${pageHeader(`${esc(m.emoji || "⛪")} ${esc(m.nome)}`, `<a href="#/ministerios" class="hover:underline">Ministérios</a> · ${esc(igrejaNome())}`, leader ? `
+        <button data-action="min-resumo" data-mid="${mid}" class="${UI.secondary}">💬 Resumo para o grupo</button>
+        <button data-action="min-config" data-mid="${mid}" class="${UI.secondary}">${icon("bell", "h-4 w-4")} Configurar</button>
+        <button data-action="min-new" data-mid="${mid}" class="${UI.primary}">${icon("plus", "h-4 w-4")} Nova escala</button>` : "")}
+      <div data-min-choques></div>
+      <div data-min-mine></div>
+      <div class="grid gap-5 lg:grid-cols-5">
+        <section class="${UI.card} p-3 sm:p-5 lg:col-span-3" data-min-cal></section>
+        <section class="${UI.card} flex flex-col p-5 lg:col-span-2" data-min-next></section>
+      </div>
+      <div class="mt-5">${pendCardHTML(mid)}</div>
+      <div class="mt-5 grid gap-5 lg:grid-cols-2">
+        <section class="${UI.card} p-5" data-min-stats></section>
+        <section class="${UI.card} p-5" data-min-team></section>
+      </div>`;
+    this.refresh(el, mid);
+  },
+  refresh(el, mid = state.currentView?.param) {
+    const cal = $("[data-min-cal]", el);
+    const m = minById(mid);
+    if (!cal || !m || !podeVerMin(mid)) return this.render(el, mid);
+    if (!state.minEscalasLoaded[mid] || !state.loaded.users) { cal.innerHTML = loadingBlock(); return; }
+    const f = state.filters.min[mid];
     const today = todayISO();
-    const leader = isAudioLeader();
+    const leader = isLiderMin(mid);
+    refreshPend(el);
+    $("[data-min-choques]", el).innerHTML = leader ? choquesHTML(choquesEscalas(mid)) : "";
 
-    // Importação do sistema antigo (Admin, até ser feita)
-    $("[data-audio-import]", el).innerHTML = isAdmin() && !state.audioConfig?.importadoEm ? `
-      <div class="mb-5 flex flex-wrap items-center gap-3 rounded-2xl border-2 border-dashed border-brand-300 bg-brand-50 p-4 text-brand-900 dark:border-brand-500/40 dark:bg-brand-500/10 dark:text-brand-100">
-        <span class="text-2xl">📦</span>
-        <span class="min-w-0 flex-1 text-sm"><b>Trazer a escala do sistema antigo do áudio</b><span class="block text-xs opacity-80">Importa as escalas, os contatos e as chaves do WhatsApp automático de vitorpantano.github.io/escala-audio.</span></span>
-        <button data-action="audio-import" class="${UI.primary}">Importar</button>
-      </div>` : "";
-
-    $("[data-audio-mine]", el).innerHTML = audioMineCardHTML();
+    // Minha próxima escala
+    const mine = escalasMinProximas(mid).filter((e) => naEscala(e));
+    const e0 = mine[0];
+    $("[data-min-mine]", el).innerHTML = e0 ? (() => {
+      const d = daysUntil(e0.date);
+      const minha = (e0.pessoas || []).find((p) => p.uid === myId());
+      return `
+      <section class="mb-5 overflow-hidden rounded-3xl bg-gradient-to-br from-slate-800 to-slate-950 p-5 text-white shadow-lg dark:from-slate-800 dark:to-black">
+        <p class="text-xs font-semibold uppercase tracking-wider text-white/60">${esc(m.emoji || "⛪")} Sua próxima escala</p>
+        <div class="mt-2 flex items-center gap-4">
+          <div class="min-w-0 flex-1">
+            <p class="text-xl font-extrabold">${esc(capitalize(fmtLong(e0.date)))}</p>
+            <p class="text-sm text-white/80">${esc(e0.culto || "")}${e0.titulo ? " · " + esc(e0.titulo) : ""}${minha?.funcao ? ` · ${esc(minha.funcao)}` : ""}</p>
+            ${mine.filter((x) => !confirmou(x)).length > 1 ? `<p class="mt-1 text-xs text-white/70">${mine.filter((x) => !confirmou(x)).length} escalas sem confirmar</p>` : ""}
+          </div>
+          <span class="shrink-0 rounded-2xl bg-white/10 px-3 py-2 text-center">${d === 0 ? `<span class="block text-base font-extrabold">HOJE</span>` : `<span class="block text-2xl font-extrabold leading-none">${d}</span><span class="text-[10px] font-semibold uppercase">${d === 1 ? "dia" : "dias"}</span>`}</span>
+        </div>
+        ${!confirmou(e0) ? `<button data-action="min-confirm" data-mid="${mid}" data-id="${e0.id}" class="${UI.btn} mt-4 w-full bg-emerald-500 text-white hover:bg-emerald-600">${icon("check", "h-4 w-4")} Confirmar presença</button>` : `<p class="mt-3 text-sm font-semibold text-emerald-300">✅ Presença confirmada</p>`}
+      </section>`;
+    })() : "";
 
     // Calendário
     cal.innerHTML = calendarHTML(f.ym, (iso) => {
-      const items = audioOn(iso);
-      const isToday = iso === today;
+      const items = escalasMinOn(mid, iso);
       return `
-        <button type="button" data-audio-day="${iso}" class="flex min-h-[3.25rem] flex-col items-stretch rounded-xl border border-transparent p-1 text-left transition hover:bg-slate-50 dark:hover:bg-slate-800/60 sm:min-h-[5.5rem] sm:p-1.5 ${iso < today ? "opacity-60" : ""}">
-          <span class="mx-auto grid h-6 w-6 place-items-center rounded-full text-xs font-bold sm:mx-0 ${isToday ? "bg-brand-600 text-white" : "text-slate-700 dark:text-slate-200"}">${parseISO(iso).getDate()}</span>
-          <span class="mt-1 flex flex-wrap justify-center gap-0.5 sm:hidden">${items.map((e) => `<span class="h-1.5 w-1.5 rounded-full ${AUDIO_STATUS[audioStatus(e)].dot}"></span>`).join("")}</span>
+        <button type="button" data-min-day="${iso}" class="flex min-h-[3.25rem] flex-col items-stretch rounded-xl border border-transparent p-1 text-left transition hover:bg-slate-50 dark:hover:bg-slate-800/60 sm:min-h-[5.5rem] sm:p-1.5 ${iso < today ? "opacity-60" : ""}">
+          <span class="mx-auto grid h-6 w-6 place-items-center rounded-full text-xs font-bold sm:mx-0 ${iso === today ? "bg-brand-600 text-white" : "text-slate-700 dark:text-slate-200"}">${parseISO(iso).getDate()}</span>
+          <span class="mt-1 flex flex-wrap justify-center gap-0.5 sm:hidden">${items.map((e) => `<span class="h-1.5 w-1.5 rounded-full ${MIN_STATUS[escStatus(e)].dot}"></span>`).join("")}</span>
           <span class="mt-1 hidden space-y-0.5 sm:block">
-            ${items.slice(0, 3).map((e) => { const S = AUDIO_STATUS[audioStatus(e)]; return `<span class="block truncate rounded px-1 text-[10px] font-semibold ${S.cell}" title="${esc(e.tipo)} · ${esc(audioName(e))}">${S.emoji} ${esc(firstName(audioName(e)))}</span>`; }).join("")}
+            ${items.slice(0, 3).map((e) => { const S = MIN_STATUS[escStatus(e)]; return `<span class="block truncate rounded px-1 text-[10px] font-semibold ${S.cell}" title="${esc(e.culto)}">${S.emoji} ${esc(e.culto || "")}</span>`; }).join("")}
             ${items.length > 3 ? `<span class="block px-1 text-[10px] text-slate-400">+${items.length - 3}</span>` : ""}
           </span>
         </button>`;
     }) + `
       <div class="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500">
-        ${Object.values(AUDIO_STATUS).map((s) => `<span class="inline-flex items-center gap-1"><span class="h-2 w-2 rounded-full ${s.dot}"></span>${s.label}</span>`).join("")}
+        ${Object.values(MIN_STATUS).map((s) => `<span class="inline-flex items-center gap-1"><span class="h-2 w-2 rounded-full ${s.dot}"></span>${s.label}</span>`).join("")}
         <span class="ml-auto">Toque em um dia para ver${leader ? " ou criar" : ""} a escala</span>
       </div>`;
-    bindCalendarNav(cal, () => f.ym, (v) => { f.ym = v; }, () => this.refresh(el));
-    $$("[data-audio-day]", cal).forEach((b) => b.addEventListener("click", () => openAudioDay(b.dataset.audioDay)));
+    bindCalendarNav(cal, () => f.ym, (v) => { f.ym = v; }, () => this.refresh(el, mid));
+    $$("[data-min-day]", cal).forEach((b) => b.addEventListener("click", () => openMinDay(mid, b.dataset.minDay)));
 
-    // Próximas escalas
-    const next = audioUpcoming();
-    $("[data-audio-next]", el).innerHTML = `
+    // Próximas
+    const next = escalasMinProximas(mid);
+    $("[data-min-next]", el).innerHTML = `
       <h2 class="mb-3 flex items-center justify-between text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Próximas escalas <span class="text-xs font-semibold normal-case tracking-normal">${next.length}</span></h2>
-      ${next.length ? `<div class="thin-scroll -mr-2 max-h-[32rem] space-y-2 overflow-y-auto pr-2">${next.map((e) => audioRowHTML(e, { marks: true })).join("")}</div>`
-        : emptyState("🎧", "Nenhuma escala futura", leader ? "Toque em Nova escala ou em um dia do calendário." : "")}`;
+      ${next.length ? `<div class="thin-scroll -mr-2 max-h-[32rem] space-y-2 overflow-y-auto pr-2">${next.map((e) => minRowHTML(e)).join("")}</div>`
+        : emptyState(m.emoji || "⛪", "Nenhuma escala futura", leader ? "Toque em Nova escala ou em um dia do calendário." : "")}`;
 
-    // Participações no mês do calendário
-    const monthItems = state.audio.filter((e) => e.date?.startsWith(f.ym) && !isVago(e));
-    const counts = new Map(audioTeam().map((u) => [u.id, { name: u.name, user: u, n: 0 }]));
-    for (const e of monthItems) {
-      const k = e.responsavelId || "nome:" + norm(e.responsavel);
-      if (!counts.has(k)) counts.set(k, { name: audioName(e), user: audioPerson(e), n: 0 });
-      counts.get(k).n++;
+    // Participações no mês
+    const team = minEquipe(mid);
+    const counts = new Map(team.map((u) => [u.id, { user: u, n: 0 }]));
+    for (const e of escalasMin(mid).filter((x) => x.date?.startsWith(f.ym))) {
+      for (const p of e.pessoas || []) {
+        if (!counts.has(p.uid)) counts.set(p.uid, { user: userById(p.uid) || { name: p.nome }, n: 0 });
+        counts.get(p.uid).n++;
+      }
     }
-    const rows = [...counts.values()].sort((a, b) => b.n - a.n || String(a.name).localeCompare(String(b.name), "pt-BR"));
-    const vagos = state.audio.filter((e) => e.date?.startsWith(f.ym) && isVago(e)).length;
-    $("[data-audio-stats]", el).innerHTML = `
+    const rows = [...counts.values()].sort((a, b) => b.n - a.n || String(a.user.name).localeCompare(String(b.user.name), "pt-BR"));
+    $("[data-min-stats]", el).innerHTML = `
       <h2 class="mb-3 text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">📊 Participações · ${esc(capitalize(fmtMonthYear(f.ym + "-01")))}</h2>
-      ${rows.length ? `<div class="grid grid-cols-2 gap-2 sm:grid-cols-3">
-        ${rows.map((r) => `
-          <div class="flex items-center gap-2 rounded-xl bg-slate-50 p-2 dark:bg-slate-800/60">
-            ${avatar(r.user || { name: r.name }, "h-8 w-8 text-[10px]")}
-            <span class="min-w-0 flex-1 truncate text-xs font-semibold">${esc(firstName(r.name))}</span>
-            <span class="text-lg font-extrabold ${r.n ? "text-slate-900 dark:text-white" : "text-slate-300 dark:text-slate-600"}">${r.n}</span>
-          </div>`).join("")}
-      </div>` : `<p class="text-sm text-slate-500">Ninguém na equipe do áudio ainda.</p>`}
-      ${vagos ? `<p class="mt-3 text-xs font-semibold text-rose-600 dark:text-rose-400">❌ ${vagos} escala${vagos > 1 ? "s" : ""} vaga${vagos > 1 ? "s" : ""} neste mês</p>` : ""}`;
+      ${rows.length ? `<div class="grid grid-cols-2 gap-2 sm:grid-cols-3">${rows.map((r) => `
+        <div class="flex items-center gap-2 rounded-xl bg-slate-50 p-2 dark:bg-slate-800/60">
+          ${avatar(r.user, "h-8 w-8 text-[10px]")}
+          <span class="min-w-0 flex-1 truncate text-xs font-semibold">${esc(firstName(r.user.name))}</span>
+          <span class="text-lg font-extrabold ${r.n ? "text-slate-900 dark:text-white" : "text-slate-300 dark:text-slate-600"}">${r.n}</span>
+        </div>`).join("")}</div>` : `<p class="text-sm text-slate-500">Ninguém na equipe ainda.</p>`}`;
 
     // Equipe
-    const team = audioTeam();
-    $("[data-audio-team]", el).innerHTML = `
-      <h2 class="mb-3 text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">👥 Equipe do áudio <span class="font-semibold normal-case tracking-normal">(${team.length})</span></h2>
-      <ul class="space-y-2">
-        ${team.map((u) => {
-          return `
-          <li class="flex items-center gap-3 rounded-xl bg-slate-50 p-2.5 dark:bg-slate-800/60">
-            ${avatar(u)}
-            <div class="min-w-0 flex-1">
-              <p class="truncate text-sm font-semibold">${esc(u.name)}${u.id === myId() ? ` <span class="text-[10px] font-bold text-brand-600">você</span>` : ""}</p>
-              <p class="flex flex-wrap gap-x-3 text-[11px] text-slate-500">
-                ${u.phone ? `<span>📱 ${esc(formatPhone(u.phone))}</span>` : `<span class="italic">sem telefone</span>`}
-                ${u.email ? `<span class="truncate">✉️ ${esc(u.email)}</span>` : ""}
-                ${whatsLiberado() && (leader || u.id === myId()) ? (u.whatsLembretes === true ? `<span class="font-semibold text-emerald-600 dark:text-emerald-400">💬 lembrete no WhatsApp</span>` : `<span class="text-slate-400">sem lembrete no WhatsApp</span>`) : ""}
-              </p>
-            </div>
-            ${u.phone && u.id !== myId() ? `<a href="${waLink(u.phone)}" target="_blank" rel="noopener" class="${UI.iconBtn} h-8 w-8 text-emerald-600" title="WhatsApp" aria-label="WhatsApp">${icon("phone", "h-4 w-4")}</a>` : ""}
-          </li>`;
-        }).join("")}
-      </ul>
-      <p class="mt-3 text-xs text-slate-500">Para incluir ou tirar alguém da equipe, marque ou desmarque a função <b>Áudio</b> no cadastro${isAdmin() ? ` em <a href="#/membros" class="font-semibold text-brand-600 hover:underline dark:text-brand-400">Membros</a>` : " (peça a um Admin)"}.</p>`;
-
-    // Avisos (líderes)
-    const avisos = $("[data-audio-avisos]", el);
-    if (avisos) {
-      const cfg = audioCfg();
-      const limit = addDays(today, Number(cfg.antecedenciaDias) || 7);
-      const prox = next.filter((e) => e.date <= limit && !isVago(e));
-      const chip = (on, txt) => `<span class="${UI.chip} ${on ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300" : "bg-slate-100 text-slate-400 line-through dark:bg-slate-800"}">${txt}</span>`;
-      const emailAuto = cfg.emailjsServiceId && cfg.emailjsTemplateId && cfg.emailjsPublicKey;
-      avisos.innerHTML = `
-        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h2 class="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">🔔 Avisos · próximos ${esc(cfg.antecedenciaDias)} dia(s)</h2>
-          <button data-action="audio-resumo" class="${UI.btn} bg-emerald-600 px-3 py-2 text-xs text-white hover:bg-emerald-700">📋 Resumo no grupo do WhatsApp</button>
-        </div>
-        <div class="mb-3 flex flex-wrap gap-1.5">
-          ${chip(cfg.whatsappAtivo, "💬 WhatsApp")}
-          ${chip(cfg.emailAtivo, `✉️ E-mail ${emailAuto ? "(EmailJS)" : "(manual)"}`)}
-          ${chip(cfg.pushAtivo, "📱 Celular (app)")}
-          ${chip(cfg.automaticoAtivo, `🤖 Automático: ${(cfg.lembretesDias || []).join(" e ")} dias antes, às 9h`)}
-        </div>
-        ${!cfg.whatsappAtivo && !cfg.emailAtivo ? `<p class="text-sm text-slate-500">Avisos manuais desativados. Ative em Notificações.</p>`
-          : prox.length ? `<ul class="grid gap-2 sm:grid-cols-2">${prox.map((e) => {
-            const p = audioPerson(e) || {};
-            return `
-              <li class="flex items-center gap-3 rounded-xl bg-slate-50 p-2.5 dark:bg-slate-800/60">
-                <div class="min-w-0 flex-1">
-                  <p class="truncate text-sm font-semibold">${esc(audioName(e))} ${e.confirmado ? "✅" : ""}</p>
-                  <p class="text-[11px] text-slate-500">${esc(fmtDate(e.date, { weekday: "short", day: "2-digit", month: "2-digit" }))} · ${esc(e.tipo || "")}</p>
-                  <p class="mt-1 flex flex-wrap gap-1">${audioSentMarks(e)}</p>
-                </div>
-                ${cfg.whatsappAtivo ? `<button data-action="audio-whats" data-id="${e.id}" ${p.phone ? "" : "disabled title=\"Sem telefone cadastrado\""} class="${UI.btn} bg-emerald-100 px-2.5 py-1.5 text-xs text-emerald-700 hover:bg-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300">💬${e.avisadoWhatsEm ? " ✓" : ""}</button>` : ""}
-                ${cfg.emailAtivo ? `<button data-action="audio-email" data-id="${e.id}" ${p.email ? "" : "disabled title=\"Sem e-mail cadastrado\""} class="${UI.btn} bg-sky-100 px-2.5 py-1.5 text-xs text-sky-700 hover:bg-sky-200 dark:bg-sky-500/15 dark:text-sky-300">✉️${e.avisadoEmailEm ? " ✓" : ""}</button>` : ""}
-              </li>`;
-          }).join("")}</ul>` : `<p class="text-sm text-slate-500">Nenhuma escala nos próximos ${esc(cfg.antecedenciaDias)} dia(s).</p>`}`;
-    }
+    $("[data-min-team]", el).innerHTML = `
+      <h2 class="mb-3 text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">👥 Equipe <span class="font-semibold normal-case tracking-normal">(${team.length})</span></h2>
+      <ul class="space-y-2">${team.map((u) => `
+        <li class="flex items-center gap-3 rounded-xl bg-slate-50 p-2.5 dark:bg-slate-800/60">
+          ${avatar(u)}
+          <div class="min-w-0 flex-1">
+            <p class="truncate text-sm font-semibold">${esc(u.name)}${u.id === myId() ? ` <span class="text-[10px] font-bold text-brand-600">você</span>` : ""}${lideraMin(mid, u) ? ` <span class="${UI.chip} ml-1 bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">Líder</span>` : ""}</p>
+            <p class="flex flex-wrap gap-x-3 text-[11px] text-slate-500">
+              ${u.phone ? `<span>📱 ${esc(formatPhone(u.phone))}</span>` : `<span class="italic">sem telefone</span>`}
+              ${whatsLiberado() && (leader || u.id === myId()) ? (u.whatsLembretes === true ? `<span class="font-semibold text-emerald-600 dark:text-emerald-400">💬 lembrete no WhatsApp</span>` : `<span class="text-slate-400">sem lembrete no WhatsApp</span>`) : ""}
+            </p>
+          </div>
+          ${u.phone && u.id !== myId() ? `<a href="${waLink(u.phone)}" target="_blank" rel="noopener" class="${UI.iconBtn} h-8 w-8 text-emerald-600" title="WhatsApp" aria-label="WhatsApp">${icon("phone", "h-4 w-4")}</a>` : ""}
+        </li>`).join("")}</ul>
+      <p class="mt-3 text-xs text-slate-500">Quem participa marca este ministério em <b>Meu perfil</b>${isAdmin() ? `; você também pode marcar em <a href="#/membros" class="font-semibold text-brand-600 hover:underline dark:text-brand-400">Membros</a>` : ""}.</p>`;
   }
 };
 
 // ---------------------------------------------------------------------
 // Modais e ações
 // ---------------------------------------------------------------------
-function openAudioDay(iso) {
-  const items = audioOn(iso);
-  if (!items.length && isAudioLeader()) return openAudioForm(null, { date: iso });
+const escalaMin = (mid, id) => (state.minEscalas[mid] || []).find((e) => e.id === id);
+
+function openMinDay(mid, iso) {
+  const items = escalasMinOn(mid, iso);
+  const leader = isLiderMin(mid);
+  if (!items.length && leader) return openMinForm(mid, null, { date: iso });
   const m = openModal({
     title: capitalize(fmtLong(iso)),
-    body: items.length ? `<div class="space-y-2">${items.map((e) => audioRowHTML(e, { marks: true })).join("")}</div>`
-      : `<p class="text-sm text-slate-500">Nenhuma escala do áudio neste dia.</p>`,
-    footer: isAudioLeader() ? `<button data-add class="${UI.primary}">${icon("plus", "h-4 w-4")} Adicionar escala neste dia</button>` : ""
+    body: items.length ? `<div class="space-y-2">${items.map((e) => minRowHTML(e)).join("")}</div>` : `<p class="text-sm text-slate-500">Nenhuma escala neste dia.</p>`,
+    footer: leader ? `<button data-add class="${UI.primary}">${icon("plus", "h-4 w-4")} Adicionar escala neste dia</button>` : ""
   });
-  $("[data-add]", m.el)?.addEventListener("click", () => { m.close(); openAudioForm(null, { date: iso }); });
-  // as ações dos botões (confirmar, editar…) fecham este modal
-  m.el.addEventListener("click", (ev) => { if (ev.target.closest("[data-action^='audio-']")) m.close(); });
+  $("[data-add]", m.el)?.addEventListener("click", () => { m.close(); openMinForm(mid, null, { date: iso }); });
+  m.el.addEventListener("click", (ev) => { if (ev.target.closest("[data-action^='min-']")) m.close(); });
 }
 
-function openAudioForm(existing = null, prefill = {}) {
-  if (!isAudioLeader()) return;
-  const e = existing || { date: prefill.date || todayISO(), tipo: "Quinta", titulo: "", responsavelId: null, responsavel: "VAGO" };
-  const team = audioTeam();
-  const legacy = existing && !existing.responsavelId && !isVago(existing) ? String(existing.responsavel).trim() : "";
-  const tipos = AUDIO_TIPOS.includes(e.tipo) ? AUDIO_TIPOS : [...AUDIO_TIPOS, e.tipo];
-  const optsFor = (date) => `
-    <option value="">❌ VAGO</option>
-    ${team.map((u) => `<option value="${u.id}" ${u.id === e.responsavelId ? "selected" : ""}>${esc(u.name)}${unavailabilityFor(u.id, date) ? " (indisponível)" : ""}</option>`).join("")}
-    ${legacy ? `<option value="legacy" selected>${esc(legacy)} (sistema antigo, sem cadastro)</option>` : ""}`;
+// ---- Lista suspensa arredondada no lugar do <select> nativo (que o navegador desenha quadrado).
+// O <select> continua no formulário (escondido): quem lê .value e ouve "change" não muda nada.
+// Se as opções do select mudarem, chame sel._rsSync() para atualizar o texto do botão.
+function roundSelect(sel) {
+  if (!sel || sel._rsSync) return;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.setAttribute("aria-haspopup", "listbox");
+  btn.className = `${sel.className} flex items-center gap-2 text-left`;
+  sel.classList.add("hidden");
+  sel.after(btn);
+  let panel = null;
+  const sync = () => {
+    const o = sel.options[sel.selectedIndex];
+    const vazio = (!o || o.value === "") && !("rsAcao" in sel.dataset);
+    btn.innerHTML = `<span class="min-w-0 flex-1 truncate ${vazio ? "text-slate-400" : ""}">${esc(o ? o.text : "")}</span>
+      <svg viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4 shrink-0 text-slate-400"><path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.17l3.71-3.94a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd"/></svg>`;
+  };
+  const close = () => {
+    if (!panel) return;
+    panel.remove(); panel = null;
+    btn.setAttribute("aria-expanded", "false");
+    document.removeEventListener("pointerdown", fora, true);
+    document.removeEventListener("keydown", tecla, true);
+    window.removeEventListener("resize", close);
+    document.removeEventListener("scroll", rolar, true);
+  };
+  const rolar = (ev) => { if (panel && !panel.contains(ev.target)) close(); };
+  const fora = (ev) => { if (panel && !panel.contains(ev.target) && !btn.contains(ev.target)) close(); };
+  const tecla = (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); close(); btn.focus(); } };
+  const escolher = (i) => {
+    close();
+    if (sel.selectedIndex !== i) { sel.selectedIndex = i; sel.dispatchEvent(new Event("change", { bubbles: true })); }
+    sync(); btn.focus();
+  };
+  btn.addEventListener("click", () => {
+    if (panel) return close();
+    const r = btn.getBoundingClientRect();
+    const larg = Math.max(r.width, 180);
+    const baixo = window.innerHeight - r.bottom;
+    const altura = Math.min(288, Math.max(baixo, r.top) - 16);
+    const paraCima = baixo < 200 && r.top > baixo;
+    panel = document.createElement("div");
+    panel.setAttribute("role", "listbox");
+    panel.className = "thin-scroll fixed z-[60] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl shadow-slate-900/15 animate-fade dark:border-slate-700 dark:bg-slate-800";
+    Object.assign(panel.style, {
+      left: `${Math.min(r.left, window.innerWidth - larg - 8)}px`, width: `${larg}px`, maxHeight: `${altura}px`,
+      ...(paraCima ? { bottom: `${window.innerHeight - r.top + 6}px` } : { top: `${r.bottom + 6}px` })
+    });
+    panel.innerHTML = [...sel.options].map((o, i) => `
+      <button type="button" role="option" data-i="${i}" ${o.disabled ? "disabled" : ""} aria-selected="${i === sel.selectedIndex}"
+        class="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm outline-none transition hover:bg-brand-50 focus-visible:bg-brand-50 disabled:opacity-40 dark:hover:bg-brand-500/10 dark:focus-visible:bg-brand-500/10
+          ${i === sel.selectedIndex ? "font-semibold text-brand-700 dark:text-brand-200" : o.value === "" ? "text-slate-400" : "text-slate-700 dark:text-slate-200"}">
+        <span class="min-w-0 flex-1 truncate">${esc(o.text)}</span>${i === sel.selectedIndex && o.value !== "" ? icon("check", "h-4 w-4 shrink-0") : ""}
+      </button>`).join("");
+    panel.addEventListener("click", (ev) => { const b = ev.target.closest("[data-i]"); if (b && !b.disabled) escolher(Number(b.dataset.i)); });
+    panel.addEventListener("keydown", (ev) => {
+      const itens = [...panel.querySelectorAll("[data-i]:not(:disabled)")];
+      const k = itens.indexOf(document.activeElement);
+      if (ev.key === "ArrowDown" || ev.key === "ArrowUp") { ev.preventDefault(); itens[Math.max(0, Math.min(itens.length - 1, k + (ev.key === "ArrowDown" ? 1 : -1)))]?.focus(); }
+    });
+    document.body.appendChild(panel);
+    btn.setAttribute("aria-expanded", "true");
+    (panel.querySelector('[aria-selected="true"]') || panel.querySelector("[data-i]:not(:disabled)"))?.focus({ preventScroll: true });
+    panel.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+    setTimeout(() => {
+      document.addEventListener("pointerdown", fora, true);
+      document.addEventListener("keydown", tecla, true);
+      window.addEventListener("resize", close);
+      document.addEventListener("scroll", rolar, true);
+    });
+  });
+  sel.addEventListener("change", sync);
+  sel._rsSync = sync;
+  sync();
+}
+
+function openMinForm(mid, existing = null, prefill = {}) {
+  const min = minById(mid);
+  if (!min || !isLiderMin(mid)) return;
+  const e = existing || { date: prefill.date || todayISO(), culto: minCultos(min)[0], titulo: "", obs: "", pessoas: [] };
+  const cultos = minCultos(min).includes(e.culto) || !e.culto ? minCultos(min) : [...minCultos(min), e.culto];
+  const funcoes = min.funcoes || [];
+  let pessoas = (e.pessoas || []).map((p) => ({ ...p }));
+  const team = minEquipe(mid);
   const m = openModal({
-    title: existing ? "Editar escala do áudio" : "Nova escala do áudio",
+    title: existing ? `Editar escala · ${min.nome}` : `Nova escala · ${min.nome}`,
+    size: "lg",
     body: `
       <form class="space-y-4" novalidate>
         <div class="grid grid-cols-2 gap-3">
           <div><label class="${UI.label}">Data *</label><input name="date" type="date" required value="${esc(e.date)}" class="${UI.input}"></div>
-          <div><label class="${UI.label}">Culto</label><select name="tipo" class="${UI.input}">${tipos.map((t) => `<option ${t === e.tipo ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></div>
+          <div><label class="${UI.label}">Culto</label><select name="culto" class="${UI.input}">${cultos.map((c) => `<option ${c === e.culto ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></div>
         </div>
-        <div><label class="${UI.label}">Nome da escala (opcional)</label><input name="titulo" value="${esc(e.titulo || "")}" placeholder="Ex.: Santa Ceia" class="${UI.input}"></div>
+        <div><label class="${UI.label}">Nome da escala (opcional)</label><input name="titulo" maxlength="120" value="${esc(e.titulo || "")}" placeholder="Ex.: Santa Ceia" class="${UI.input}"></div>
         <div>
-          <label class="${UI.label}">Responsável</label>
-          <select name="resp" class="${UI.input}">${optsFor(e.date)}</select>
-          <p data-warn class="mt-1.5 hidden text-xs font-semibold text-rose-600"></p>
-          ${!team.length ? `<p class="mt-1.5 text-xs text-slate-500">Ninguém tem a função Áudio no cadastro ainda.</p>` : ""}
+          <label class="${UI.label}">Pessoas escaladas</label>
+          <div data-rows class="space-y-2"></div>
+          <div class="mt-2 flex flex-wrap items-center gap-2">
+            <select data-add-person data-rs-acao class="${UI.input} max-w-xs font-semibold text-brand-700 dark:text-brand-300"><option value="">+ Adicionar pessoa…</option></select>
+          </div>
+          ${!team.length ? `<p class="mt-1.5 text-xs text-slate-500">Ninguém participa deste ministério ainda. As pessoas marcam o ministério em Meu perfil (ou o Admin, em Membros).</p>` : ""}
         </div>
-        ${existing ? `<p class="text-xs text-slate-500">Ao trocar o responsável, a confirmação e os avisos voltam a ficar pendentes.</p>` : ""}
+        <div><label class="${UI.label}">Observação (opcional)</label><textarea name="obs" rows="2" maxlength="1000" class="${UI.input}" placeholder="Ex.: chegar 30 min antes">${esc(e.obs || "")}</textarea></div>
+        ${existing ? `<p class="text-xs text-slate-500">Quem continuar na escala mantém a confirmação. Quem entrar agora começa como "aguardando".</p>` : ""}
       </form>`,
     footer: `
       ${existing ? `<button data-del class="${UI.danger} mr-auto">${icon("trash", "h-4 w-4")} Excluir</button>` : ""}
@@ -5297,396 +5786,318 @@ function openAudioForm(existing = null, prefill = {}) {
       <button data-save class="${UI.primary}">${icon("check", "h-4 w-4")} Salvar</button>`
   });
   const form = $("form", m.el);
-  const warn = () => {
-    const uid = form.resp.value;
-    const w = $("[data-warn]", m.el);
-    const un = uid && uid !== "legacy" && unavailabilityFor(uid, form.date.value);
-    w.textContent = un ? `⚠ ${userById(uid)?.name || "Esta pessoa"} marcou indisponibilidade nesta data.` : "";
-    w.classList.toggle("hidden", !un);
+  const refAtual = () => ({ mid, id: existing?.id, culto: form.culto.value, hora: cultoHora(mid, form.culto.value) });
+  const draw = () => {
+    const date = form.date.value;
+    $("[data-rows]", m.el).innerHTML = pessoas.length ? pessoas.map((p, i) => {
+      const un = unavailabilityFor(p.uid, date);
+      const outras = ocupacoesDe(p.uid, date, refAtual());
+      const choque = outras.filter((x) => x.conflito), mesmoDia = outras.filter((x) => !x.conflito);
+      return `
+        <div class="rounded-xl bg-slate-50 p-2 dark:bg-slate-800/60">
+          <div class="flex items-center gap-2">
+            ${avatar(userById(p.uid) || { name: p.nome }, "h-8 w-8 text-[10px]")}
+            <span class="min-w-0 flex-1 truncate text-sm font-semibold">${esc(p.nome)}</span>
+            ${funcoes.length ? `<select data-fn="${i}" class="${UI.input} w-36 py-1.5 text-xs"><option value="">Função…</option>${[...new Set([...funcoes, p.funcao].filter(Boolean))].map((fn) => `<option ${fn === p.funcao ? "selected" : ""}>${esc(fn)}</option>`).join("")}</select>` : ""}
+            <button type="button" data-rm="${i}" class="${UI.iconBtn} h-8 w-8" aria-label="Tirar da escala">${icon("x", "h-4 w-4")}</button>
+          </div>
+          ${un ? `<p class="mt-1 text-xs font-semibold text-rose-600">⚠ Marcou indisponibilidade nesta data.</p>` : ""}
+          ${choque.length ? `<p class="mt-1 text-xs font-semibold text-rose-600">⚠ Conflito: no mesmo horário está em ${esc(choque.map((x) => x.label).join(", "))}</p>` : ""}
+          ${mesmoDia.length ? `<p class="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">Também escalado(a) neste dia: ${esc(mesmoDia.map((x) => x.label).join(", "))}</p>` : ""}
+        </div>`;
+    }).join("") : `<p class="rounded-xl border border-dashed border-slate-300 p-3 text-center text-xs text-slate-500 dark:border-slate-700">Ninguém escalado ainda.</p>`;
+    const used = new Set(pessoas.map((p) => p.uid));
+    $("[data-add-person]", m.el).innerHTML = `<option value="">+ Adicionar pessoa…</option>${team.filter((u) => !used.has(u.id)).map((u) => {
+      const oc = ocupacoesDe(u.id, date, refAtual());
+      const flag = unavailabilityFor(u.id, date) ? " (indisponível)" : oc.some((x) => x.conflito) ? " (conflito de horário)" : oc.length ? " (já escalado neste dia)" : "";
+      return `<option value="${u.id}">${esc(u.name)}${flag}</option>`;
+    }).join("")}`;
+    $$("[data-rm]", m.el).forEach((b) => b.addEventListener("click", () => { pessoas.splice(Number(b.dataset.rm), 1); draw(); }));
+    $$("[data-fn]", m.el).forEach((s) => { s.addEventListener("change", () => { pessoas[Number(s.dataset.fn)].funcao = s.value; }); roundSelect(s); });
+    $("[data-add-person]", m.el)._rsSync?.();
   };
-  form.date.addEventListener("change", () => { const v = form.resp.value; form.resp.innerHTML = optsFor(form.date.value); form.resp.value = v; warn(); });
-  form.resp.addEventListener("change", warn);
-  warn();
+  roundSelect(form.culto);
+  roundSelect($("[data-add-person]", m.el));
+  $("[data-add-person]", m.el).addEventListener("change", (ev) => {
+    const u = userById(ev.target.value);
+    if (u) { pessoas.push({ uid: u.id, nome: u.name, funcao: "" }); draw(); }
+  });
+  form.date.addEventListener("change", draw);
+  form.culto.addEventListener("change", draw);
+  draw();
   $("[data-cancel]", m.el).addEventListener("click", m.close);
   $("[data-del]", m.el)?.addEventListener("click", async () => {
-    if (!(await confirmDialog(`Excluir a escala de <b>${esc(fmtDate(existing.date))}</b> (${esc(existing.tipo)})?`, { title: "Excluir escala", confirmText: "Excluir", danger: true }))) return;
-    try { await deleteDoc(igDoc("audioSchedules", existing.id)); m.close(); toast("Escala excluída."); }
+    if (!(await confirmDialog(`Excluir a escala de <b>${esc(fmtDate(existing.date))}</b> (${esc(existing.culto || "")})?`, { title: "Excluir escala", confirmText: "Excluir", danger: true }))) return;
+    try { await deleteDoc(igDoc("ministerios", mid, "escalas", existing.id)); m.close(); toast("Escala excluída."); }
     catch (err) { toast(firebaseErrorMessage(err), "error"); }
   });
   $("[data-save]", m.el).addEventListener("click", async (ev) => {
     const date = form.date.value;
     if (!date) return toast("Informe a data.", "warning");
-    const sel = form.resp.value;
-    const u = sel && sel !== "legacy" ? userById(sel) : null;
+    const ids = pessoas.map((p) => p.uid);
+    const conf = Object.fromEntries(Object.entries(existing?.confirmacoes || {}).filter(([u]) => ids.includes(u)));
     const data = {
-      date, tipo: form.tipo.value, titulo: form.titulo.value.trim(),
-      responsavelId: u ? u.id : null,
-      responsavel: u ? u.name : sel === "legacy" ? legacy : "VAGO",
+      date, culto: form.culto.value, titulo: form.titulo.value.trim(), obs: form.obs.value.trim(),
+      pessoas: pessoas.map((p) => ({ uid: p.uid, nome: p.nome, funcao: p.funcao || "" })),
+      pessoaIds: ids, confirmacoes: conf,
       updatedAt: serverTimestamp(), updatedBy: myId(), updatedByName: state.profile.name
     };
     try {
       await withBusy(ev.currentTarget, async () => {
-        if (existing) {
-          const changed = (existing.responsavelId || null) !== data.responsavelId || (!data.responsavelId && String(existing.responsavel || "").trim() !== data.responsavel);
-          if (changed) Object.assign(data, { confirmado: false, avisadoWhatsEm: null, avisadoEmailEm: null });
-          await updateDoc(igDoc("audioSchedules", existing.id), data);
-        } else {
-          await addDoc(igCol("audioSchedules"), { ...data, confirmado: false, createdBy: myId(), createdByName: state.profile.name, createdAt: serverTimestamp() });
-        }
+        if (existing) await updateDoc(igDoc("ministerios", mid, "escalas", existing.id), data);
+        else await addDoc(igCol("ministerios", mid, "escalas"), { ...data, createdBy: myId(), createdAt: serverTimestamp() });
       });
       m.close();
-      toast(existing ? "Escala atualizada." : "Escala criada.");
+      toast(existing ? "Escala atualizada!" : "Escala criada! 🙌");
     } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
   });
 }
 
-async function audioToggleConfirm(e) {
-  if (!canConfirmAudio(e)) return toast(isVago(e) ? "Esta escala está vaga. Primeiro escolha um responsável." : "Só o responsável ou a liderança podem confirmar.", "warning");
-  const novo = !e.confirmado;
-  const quem = isMyAudio(e) ? "sua presença" : `a presença de <b>${esc(audioName(e))}</b>`;
-  const msg = novo ? `Confirmar ${quem} em <b>${esc(fmtDate(e.date))}</b> (${esc(e.tipo)})?` : `Desfazer a confirmação de ${isMyAudio(e) ? "sua presença" : `<b>${esc(audioName(e))}</b>`}?`;
-  if (!(await confirmDialog(msg, { title: novo ? "Confirmar presença" : "Desfazer confirmação", confirmText: novo ? "Confirmar" : "Desfazer" }))) return;
+async function minToggleConfirm(mid, id, btn) {
+  const e = escalaMin(mid, id);
+  if (!e || !naEscala(e)) return;
+  const undo = confirmou(e);
   try {
-    await updateDoc(igDoc("audioSchedules", e.id), { confirmado: novo, confirmadoEm: novo ? serverTimestamp() : null });
-    toast(novo ? "Presença confirmada! ✅" : "Confirmação desfeita.");
+    await withBusy(btn, () => updateDoc(igDoc("ministerios", mid, "escalas", id), { [`confirmacoes.${myId()}`]: undo ? deleteField() : serverTimestamp() }));
+    toast(undo ? "Confirmação desfeita." : "Presença confirmada! 🙌");
   } catch (err) { toast(firebaseErrorMessage(err), "error"); }
 }
 
-async function audioMarkSent(id, campo) {
-  try { await updateDoc(igDoc("audioSchedules", id), { [campo]: new Date().toISOString() }); } catch (err) { console.warn(err); }
+function minTextoEscala(e, nome) {
+  const m = minById(e._mid) || {};
+  const minha = (e.pessoas || []).find((p) => p.nome === nome);
+  return [`Olá${nome ? ", " + firstName(nome) : ""}! ${m.emoji || ""}`.trim(), "",
+    `Lembrete da escala do ministério ${m.nome || ""}:`,
+    `📅 ${capitalize(fmtLong(e.date))} · ${e.culto || ""}${e.titulo ? " · " + e.titulo : ""}`,
+    minha?.funcao ? `🎯 Sua função: ${minha.funcao}` : "",
+    e.obs ? `📝 ${e.obs}` : "", "",
+    `Confirme sua presença no app: ${new URL("./", location.href).href}#/ministerio/${e._mid}`].filter((l, i, a) => l !== "" || a[i - 1] !== "").join("\n");
 }
 
-function audioNotifyWhats(e) {
-  const p = audioPerson(e);
-  if (!p?.phone) return toast(`${audioName(e)} não tem telefone cadastrado.`, "warning");
-  window.open(waLink(p.phone, audioText(audioCfg().mensagem, e)), "_blank", "noopener");
-  audioMarkSent(e.id, "avisadoWhatsEm");
-}
-
-async function audioNotifyEmail(e) {
-  const p = audioPerson(e);
-  if (!p?.email) return toast(`${audioName(e)} não tem e-mail cadastrado.`, "warning");
-  const cfg = audioCfg();
-  const assunto = audioText(cfg.assunto, e);
-  const corpo = audioText(cfg.mensagem, e);
-  const cc = String(cfg.emailsCopia || "").split(",").map((s) => s.trim()).filter(Boolean).join(",");
-  if (cfg.emailjsServiceId && cfg.emailjsTemplateId && cfg.emailjsPublicKey) {
-    try {
-      const resp = await fetch("https://api.emailjs.com/api/v1.0/email/send", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          service_id: cfg.emailjsServiceId, template_id: cfg.emailjsTemplateId, user_id: cfg.emailjsPublicKey,
-          template_params: { to_email: p.email, to_name: p.name, cc, subject: assunto, message: corpo }
-        })
-      });
-      if (!resp.ok) throw new Error(await resp.text());
-      await audioMarkSent(e.id, "avisadoEmailEm");
-      toast(`E-mail enviado para ${p.email} ✅`);
-    } catch (err) { toast("Falha ao enviar pelo EmailJS: " + (err?.message || err), "error", 6000); }
-    return;
-  }
-  const params = [];
-  if (cc) params.push("cc=" + encodeURIComponent(cc));
-  params.push("subject=" + encodeURIComponent(assunto));
-  params.push("body=" + encodeURIComponent(corpo));
-  window.location.href = `mailto:${encodeURIComponent(p.email)}?${params.join("&")}`;
-  audioMarkSent(e.id, "avisadoEmailEm");
-}
-
-function openAudioAviso(e) {
-  const cfg = audioCfg();
-  const p = audioPerson(e) || {};
-  if (!cfg.whatsappAtivo && !cfg.emailAtivo) return toast("Avisos manuais desativados. Ative em Notificações.", "warning");
+// Aviso manual: abre o WhatsApp de cada pessoa com a mensagem pronta
+function openMinAviso(mid, id) {
+  const e = escalaMin(mid, id);
+  if (!e || !isLiderMin(mid)) return;
   const m = openModal({
-    title: `Avisar ${esc(firstName(audioName(e)))}`,
-    body: `
-      <p class="text-sm text-slate-500">${esc(capitalize(fmtLong(e.date)))} · ${esc(e.tipo || "")}</p>
-      <pre class="mt-3 whitespace-pre-wrap rounded-xl bg-slate-50 p-3 font-sans text-sm text-slate-700 dark:bg-slate-800 dark:text-slate-200">${esc(audioText(cfg.mensagem, e))}</pre>
-      ${!audioPerson(e) ? `<p class="mt-3 text-xs font-semibold text-amber-600">Este nome não tem cadastro no app, então não há telefone nem e-mail.</p>` : ""}`,
-    footer: `
-      ${cfg.whatsappAtivo ? `<button data-w ${p.phone ? "" : "disabled"} class="${UI.btn} bg-emerald-600 text-white hover:bg-emerald-700">💬 WhatsApp${e.avisadoWhatsEm ? " ✓" : ""}</button>` : ""}
-      ${cfg.emailAtivo ? `<button data-e ${p.email ? "" : "disabled"} class="${UI.btn} bg-sky-600 text-white hover:bg-sky-700">✉️ E-mail${e.avisadoEmailEm ? " ✓" : ""}</button>` : ""}`
+    title: "Avisar pelo WhatsApp",
+    body: `<p class="text-sm text-slate-500">Toque em cada pessoa para abrir o WhatsApp com a mensagem pronta.</p>
+      <ul class="mt-3 space-y-2">${(e.pessoas || []).map((p) => {
+        const u = userById(p.uid);
+        const link = u?.phone ? waLink(u.phone, minTextoEscala(e, p.nome)) : "";
+        return `<li class="flex items-center gap-3 rounded-xl bg-slate-50 p-2.5 dark:bg-slate-800/60">
+          ${avatar(u || { name: p.nome }, "h-8 w-8 text-[10px]")}
+          <span class="min-w-0 flex-1 truncate text-sm font-semibold">${esc(p.nome)} ${confirmou(e, p.uid) ? "✅" : "⏳"}</span>
+          ${link ? `<a href="${link}" target="_blank" rel="noopener" class="${UI.btn} bg-emerald-600 px-3 py-1.5 text-xs text-white hover:bg-emerald-700">💬 Avisar</a>` : `<span class="text-xs text-slate-400">sem telefone</span>`}
+        </li>`;
+      }).join("")}</ul>`,
+    footer: `<button data-cancel class="${UI.primary}">Fechar</button>`
   });
-  $("[data-w]", m.el)?.addEventListener("click", () => { audioNotifyWhats(e); m.close(); });
-  $("[data-e]", m.el)?.addEventListener("click", () => { audioNotifyEmail(e); m.close(); });
+  $("[data-cancel]", m.el).addEventListener("click", m.close);
 }
 
-function audioResumoGrupo() {
-  const today = todayISO();
-  const limit = addDays(today, 30);
-  const linhas = audioUpcoming().filter((e) => e.date <= limit).map((e) => {
-    const dia = fmtDate(e.date, { weekday: "short", day: "2-digit", month: "2-digit" });
-    return `${AUDIO_STATUS[audioStatus(e)].emoji} ${dia} • ${e.tipo} — *${audioName(e)}*${e.titulo ? ` (${e.titulo})` : ""}`;
+// Resumo dos próximos 30 dias para colar no grupo do ministério
+function minResumoGrupo(mid) {
+  const m = minById(mid);
+  if (!m || !isLiderMin(mid)) return;
+  const limit = addDays(todayISO(), 30);
+  const linhas = escalasMinProximas(mid).filter((e) => e.date <= limit).map((e) => {
+    const S = MIN_STATUS[escStatus(e)];
+    const ps = (e.pessoas || []).map((p) => `${confirmou(e, p.uid) ? "✅" : "⏳"} ${firstName(p.nome)}${p.funcao ? ` (${p.funcao})` : ""}`).join(", ");
+    return `${S.emoji} *${capitalize(fmtDate(e.date, { weekday: "short", day: "2-digit", month: "2-digit" }))}* · ${e.culto || ""}${e.titulo ? " · " + e.titulo : ""}\n    ${ps || "❌ ninguém escalado"}`;
   });
   if (!linhas.length) return toast("Nenhuma escala nos próximos 30 dias.", "info");
-  const texto = `🎧 *Escala do Áudio — próximos 30 dias*\n\n${linhas.join("\n")}\n\n✅ confirmado  ⏳ pendente  ❌ vago\nConfirme em: ${audioLink()}`;
+  const texto = `${m.emoji || "⛪"} *Escala ${m.nome} · próximos 30 dias*\n\n${linhas.join("\n")}\n\n✅ confirmado  ⏳ aguardando\nConfirme no app: ${new URL("./", location.href).href}#/ministerio/${mid}`;
   window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`, "_blank", "noopener");
 }
 
-function openAudioConfig() {
-  if (!isAudioLeader()) return;
-  const c = audioCfg();
+// Configurar (líder): cultos, funções e lembretes automáticos
+function openMinConfig(mid) {
+  const min = minById(mid);
+  if (!min || !isLiderMin(mid)) return;
+  const av = minAvisos(min);
   const chk = (name, label, on, help = "") => `
     <label class="flex items-start gap-3 rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
       <input type="checkbox" name="${name}" ${on ? "checked" : ""} class="mt-0.5 h-4 w-4 accent-brand-600">
       <span><span class="block text-sm font-semibold">${label}</span>${help ? `<span class="block text-xs text-slate-500">${help}</span>` : ""}</span>
     </label>`;
   const m = openModal({
-    title: "Notificações do áudio",
+    title: `Configurar · ${min.nome}`,
     size: "lg",
     body: `
       <form class="space-y-4" novalidate>
-        <div class="grid gap-2 sm:grid-cols-2">
-          ${chk("whatsappAtivo", "💬 WhatsApp", c.whatsappAtivo, "Aviso manual (abre o WhatsApp com a mensagem) e automático 2 dias antes, para quem ligou em Meu perfil.")}
-          ${chk("emailAtivo", "✉️ E-mail", c.emailAtivo, "Aviso manual e automático (Gmail).")}
-          ${chk("pushAtivo", "📱 Notificação no celular", c.pushAtivo, "Lembrete pelo app para quem ativou as notificações.")}
-          ${chk("automaticoAtivo", "🤖 Envio automático", c.automaticoAtivo, "Todo dia às 9h, para quem está escalado.")}
-        </div>
-        <div class="grid gap-3 sm:grid-cols-2">
-          <div><label class="${UI.label}">E-mail e celular: dias antes</label><input name="lembretesDias" value="${esc((c.lembretesDias || []).join(", "))}" placeholder="7, 3" class="${UI.input}"></div>
-          <div><label class="${UI.label}">Lista de avisos manuais: próximos</label>
-            <select name="antecedenciaDias" class="${UI.input}">${[[1, "1 dia"], [2, "2 dias"], [3, "3 dias"], [7, "1 semana"], [14, "2 semanas"]].map(([v, l]) => `<option value="${v}" ${Number(c.antecedenciaDias) === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-        </div>
-        <div><label class="${UI.label}">E-mails em cópia (líderes), separados por vírgula</label><input name="emailsCopia" value="${esc(c.emailsCopia || "")}" placeholder="lider@email.com, outro@email.com" class="${UI.input}"></div>
-        <div><label class="${UI.label}">Assunto do e-mail</label><input name="assunto" value="${esc(c.assunto)}" class="${UI.input}"></div>
+        <div><label class="${UI.label}">Cultos (separados por vírgula)</label><input name="cultos" value="${esc(minCultos(min).join(", "))}" class="${UI.input}"></div>
         <div>
-          <label class="${UI.label}">Mensagem</label>
-          <textarea name="mensagem" rows="6" class="${UI.input}">${esc(c.mensagem)}</textarea>
-          <p class="mt-1 text-xs text-slate-500">Variáveis: {nome} {data} {diaSemana} {tipo} {titulo} {link}</p>
+          <p class="${UI.label}">Horário de cada culto (opcional)</p>
+          <p class="mb-2 text-xs text-slate-500">Com o horário, o app avisa quem já está escalado no Louvor ou em outro ministério no mesmo culto.</p>
+          <div data-horas class="grid gap-2 sm:grid-cols-2"></div>
         </div>
-        <div><label class="${UI.label}">Link na mensagem</label><input name="link" value="${esc(c.link || "")}" placeholder="${esc(new URL("./", location.href).href + "#/audio")}" class="${UI.input}"><p class="mt-1 text-xs text-slate-500">Em branco = endereço da aba Áudio deste app.</p></div>
-        <details class="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
-          <summary class="cursor-pointer text-sm font-semibold">E-mail manual pelo EmailJS (opcional)</summary>
-          <p class="my-2 text-xs text-slate-500">Sem isso, o botão de e-mail abre o seu app de e-mail com a mensagem pronta. O template do EmailJS deve usar {{to_email}}, {{cc}}, {{subject}} e {{message}}.</p>
-          <div class="grid gap-2 sm:grid-cols-3">
-            <input name="emailjsServiceId" value="${esc(c.emailjsServiceId || "")}" placeholder="Service ID" class="${UI.input}">
-            <input name="emailjsTemplateId" value="${esc(c.emailjsTemplateId || "")}" placeholder="Template ID" class="${UI.input}">
-            <input name="emailjsPublicKey" value="${esc(c.emailjsPublicKey || "")}" placeholder="Public Key" class="${UI.input}">
-          </div>
-        </details>
-        <div class="rounded-xl border border-dashed border-slate-300 p-3 dark:border-slate-700">
-          <p class="text-sm font-semibold">🧪 Testar o envio automático</p>
-          <p class="mt-0.5 text-xs text-slate-500">Mostra o que seria enviado hoje, sem enviar nada. "Enviar agora" faz o envio de hoje na hora (quem já recebeu não recebe de novo).</p>
-          <div class="mt-2 flex flex-wrap gap-2">
-            <button type="button" data-sim class="${UI.secondary} px-3 py-2 text-xs">Simular hoje</button>
-            <button type="button" data-run class="${UI.secondary} px-3 py-2 text-xs">Enviar agora</button>
-            ${isAdmin() ? `<button type="button" data-import class="${UI.ghost} px-3 py-2 text-xs">📦 Importar do sistema antigo</button>` : ""}
-          </div>
-          <pre data-log class="mt-2 hidden max-h-56 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-900 p-3 font-mono text-[11px] text-slate-100"></pre>
+        <div><label class="${UI.label}">Funções na escala (separadas por vírgula, opcional)</label><input name="funcoes" value="${esc((min.funcoes || []).join(", "))}" placeholder="Ex.: Porta, Estacionamento" class="${UI.input}"></div>
+        <p class="text-sm font-bold text-slate-900 dark:text-white">Lembretes automáticos (todo dia às 9h)</p>
+        <div class="grid gap-2 sm:grid-cols-3">
+          ${chk("emailAtivo", "✉️ E-mail", av.emailAtivo)}
+          ${chk("pushAtivo", "📱 Celular", av.pushAtivo, "Para quem ativou as notificações")}
+          ${chk("whatsappAtivo", "💬 WhatsApp", av.whatsappAtivo, "Só 2 dias antes, para quem ativou")}
         </div>
+        <div><label class="${UI.label}">E-mail e celular: quantos dias antes</label><input name="dias" value="${esc((av.lembretesDias || []).join(", "))}" placeholder="7, 3" class="${UI.input}"></div>
       </form>`,
-    footer: `<button data-cancel class="${UI.secondary}">Cancelar</button><button data-save class="${UI.primary}">Salvar</button>`
+    footer: `<button data-cancel class="${UI.secondary}">Cancelar</button><button data-save class="${UI.primary}">${icon("check", "h-4 w-4")} Salvar</button>`
+  });
+  const form = $("form", m.el);
+  const lista = (v, max) => [...new Set(String(v).split(",").map((x) => x.trim()).filter(Boolean))].slice(0, max).map((x) => x.slice(0, 40));
+  const horas = { ...(min.cultoHoras || {}) };
+  const drawHoras = () => {
+    $$("[data-hora]", m.el).forEach((i) => { horas[i.dataset.hora] = i.value; });
+    $("[data-horas]", m.el).innerHTML = lista(form.cultos.value, 20).map((c) => `
+      <label class="flex items-center gap-2 rounded-xl bg-slate-50 px-3 py-2 dark:bg-slate-800/60">
+        <span class="min-w-0 flex-1 truncate text-sm font-semibold">${esc(c)}</span>
+        <input type="time" data-hora="${esc(c)}" value="${esc(horas[c] || "")}" class="${UI.input} w-32 py-1.5 text-sm">
+      </label>`).join("");
+  };
+  drawHoras();
+  form.cultos.addEventListener("change", drawHoras);
+  $("[data-cancel]", m.el).addEventListener("click", m.close);
+  $("[data-save]", m.el).addEventListener("click", async (ev) => {
+    const cultos = lista(form.cultos.value, 20);
+    if (!cultos.length) return toast("Informe ao menos um culto.", "warning");
+    const dias = [...new Set(String(form.dias.value).split(/[,\s]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 30))].sort((a, b) => b - a);
+    $$("[data-hora]", m.el).forEach((i) => { horas[i.dataset.hora] = i.value; });
+    const cultoHoras = Object.fromEntries(cultos.filter((c) => /^\d{2}:\d{2}$/.test(horas[c] || "")).map((c) => [c, horas[c]]));
+    const data = {
+      cultos, cultoHoras, funcoes: lista(form.funcoes.value, 40),
+      avisos: { emailAtivo: form.emailAtivo.checked, pushAtivo: form.pushAtivo.checked, whatsappAtivo: form.whatsappAtivo.checked, lembretesDias: dias },
+      atualizadoEm: serverTimestamp()
+    };
+    try { await withBusy(ev.currentTarget, () => updateDoc(igDoc("ministerios", mid), data)); m.close(); toast("Configuração salva!"); }
+    catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
+  });
+}
+
+// ---- Admin: criar, editar e excluir ministérios; escolher líderes
+function openMinAdmin() {
+  if (!isAdmin()) return;
+  const draw = (m) => {
+    const lista = ministerios({ todos: true });
+    const existentes = new Set(lista.map((x) => norm(x.nome)));
+    m.el.querySelector("[data-body]").innerHTML = `
+      <ul class="space-y-2">${lista.map((x) => `
+        <li class="flex items-center gap-3 rounded-xl bg-slate-50 p-2.5 dark:bg-slate-800/60 ${x.ativo === false ? "opacity-60" : ""}">
+          <span class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-xl dark:bg-slate-900">${esc(x.emoji || "⛪")}</span>
+          <span class="min-w-0 flex-1">
+            <span class="block truncate text-sm font-bold">${esc(x.nome)}${x.ativo === false ? " · desativado" : ""}</span>
+            <span class="block truncate text-xs text-slate-500">${minEquipe(x.id).length} pessoa(s) · ${x.tipo === "louvor" ? "escala completa (músicas, chat)" : "escala por culto"}${minLideres(x.id).length ? ` · Líder: ${esc(minLideres(x.id).map((u) => firstName(u.name)).join(", "))}` : ""}</span>
+          </span>
+          <button data-edit="${x.id}" class="${UI.iconBtn} h-8 w-8" aria-label="Editar">${icon("edit", "h-4 w-4")}</button>
+        </li>`).join("")}</ul>
+      <p class="mt-5 text-sm font-bold text-slate-900 dark:text-white">Adicionar ministério</p>
+      <div class="mt-2 flex flex-wrap gap-2">
+        ${MIN_SUGESTOES.filter((s) => !existentes.has(norm(s.nome))).map((s, i) => `<button data-sug="${i}" class="${UI.pill(false)}">${esc(s.emoji)} ${esc(s.nome)}</button>`).join("")}
+        <button data-sug="novo" class="${UI.pill(false)}">${icon("plus", "h-3.5 w-3.5")} Outro</button>
+      </div>`;
+    $$("[data-edit]", m.el).forEach((b) => b.addEventListener("click", () => openMinEdit(minById(b.dataset.edit) || MIN_LOUVOR)));
+    $$("[data-sug]", m.el).forEach((b) => b.addEventListener("click", () => openMinEdit(null, b.dataset.sug === "novo" ? {} : MIN_SUGESTOES[Number(b.dataset.sug)])));
+  };
+  const m = openModal({ title: "Ministérios da igreja", size: "lg", body: `<div data-body></div>`, footer: `<button data-cancel class="${UI.primary}">Fechar</button>` });
+  $("[data-cancel]", m.el).addEventListener("click", m.close);
+  draw(m);
+  state.minAdminRedraw = () => document.body.contains(m.el) && draw(m);
+}
+
+function openMinEdit(existing, sug = {}) {
+  if (!isAdmin()) return;
+  const louvor = existing?.id === LOUVOR_ID;
+  const x = existing || { nome: sug.nome || "", emoji: sug.emoji || "⛪", funcoes: sug.funcoes || [], cultos: CULTOS_PADRAO, ativo: true };
+  const mid = existing?.id || "";
+  const lideresAtuais = new Set(mid ? activeUsers().filter((u) => lideraMin(mid, u)).map((u) => u.id) : []);
+  const m = openModal({
+    title: existing ? `Editar · ${x.nome}` : "Novo ministério",
+    size: "lg",
+    body: `
+      <form class="space-y-4" novalidate>
+        <div class="grid grid-cols-[5rem_1fr] gap-3">
+          <div><label class="${UI.label}">Emoji</label><input name="emoji" maxlength="8" value="${esc(x.emoji || "")}" class="${UI.input} text-center text-xl"></div>
+          <div><label class="${UI.label}">Nome *</label><input name="nome" maxlength="40" required value="${esc(x.nome)}" ${louvor ? "readonly" : ""} class="${UI.input}" placeholder="Ex.: Recepção"></div>
+        </div>
+        ${louvor ? `<p class="text-xs text-slate-500">O Louvor tem a escala completa (músicas, chat, repertório). Os líderes dele são os <b>Ministros</b> (perfil de acesso em Membros).</p>` : `
+        <div><label class="${UI.label}">Funções na escala (separadas por vírgula, opcional)</label><input name="funcoes" value="${esc((x.funcoes || []).join(", "))}" class="${UI.input}" placeholder="Ex.: Porta, Estacionamento"></div>
+        <div><label class="${UI.label}">Líderes <span class="normal-case font-normal">(montam a escala deste ministério)</span></label>
+          <div class="flex flex-wrap gap-2">${activeUsers().sort(byName).map((u) => `
+            <label class="cursor-pointer"><input type="checkbox" name="lider" value="${u.id}" class="peer sr-only" ${lideresAtuais.has(u.id) ? "checked" : ""}>
+              <span class="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 transition peer-checked:border-brand-600 peer-checked:bg-brand-600 peer-checked:text-white dark:border-slate-700 dark:text-slate-300">${esc(u.name)}</span></label>`).join("")}</div>
+          <p class="mt-1 text-xs text-slate-400">O líder passa a participar do ministério automaticamente.</p>
+        </div>
+        ${existing ? `<label class="flex items-center gap-2 text-sm"><input type="checkbox" name="ativo" ${x.ativo !== false ? "checked" : ""} class="h-4 w-4 accent-brand-600"> Ministério ativo</label>` : ""}`}
+      </form>`,
+    footer: `
+      ${existing && !louvor ? `<button data-del class="${UI.danger} mr-auto">${icon("trash", "h-4 w-4")} Excluir</button>` : ""}
+      <button data-cancel class="${UI.secondary}">Cancelar</button>
+      <button data-save class="${UI.primary}">${icon("check", "h-4 w-4")} Salvar</button>`
   });
   const form = $("form", m.el);
   $("[data-cancel]", m.el).addEventListener("click", m.close);
-  $("[data-import]", m.el)?.addEventListener("click", () => { m.close(); openAudioImport(); });
-  const run = async (simular, btn) => {
-    const log = $("[data-log]", m.el);
-    log.classList.remove("hidden");
-    log.textContent = "Processando…";
+  $("[data-del]", m.el)?.addEventListener("click", async () => {
+    const n = (state.minEscalas[mid] || []).length;
+    if (!(await confirmDialog(`Excluir o ministério <b>${esc(x.nome)}</b>?${n ? ` As <b>${n} escala(s)</b> dele deixam de aparecer.` : ""} As pessoas continuam na igreja.`, { title: "Excluir ministério", confirmText: "Excluir", danger: true }))) return;
     try {
-      const res = await withBusy(btn, () => httpsCallable(getFunctions(app, "southamerica-east1"), "lembretesAudioAgora")({ simular, igrejaId: state.igrejaId }));
-      log.textContent = (res.data?.log || []).join("\n") || "Nada a fazer hoje.";
-    } catch (err) {
-      console.error(err);
-      log.textContent = "Não foi possível executar: " + (err?.message || err) + "\n\nConfira se as funções foram publicadas (veja AUDIO.md).";
-    }
-  };
-  $("[data-sim]", m.el).addEventListener("click", (ev) => run(true, ev.currentTarget));
-  $("[data-run]", m.el).addEventListener("click", async (ev) => {
-    const btn = ev.currentTarget;
-    if (await confirmDialog("Enviar agora os lembretes de hoje (e-mail, WhatsApp e celular) para quem está escalado?", { title: "Enviar agora", confirmText: "Enviar" })) run(false, btn);
+      const b = writeBatch(db);
+      for (const u of state.users.filter((u) => participa(mid, u) || lideraMin(mid, u))) {
+        b.update(igDoc("membros", u.id), { ministerios: meusMin(u).filter((v) => v !== mid), lidera: (u.lidera || []).filter((v) => v !== mid) });
+      }
+      for (const e of state.minEscalas[mid] || []) b.delete(igDoc("ministerios", mid, "escalas", e.id));
+      b.delete(igDoc("ministerios", mid));
+      await b.commit();
+      m.close(); toast("Ministério excluído."); state.minAdminRedraw?.();
+    } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
   });
   $("[data-save]", m.el).addEventListener("click", async (ev) => {
-    const g = (n) => form[n].value.trim();
-    const novo = {
-      whatsappAtivo: form.whatsappAtivo.checked,
-      emailAtivo: form.emailAtivo.checked,
-      pushAtivo: form.pushAtivo.checked,
-      automaticoAtivo: form.automaticoAtivo.checked,
-      lembretesDias: [...new Set(g("lembretesDias").split(/[,;\s]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 60))].sort((a, b) => b - a),
-      antecedenciaDias: Number(form.antecedenciaDias.value),
-      emailsCopia: g("emailsCopia"),
-      assunto: g("assunto") || AUDIO_CONFIG_PADRAO.assunto,
-      mensagem: form.mensagem.value.trim() || AUDIO_CONFIG_PADRAO.mensagem,
-      link: g("link"),
-      emailjsServiceId: g("emailjsServiceId"),
-      emailjsTemplateId: g("emailjsTemplateId"),
-      emailjsPublicKey: g("emailjsPublicKey"),
-      updatedAt: serverTimestamp(),
-      updatedBy: myId()
-    };
-    if (novo.automaticoAtivo && !novo.lembretesDias.length) return toast("Informe ao menos um lembrete (ex.: 7, 3).", "warning");
-    const bad = novo.emailsCopia.split(",").map((s) => s.trim()).filter(Boolean).filter((x) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x));
-    if (bad.length) return toast("E-mail(s) inválido(s): " + bad.join(", "), "warning");
-    if (novo.link && !isHttpUrl(novo.link)) return toast("O link precisa começar com http:// ou https://", "warning");
-    try {
-      await withBusy(ev.currentTarget, () => setDoc(igDoc("audioConfig", "notificacoes"), novo, { merge: true }));
-      m.close(); toast("Notificações do áudio salvas.");
-    } catch (err) { toast(firebaseErrorMessage(err), "error"); }
-  });
-}
-
-// ---------------------------------------------------------------------
-// Importação do sistema antigo (escala-audio)
-// ---------------------------------------------------------------------
-function decodeFsValue(v) {
-  if (!v) return undefined;
-  if ("stringValue" in v) return v.stringValue;
-  if ("booleanValue" in v) return v.booleanValue;
-  if ("integerValue" in v) return Number(v.integerValue);
-  if ("doubleValue" in v) return v.doubleValue;
-  if ("nullValue" in v) return null;
-  if ("timestampValue" in v) return v.timestampValue;
-  if ("arrayValue" in v) return (v.arrayValue.values || []).map(decodeFsValue);
-  if ("mapValue" in v) return Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k, x]) => [k, decodeFsValue(x)]));
-  return undefined;
-}
-
-async function fetchOldAudio(path) {
-  const base = `https://firestore.googleapis.com/v1/projects/${AUDIO_OLD.project}/databases/(default)/documents/${path}`;
-  const out = [];
-  let token = "";
-  do {
-    const res = await fetch(`${base}?pageSize=300&key=${AUDIO_OLD.key}${token ? `&pageToken=${encodeURIComponent(token)}` : ""}`);
-    if (!res.ok) throw new Error(`Sistema antigo respondeu ${res.status}`);
-    const j = await res.json();
-    (j.documents || []).forEach((d) => out.push({ id: d.name.split("/").pop(), ...Object.fromEntries(Object.entries(d.fields || {}).map(([k, x]) => [k, decodeFsValue(x)])) }));
-    token = j.nextPageToken || "";
-  } while (token);
-  return out;
-}
-
-async function openAudioImport() {
-  if (!isAdmin()) return;
-  if (DEMO) return toast("A importação não está disponível no modo demonstração.", "info");
-  const m = openModal({ title: "Importar do sistema antigo", size: "lg", body: loadingBlock() });
-  let membros, escalas, config;
-  try {
-    [membros, escalas, config] = await Promise.all([fetchOldAudio("membros"), fetchOldAudio("escalas"), fetchOldAudio("config")]);
-  } catch (err) {
-    m.close();
-    return toast("Não foi possível ler o sistema antigo: " + (err?.message || err), "error", 7000);
-  }
-  m.close();
-
-  // Nomes do sistema antigo (integrantes + responsáveis das escalas)
-  const users = activeUsers();
-  const names = new Map();
-  const add = (n) => { const k = String(n || "").trim(); if (k && k !== "VAGO" && !names.has(k)) names.set(k, { name: k, count: 0, member: null }); return names.get(k); };
-  membros.forEach((mb) => { const r = add(mb.nome); if (r) r.member = mb; });
-  escalas.forEach((e) => { const r = add(e.responsavel); if (r) r.count++; });
-  const suggest = (r) => {
-    const email = norm(r.member?.email);
-    if (email) { const u = users.find((x) => norm(x.email) === email); if (u) return u.id; }
-    const full = users.filter((x) => norm(x.name) === norm(r.name));
-    if (full.length === 1) return full[0].id;
-    const first = users.filter((x) => norm(firstName(x.name)) === norm(r.name));
-    return first.length === 1 ? first[0].id : "";
-  };
-  const list = [...names.values()].sort((a, b) => (b.member ? 1 : 0) - (a.member ? 1 : 0) || b.count - a.count);
-  const futuras = escalas.filter((e) => e.data >= todayISO()).length;
-  const userOpts = (sel) => `<option value="">— manter só o nome (sem cadastro) —</option>${users.map((u) => `<option value="${u.id}" ${u.id === sel ? "selected" : ""}>${esc(u.name)}${hasAudio(u) ? " 🎧" : ""}</option>`).join("")}`;
-
-  const m2 = openModal({
-    title: "Importar do sistema antigo",
-    size: "lg",
-    body: `
-      <p class="text-sm text-slate-600 dark:text-slate-300">Encontrei <b>${escalas.length} escalas</b> (${futuras} futuras) e <b>${membros.length} integrantes</b>. Ligue cada nome do sistema antigo a um membro do app. Quem não for ligado fica só com o nome no histórico.</p>
-      ${state.audio.length ? `<p class="mt-2 rounded-xl bg-amber-50 p-3 text-xs font-semibold text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">⚠ Já existem ${state.audio.length} escalas do áudio no app. Importar de novo atualiza as escalas vindas do sistema antigo (as criadas no app continuam).</p>` : ""}
-      <div class="mt-4 space-y-2">
-        ${list.map((r, i) => `
-          <div class="grid items-center gap-2 rounded-xl bg-slate-50 p-2.5 dark:bg-slate-800/60 sm:grid-cols-2">
-            <div class="min-w-0">
-              <p class="truncate text-sm font-semibold">${esc(r.name)} <span class="text-xs font-normal text-slate-500">· ${r.count} escala${r.count === 1 ? "" : "s"}</span></p>
-              <p class="truncate text-[11px] text-slate-500">${r.member ? [r.member.telefone && "📱 " + esc(formatPhone(r.member.telefone)), r.member.email && "✉️ " + esc(r.member.email)].filter(Boolean).join(" · ") || "integrante sem contato" : "só no histórico (não é mais integrante)"}</p>
-            </div>
-            <select data-map="${i}" class="${UI.input}">${userOpts(suggest(r))}</select>
-          </div>`).join("")}
-      </div>
-      <div class="mt-4 space-y-2 text-sm">
-        <label class="flex items-center gap-2"><input type="checkbox" data-opt="fn" checked class="h-4 w-4 accent-brand-600"> Incluir a função <b>Áudio</b> no cadastro de quem for ligado</label>
-        <label class="flex items-center gap-2"><input type="checkbox" data-opt="phone" checked class="h-4 w-4 accent-brand-600"> Completar o telefone de quem estiver sem, com o do sistema antigo</label>
-      </div>`,
-    footer: `<button data-cancel class="${UI.secondary}">Cancelar</button><button data-go class="${UI.primary}">Importar ${escalas.length} escalas</button>`
-  });
-  $("[data-cancel]", m2.el).addEventListener("click", m2.close);
-  $("[data-go]", m2.el).addEventListener("click", async (ev) => {
-    const map = {};
-    $$("[data-map]", m2.el).forEach((s) => { if (s.value) map[list[Number(s.dataset.map)].name] = s.value; });
-    const opt = (k) => $(`[data-opt=${k}]`, m2.el).checked;
+    const nome = form.nome.value.trim();
+    if (!nome) return toast("Informe o nome do ministério.", "warning");
+    const id = mid || (() => { let s = slugMin(nome); let i = 2; while (minById(s)) s = `${slugMin(nome)}-${i++}`; return s; })();
+    if (!existing && id === LOUVOR_ID) return toast("Já existe o Louvor.", "warning");
+    const data = louvor
+      ? { nome: "Louvor", tipo: "louvor", emoji: form.emoji.value.trim() || "🎤", atualizadoEm: serverTimestamp() }
+      : { nome, tipo: "simples", emoji: form.emoji.value.trim() || "⛪",
+          funcoes: [...new Set(form.funcoes.value.split(",").map((v) => v.trim()).filter(Boolean))].slice(0, 40),
+          ativo: form.ativo ? form.ativo.checked : true, atualizadoEm: serverTimestamp() };
     try {
       await withBusy(ev.currentTarget, async () => {
-        const ops = [];
-        for (const e of escalas) {
-          if (!/^\d{4}-\d{2}-\d{2}$/.test(String(e.data || ""))) continue;
-          const nome = String(e.responsavel || "").trim();
-          const uid = nome && nome !== "VAGO" ? map[nome] || null : null;
-          const u = uid ? userById(uid) : null;
-          const conv = (v) => (typeof v === "string" && v.trim() === nome && uid ? uid : v ?? null);
-          const data = {
-            date: e.data,
-            tipo: normTipo(e.tipo),
-            titulo: String(e.titulo || "").trim(),
-            responsavelId: uid,
-            responsavel: !nome || nome === "VAGO" ? "VAGO" : u?.name || nome,
-            confirmado: e.confirmado === true,
-            avisadoWhatsEm: e.avisadoWhatsEm || null,
-            avisadoEmailEm: e.avisadoEmailEm || null,
-            legacyId: e.id,
-            importedAt: serverTimestamp(),
-            createdBy: myId(),
-            createdByName: state.profile.name
-          };
-          for (const [k, v] of Object.entries(e)) if (/^auto(Email|Whats)\d+d$/.test(k)) data[k] = conv(v);
-          ops.push((b) => b.set(igDoc("audioSchedules", "old-" + e.id), data));
+        const b = writeBatch(db);
+        if (existing) b.set(igDoc("ministerios", id), data, { merge: true });
+        else b.set(igDoc("ministerios", id), { ...data, cultos: CULTOS_PADRAO, avisos: MIN_AVISOS_PADRAO, ordem: ministerios({ todos: true }).length, criadoEm: serverTimestamp(), criadoPor: myId() });
+        if (!louvor) {
+          const novos = new Set($$("input[name=lider]:checked", form).map((i) => i.value));
+          for (const u of activeUsers()) {
+            const era = lideraMin(id, u), sera = novos.has(u.id);
+            if (era === sera) continue;
+            const lidera = sera ? [...new Set([...(u.lidera || []), id])] : (u.lidera || []).filter((v) => v !== id);
+            b.update(igDoc("membros", u.id), sera ? { lidera, ministerios: [...new Set([...meusMin(u), id])] } : { lidera });
+          }
         }
-        const done = new Set();
-        for (const r of list) {
-          const uid = map[r.name];
-          if (!uid || done.has(uid)) continue;
-          done.add(uid);
-          const u = userById(uid);
-          const upd = {};
-          if (opt("fn") && !hasAudio(u)) upd.functions = [...new Set([...(u.functions || []), AUDIO_FN])];
-          if (opt("phone") && !u.phone && r.member?.telefone) upd.phone = String(r.member.telefone).trim();
-          if (Object.keys(upd).length) ops.push((b) => b.update(igDoc("membros", uid), { ...upd, updatedAt: serverTimestamp() }));
-        }
-        const cfgOld = config.find((c) => c.id === "notificacoes") || {};
-        const keep = ["whatsappAtivo", "emailAtivo", "automaticoAtivo", "lembretesDias", "antecedenciaDias", "emailsCopia", "assunto", "mensagem", "emailjsServiceId", "emailjsTemplateId", "emailjsPublicKey"];
-        const cfgData = Object.fromEntries(keep.filter((k) => cfgOld[k] !== undefined).map((k) => [k, cfgOld[k]]));
-        ops.push((b) => b.set(igDoc("audioConfig", "notificacoes"), { ...cfgData, importadoEm: serverTimestamp(), importadoPor: myId(), importadoTotal: escalas.length }, { merge: true }));
-        for (let i = 0; i < ops.length; i += 400) {
-          const b = writeBatch(db);
-          ops.slice(i, i + 400).forEach((fn) => fn(b));
-          await b.commit();
-        }
+        await b.commit();
       });
-      m2.close();
-      toast(`Importação concluída: ${escalas.length} escalas. ✅`, "success", 6000);
-    } catch (err) { console.error(err); toast("Erro na importação: " + firebaseErrorMessage(err), "error", 8000); }
+      m.close();
+      toast(existing ? "Ministério atualizado!" : `Ministério ${nome} criado! 🎉`);
+      state.minAdminRedraw?.();
+    } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
   });
 }
 
-// Cartão compacto no Início: próxima escala do áudio em até 14 dias
-function dashAudioHTML() {
-  if (!hasAudio() || !state.audioLoaded) return "";
-  const e = audioUpcoming().find(isMyAudio);
-  if (!e || daysUntil(e.date) > 14) return "";
-  const S = AUDIO_STATUS[audioStatus(e)];
-  const d = daysUntil(e.date);
-  return `
-    <a href="#/audio" class="mb-6 flex items-center gap-3 rounded-2xl border-l-4 ${S.bar} bg-white p-3 shadow-sm ring-1 ring-slate-200/70 transition hover:bg-slate-50 dark:bg-slate-900 dark:ring-slate-800 dark:hover:bg-slate-800/60">
-      <span class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-slate-900 text-lg text-white dark:bg-slate-700">🎧</span>
-      <span class="min-w-0 flex-1">
-        <span class="block text-xs font-semibold text-slate-500">Escala do áudio · ${d === 0 ? "hoje" : d === 1 ? "amanhã" : `em ${d} dias`}</span>
-        <span class="block truncate text-sm font-bold text-slate-900 dark:text-white">${esc(capitalize(fmtDate(e.date, { weekday: "long", day: "2-digit", month: "2-digit" })))} · ${esc(e.tipo || "")}</span>
-      </span>
-      ${e.confirmado ? `<span class="${UI.chip} ${S.chip}">${S.emoji} ${S.label}</span>`
-        : `<button data-action="audio-confirm" data-id="${e.id}" class="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700">Confirmar</button>`}
-    </a>`;
+// ---- Escolha de ministérios (cadastro, Meu perfil e Membros)
+// lista: [{id, nome, emoji}] ; selected: ids marcados
+function minChipsHTML(lista, selected = [], name = "ministerios") {
+  const sel = new Set(selected);
+  return `<div class="flex flex-wrap gap-2">${lista.map((m) => `
+    <label class="cursor-pointer"><input type="checkbox" name="${name}" value="${esc(m.id)}" ${name === "ministerios" ? "data-min-chip" : ""} class="peer sr-only" ${sel.has(m.id) ? "checked" : ""}>
+      <span class="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 transition peer-checked:border-brand-600 peer-checked:bg-brand-600 peer-checked:text-white dark:border-slate-700 dark:text-slate-300">${esc(m.emoji || "⛪")} ${esc(m.nome)}</span></label>`).join("")}
+  </div>`;
 }
+// Mostra as funções do Louvor (instrumentos) só quando o Louvor está marcado
+function toggleLouvorFns(form) {
+  const box = form?.querySelector("[data-louvor-fns]");
+  if (!box) return;
+  const louvorChip = form.querySelector(`input[name=ministerios][value="${LOUVOR_ID}"]`);
+  box.classList.toggle("hidden", !!louvorChip && !louvorChip.checked);
+}
+document.addEventListener("change", (ev) => { if (ev.target.matches?.("[data-min-chip]")) toggleLouvorFns(ev.target.form); });
 
 const isHttpUrl = (v) => { try { return /^https?:$/.test(new URL(v).protocol); } catch { return false; } };
 
@@ -5726,15 +6137,15 @@ const actions = {
     catch (err) { toast(firebaseErrorMessage(err), "error"); }
   },
 
-  "audio-new": () => openAudioForm(),
-  "audio-edit": (d) => { const e = state.audio.find((x) => x.id === d.id); if (e) openAudioForm(e); },
-  "audio-confirm": (d) => { const e = state.audio.find((x) => x.id === d.id); if (e) audioToggleConfirm(e); },
-  "audio-aviso": (d) => { const e = state.audio.find((x) => x.id === d.id); if (e && isAudioLeader()) openAudioAviso(e); },
-  "audio-whats": (d) => { const e = state.audio.find((x) => x.id === d.id); if (e && isAudioLeader()) audioNotifyWhats(e); },
-  "audio-email": (d) => { const e = state.audio.find((x) => x.id === d.id); if (e && isAudioLeader()) audioNotifyEmail(e); },
-  "audio-resumo": () => isAudioLeader() && audioResumoGrupo(),
-  "audio-config": () => openAudioConfig(),
-  "audio-import": () => openAudioImport(),
+  "min-admin": () => openMinAdmin(),
+  "min-new": (d) => openMinForm(d.mid),
+  "min-edit": (d) => { const e = escalaMin(d.mid, d.id); if (e) openMinForm(d.mid, e); },
+  "min-confirm": (d, btn) => minToggleConfirm(d.mid, d.id, btn),
+  "min-aviso": (d) => openMinAviso(d.mid, d.id),
+  "min-resumo": (d) => minResumoGrupo(d.mid),
+  "min-config": (d) => openMinConfig(d.mid),
+  "pend-edit": (d) => openPendEdit(d.mid, d.id),
+  "pend-del": (d) => excluirPend(d.mid, d.id),
 
   "new-schedule": () => can.createSchedule() ? openScheduleForm() : toast("Sem permissão.", "error"),
   "edit-schedule": (d) => { const s = scheduleById(d.id); if (s && can.editScheduleFull(s)) openScheduleForm(s); },
@@ -5822,12 +6233,12 @@ const actions = {
     const today = todayISO();
     const futureScheds = state.schedules.filter((x) => x.date >= today && (x.participantIds || []).includes(u.id));
     const unavs = state.unavail.filter((x) => x.userId === u.id);
-    const msg = `Excluir <b>${esc(u.name)}</b> (${esc(u.email || "")}) do ministério?<br><br>
+    const msg = `Excluir <b>${esc(u.name)}</b> (${esc(u.email || "")}) da igreja?<br><br>
       <ul class="list-disc space-y-1 pl-5 text-xs">
         <li>O cadastro e o <b>e-mail</b> serão apagados do banco de dados.</li>
         <li>${unavs.length} data(s) indisponível(is) serão apagadas.</li>
         <li>Será removido(a) de ${futureScheds.length} escala(s) futura(s). O histórico de escalas passadas é mantido.</li>
-        <li>Se voltar ao ministério, poderá se <b>cadastrar novamente com o mesmo e-mail</b>.</li>
+        <li>Se voltar à igreja, poderá se <b>cadastrar novamente com o mesmo e-mail</b>.</li>
       </ul>`;
     if (!(await confirmDialog(msg, { title: "Excluir membro", confirmText: "Excluir", danger: true }))) return;
     try {
@@ -5841,8 +6252,16 @@ const actions = {
           updatedAt: serverTimestamp(), updatedBy: myId(), updatedByName: state.profile.name
         });
       });
+      // Escalas futuras dos outros ministérios
+      for (const [mid, lista] of Object.entries(state.minEscalas)) {
+        for (const e of lista.filter((x) => x.date >= today && (x.pessoaIds || []).includes(u.id))) {
+          const pessoas = (e.pessoas || []).filter((p) => p.uid !== u.id);
+          const confirmacoes = { ...(e.confirmacoes || {}) }; delete confirmacoes[u.id];
+          batch.update(igDoc("ministerios", mid, "escalas", e.id), { pessoas, pessoaIds: [...new Set(pessoas.map((p) => p.uid))], confirmacoes, atualizadoEm: serverTimestamp() });
+        }
+      }
       await batch.commit();
-      toast(`${firstName(u.name)} foi excluído(a) do ministério.`);
+      toast(`${firstName(u.name)} foi excluído(a) da igreja.`);
     } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
   },
 
