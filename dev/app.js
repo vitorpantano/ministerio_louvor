@@ -358,7 +358,7 @@ function openModal({ title, body, footer = "", size = "md", onClose } = {}) {
   root.className = "fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4";
   root.innerHTML = `
     <div class="absolute inset-0 bg-slate-900/50 backdrop-blur-sm animate-fade" data-close></div>
-    <div role="dialog" aria-modal="true" class="relative flex max-h-[94vh] w-full ${MODAL_SIZES[size] || MODAL_SIZES.md} flex-col rounded-t-3xl bg-white shadow-2xl animate-sheet dark:bg-slate-900 sm:max-h-[90vh] sm:rounded-3xl">
+    <div role="dialog" aria-modal="true" style="max-height: 94vh; max-height: calc(100dvh - 1.5rem)" class="relative flex w-full ${MODAL_SIZES[size] || MODAL_SIZES.md} flex-col rounded-t-3xl bg-white shadow-2xl animate-sheet dark:bg-slate-900 sm:max-h-[90vh] sm:rounded-3xl">
       <div class="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 dark:border-slate-800">
         <h3 class="truncate text-lg font-bold text-slate-900 dark:text-white">${title}</h3>
         <button type="button" class="${UI.iconBtn}" data-close aria-label="Fechar">${icon("x")}</button>
@@ -1592,7 +1592,6 @@ function renderBlocked() {
 function navItems() {
   return [
     { route: "dashboard", label: "Início", icon: "home" },
-    isLouvor() && { route: "escalas", label: "Escalas do louvor", icon: "calendar" },
     { route: "ministerios", label: "Ministérios", icon: "users" },
     { route: "agenda", label: "Agenda da igreja", icon: "agenda" },
     isLouvor() && { route: "repertorio", label: "Repertório", icon: "music" },
@@ -1609,15 +1608,15 @@ function navItems() {
 function renderShell() {
   const p = state.profile;
   const side = navItems().map((n) => n.route
-    ? `<a href="#/${n.route}" data-nav="${n.route}" class="nav-link flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">${icon(n.icon)}<span class="flex-1">${n.label}</span>${n.route === "dashboard" ? `<span data-conflict-badge class="hidden rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}${n.route === "escalas" ? `<span data-chat-badge title="Escalas com mensagens novas" class="hidden rounded-full bg-brand-600 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}${n.route === "membros" ? `<span data-pending-badge title="Cadastros aguardando aprovação" class="hidden rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}${n.route === "ministerios" ? `<span data-min-badge title="Escalas para confirmar" class="hidden rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}</a>`
+    ? `<a href="#/${n.route}" data-nav="${n.route}" class="nav-link flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">${icon(n.icon)}<span class="flex-1">${n.label}</span>${n.route === "dashboard" ? `<span data-conflict-badge class="hidden rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}${n.route === "escalas" ? `<span data-chat-badge title="Escalas com mensagens novas" class="hidden rounded-full bg-brand-600 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}${n.route === "membros" ? `<span data-pending-badge title="Cadastros aguardando aprovação" class="hidden rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}${n.route === "ministerios" ? `<span data-chat-badge title="Escalas do louvor com mensagens novas" class="hidden rounded-full bg-brand-600 px-2 py-0.5 text-[11px] font-bold text-white"></span><span data-min-badge title="Escalas para confirmar" class="hidden rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}</a>`
     : `<button data-action="${n.action}" class="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">${icon(n.icon)}<span>${n.label}</span></button>`
   ).join("");
 
   const bottom = (isLouvor() ? [
     { route: "dashboard", label: "Início", icon: "home" },
     { route: "escalas", label: "Escalas", icon: "calendar" },
-    { route: "repertorio", label: "Músicas", icon: "music" },
-    { action: "metronome", label: "Metrônomo", icon: "metronome" },
+    { route: "ministerios", label: "Ministérios", icon: "users" },
+    { route: "agenda", label: "Agenda", icon: "agenda" },
     { action: "more", label: "Mais", icon: "more" }
   ] : [
     { route: "dashboard", label: "Início", icon: "home" },
@@ -1626,8 +1625,8 @@ function renderShell() {
     { route: "indisponibilidade", label: "Indisponível", icon: "block" },
     { action: "more", label: "Mais", icon: "more" }
   ]).map((n) => n.route
-    ? `<a href="#/${n.route}" data-nav="${n.route}" class="nav-link relative flex flex-col items-center gap-0.5 rounded-xl py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400"><span class="nav-pill">${icon(n.icon, "h-6 w-6")}</span><span class="nav-label">${n.label}</span>${n.route === "dashboard" ? `<span data-conflict-badge class="absolute right-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-rose-600 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white"></span>` : ""}${n.route === "escalas" ? `<span data-chat-badge class="absolute right-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-brand-600 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white ring-2 ring-white dark:ring-slate-900"></span>` : ""}</a>`
-    : `<button data-action="${n.action}" ${n.action === "more" ? 'data-nav-more' : ""} class="relative flex flex-col items-center gap-0.5 rounded-xl py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400"><span class="nav-pill">${icon(n.icon, "h-6 w-6")}</span><span class="nav-label">${n.label}</span>${n.action === "more" ? `<span data-min-badge class="absolute left-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-amber-500 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white ring-2 ring-white dark:ring-slate-900"></span><span data-pending-badge class="absolute right-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-amber-500 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white ring-2 ring-white dark:ring-slate-900"></span>` : ""}</button>`
+    ? `<a href="#/${n.route}" data-nav="${n.route}" class="nav-link relative flex flex-col items-center gap-0.5 rounded-xl py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400"><span class="nav-pill">${icon(n.icon, "h-6 w-6")}</span><span class="nav-label">${n.label}</span>${n.route === "dashboard" ? `<span data-conflict-badge class="absolute right-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-rose-600 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white"></span>` : ""}${n.route === "escalas" ? `<span data-chat-badge class="absolute right-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-brand-600 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white ring-2 ring-white dark:ring-slate-900"></span>` : ""}${n.route === "ministerios" ? `<span data-min-badge class="absolute right-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-amber-500 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white ring-2 ring-white dark:ring-slate-900"></span>` : ""}</a>`
+    : `<button data-action="${n.action}" ${n.action === "more" ? 'data-nav-more' : ""} class="relative flex flex-col items-center gap-0.5 rounded-xl py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400"><span class="nav-pill">${icon(n.icon, "h-6 w-6")}</span><span class="nav-label">${n.label}</span>${n.action === "more" ? `<span data-pending-badge class="absolute right-2 top-0.5 hidden min-w-[1.1rem] rounded-full bg-amber-500 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white ring-2 ring-white dark:ring-slate-900"></span>` : ""}</button>`
   ).join("");
 
   $("#app").innerHTML = `
@@ -1675,10 +1674,12 @@ function renderShell() {
 }
 
 function highlightNav(route) {
-  const more = isLouvor() ? ["ministerios", "ministerio", "agenda", "membros", "indisponibilidade", "relatorios", "perfil", "plano", "plataforma"]
+  const more = isLouvor() ? ["repertorio", "indisponibilidade", "membros", "relatorios", "perfil", "plano", "plataforma"]
     : ["membros", "relatorios", "perfil", "plano", "plataforma"];
   $$(".nav-link").forEach((a) => {
-    const active = a.dataset.nav === route || (route === "escala" && a.dataset.nav === "escalas") || (route === "ministerio" && a.dataset.nav === "ministerios");
+    const naBarra = !!a.closest(".bottom-nav");
+    const active = a.dataset.nav === route || (route === "escala" && a.dataset.nav === "escalas") || (route === "ministerio" && a.dataset.nav === "ministerios")
+      || (!naBarra && ["escala", "escalas"].includes(route) && a.dataset.nav === "ministerios");
     if (a.closest(".bottom-nav")) {
       a.classList.toggle("is-active", active);
       a.setAttribute("aria-current", active ? "page" : "false");
@@ -1697,8 +1698,8 @@ function highlightNav(route) {
 
 function openMoreMenu() {
   const items = [
-    isLouvor() && { route: "ministerios", label: "Ministérios", icon: "users", desc: "Escalas de todos os seus ministérios" },
-    isLouvor() && { route: "agenda", label: "Agenda da igreja", icon: "agenda", desc: "Cultos, eventos e ensaios" },
+    isLouvor() && { route: "repertorio", label: "Repertório", icon: "music", desc: "Músicas, tons e cifras" },
+    isLouvor() && { action: "metronome", label: "Metrônomo", icon: "metronome", desc: "Marque o tempo da música" },
     isLouvor() && { route: "indisponibilidade", label: "Datas indisponíveis", icon: "block", desc: "Bloqueie sua agenda" },
     { route: "membros", label: "Membros", icon: "users", desc: "Pessoas da igreja" },
     can.viewReports() && { route: "relatorios", label: "Relatórios", icon: "chart", desc: "Músicas mais tocadas" },
@@ -1712,13 +1713,13 @@ function openMoreMenu() {
     body: `
       <div class="space-y-2">
         ${items.map((i) => `
-          <a href="#/${i.route}" data-go class="flex items-center gap-3 rounded-2xl p-3 hover:bg-slate-50 dark:hover:bg-slate-800">
+          <${i.action ? `button type="button" data-action="${i.action}"` : `a href="#/${i.route}"`} data-go class="flex w-full items-center gap-3 rounded-2xl p-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800">
             <span class="grid h-10 w-10 place-items-center rounded-xl bg-brand-50 text-brand-600 dark:bg-brand-500/10 dark:text-brand-300">${icon(i.icon)}</span>
             <span class="flex-1"><span class="block text-sm font-semibold text-slate-800 dark:text-slate-100">${i.label}</span><span class="block text-xs text-slate-500">${i.desc}</span></span>
             ${i.route === "membros" ? `<span data-pending-badge class="hidden rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}
             ${i.route === "ministerios" ? `<span data-min-badge class="hidden rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white"></span>` : ""}
             ${icon("chevron", "h-4 w-4 text-slate-400")}
-          </a>`).join("")}
+          </${i.action ? "button" : "a"}>`).join("")}
         <button data-go data-action="igrejas" class="flex w-full items-center gap-3 rounded-2xl p-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800">
           <span class="grid h-10 w-10 place-items-center rounded-xl bg-brand-50 text-lg dark:bg-brand-500/10">⛪</span>
           <span class="flex-1"><span class="block text-sm font-semibold text-slate-800 dark:text-slate-100">Minhas igrejas</span><span class="block text-xs text-slate-500">Trocar, entrar ou cadastrar outra</span></span>
