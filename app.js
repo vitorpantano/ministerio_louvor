@@ -804,6 +804,8 @@ async function saveContaPerfil(user, perfil) {
   await setDoc(doc(db, "contas", user.uid), {
     email: user.email, nome: perfil.name || user.displayName || "",
     perfil: { name: perfil.name || "", phone: perfil.phone || "", birthday: perfil.birthday || "" },
+    // Aceite dos Termos de Uso e da Política de Privacidade (no cadastro)
+    ...(perfil.termos ? { termos: { versao: perfil.termos, aceitoEm: serverTimestamp() } } : {}),
     updatedAt: serverTimestamp()
   }, { merge: true });
 }
@@ -1163,6 +1165,15 @@ function renderSetupNeeded() {
     </ol>`);
 }
 
+// Termos de Uso e Política de Privacidade (no site). Ao mudar o texto, atualize a versão.
+const TERMOS_URL = "https://escalasim.com.br/termos.html";
+const PRIVACIDADE_URL = "https://escalasim.com.br/privacidade.html";
+const TERMOS_VERSAO = "2026-12-21";
+const linkTermos = (cls = "font-semibold text-brand-600 hover:underline dark:text-brand-400") =>
+  `<a href="${TERMOS_URL}" target="_blank" rel="noopener" class="${cls}">Termos de Uso</a>`;
+const linkPrivacidade = (cls = "font-semibold text-brand-600 hover:underline dark:text-brand-400") =>
+  `<a href="${PRIVACIDADE_URL}" target="_blank" rel="noopener" class="${cls}">Política de Privacidade</a>`;
+
 function renderLogin(mode = "login") {
   const isLogin = mode === "login";
   $("#app").innerHTML = authLayout(`
@@ -1186,17 +1197,25 @@ function renderLogin(mode = "login") {
           <button type="button" data-action="toggle-password" class="absolute inset-y-0 right-0 grid w-12 place-items-center rounded-r-xl text-slate-400 transition hover:text-slate-700 dark:hover:text-slate-200" aria-label="Mostrar senha" title="Mostrar senha">${icon("eye")}</button>
         </div>
       </div>
-      <button type="submit" class="${UI.primary} w-full py-3">${isLogin ? "Entrar" : "Criar minha conta"}</button>
+      ${!isLogin ? `
+        <label class="flex cursor-pointer items-start gap-3 rounded-xl bg-slate-50 p-3 text-sm text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
+          <input type="checkbox" name="termos" class="mt-0.5 h-5 w-5 shrink-0 accent-brand-600">
+          <span>Li e concordo com os ${linkTermos()} e a ${linkPrivacidade()}.</span>
+        </label>` : ""}
+      <button type="submit" class="${UI.primary} w-full py-3" ${isLogin ? "" : "disabled"}>${isLogin ? "Entrar" : "Criar minha conta"}</button>
       ${isLogin ? `<button type="button" data-forgot class="w-full text-center text-sm font-medium text-brand-600 hover:underline dark:text-brand-400">Esqueci minha senha</button>`
                 : `<p class="text-center text-xs text-slate-500">Depois de criar a conta, você entra no seu ministério com o <b>código de convite</b> ou cadastra o seu.</p>`}
     </form>
     <div class="mt-6 border-t border-slate-200 pt-5 text-center dark:border-slate-700">
       <button type="button" data-demo class="${UI.secondary} w-full py-3">👀 Conhecer o app (demonstração)</button>
       <p class="mt-2 text-xs text-slate-500">Explore com dados fictícios, sem criar conta.</p>
-    </div>`);
+    </div>
+    <p class="mt-5 text-center text-xs text-slate-400">${linkTermos("hover:underline")} · ${linkPrivacidade("hover:underline")}</p>`);
   $("[data-demo]")?.addEventListener("click", openDemoPicker);
 
   $$("[data-mode]").forEach((b) => b.addEventListener("click", () => renderLogin(b.dataset.mode)));
+  const aceite = $("#authForm").termos;
+  aceite?.addEventListener("change", () => { $("#authForm button[type=submit]").disabled = !aceite.checked; });
   $("[data-forgot]")?.addEventListener("click", () => openForgotPassword($("#authForm").email.value));
   $("#authForm").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1208,8 +1227,10 @@ function renderLogin(mode = "login") {
       extra = {
         name: f.name.value.trim(),
         phone: f.phone.value.trim(),
-        birthday: f.birthday.value || ""
+        birthday: f.birthday.value || "",
+        termos: TERMOS_VERSAO
       };
+      if (!f.termos.checked) return toast("Para criar a conta, confirme que leu e concorda com os Termos de Uso e a Política de Privacidade.", "warning", 6000);
       if (!extra.name) return toast("Informe seu nome.", "warning");
       const invalid = validateMemberData({ ...extra, functions: ["-"] }, true);
       if (invalid) return toast(invalid, "warning");
@@ -1798,6 +1819,7 @@ function openAssinar(limiteSugerido) {
         <div><label class="${UI.label}" for="as-doc">CPF ou CNPJ</label><input id="as-doc" name="cpfCnpj" class="${UI.input}" inputmode="numeric" maxlength="18" required placeholder="Só números"></div>
         <div><label class="${UI.label}" for="as-email">E-mail para os recibos</label><input id="as-email" name="email" type="email" class="${UI.input}" required value="${esc(state.authUser?.email || "")}"></div>
         <p class="rounded-xl bg-slate-50 p-3 text-xs text-slate-500 dark:bg-slate-800/60">Na próxima tela, do <b>Asaas</b> (nosso parceiro de pagamentos), você coloca os dados do cartão. O Escala Sim não vê nem guarda o número do cartão. A cobrança se repete todo mês no mesmo dia; dá para trocar de faixa ou cancelar aqui no Plano.</p>
+        <p class="text-xs text-slate-500">Ao continuar, você concorda com os ${linkTermos()} (assinatura mensal com renovação automática, cancelamento a qualquer momento e direito de arrependimento em 7 dias) e a ${linkPrivacidade()}.</p>
       </form>`,
     footer: `<button class="${UI.secondary}" data-close>Voltar</button><button class="${UI.primary}" data-go>Continuar para o pagamento</button>`
   });
@@ -4662,6 +4684,7 @@ routes.perfil = {
             <button data-action="theme" class="${UI.secondary} w-full"><span data-theme-icon>${icon(isDark() ? "sun" : "moon")}</span><span data-theme-label>${isDark() ? "Modo claro" : "Modo escuro"}</span></button>
             <button data-action="logout" class="${UI.danger} w-full">${icon("logout", "h-4 w-4")} Sair</button>
             <button data-action="excluir-conta" class="mt-1 w-full text-center text-xs font-semibold text-slate-400 hover:text-rose-600 hover:underline">Excluir minha conta</button>
+            <p class="pt-1 text-center text-xs text-slate-400">${linkTermos("hover:underline")} · ${linkPrivacidade("hover:underline")}</p>
           </div>
           <div data-push-box class="mt-5 border-t border-slate-100 pt-4 text-left dark:border-slate-800"></div>
         </section>
