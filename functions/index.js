@@ -602,13 +602,16 @@ async function lembretesAudioDoDia({ simular = false, ig = null } = {}) {
 }
 
 exports.lembretesAudio = onSchedule({
-  schedule: "17 9 * * *", timeZone: TIME_ZONE, retryCount: 0, timeoutSeconds: 300,
+  schedule: "17 9 * * *", timeZone: TIME_ZONE, retryCount: 0, timeoutSeconds: 540,
   secrets: [GMAIL_USER, GMAIL_APP_PASSWORD, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID]
 }, async () => {
   if (await legadoAtivo()) await lembretesAudioDoDia();
   for (const m of await ministerios()) {
-    if ((m.modulos || {}).audio === false) continue;
-    try { await lembretesAudioDoDia({ ig: m.id }); } catch (err) { logger.error("Áudio", m.id, err); }
+    try {
+      // Versão 2.0: a igreja já tem ministérios -> lembretes genéricos (o Áudio virou um deles)
+      if (await temMinisterios(m.id)) await lembretesMinisteriosDe(m.id, { igrejaNome: m.nome || "" });
+      else if ((m.modulos || {}).audio !== false) await lembretesAudioDoDia({ ig: m.id });
+    } catch (err) { logger.error("Lembretes dos ministérios", m.id, err); }
   }
 });
 
@@ -624,6 +627,124 @@ exports.lembretesAudioAgora = onCall({ timeoutSeconds: 300, secrets: [GMAIL_USER
   const log = await lembretesAudioDoDia({ simular: req.data?.simular !== false, ig });
   return { log };
 });
+
+// =====================================================================
+// 3b) MINISTÉRIOS (versão 2.0): Áudio, Recepção, Infantil... (tipo "simples")
+//    igrejas/{ig}/ministerios/{mid}/escalas/{id}: várias pessoas por escala.
+//  - E-mail e celular: nos dias de avisos.lembretesDias (padrão 7 e 3).
+//  - WhatsApp: só 2 dias antes (cada mensagem é paga).
+//  - Cada aviso vai UMA vez por pessoa: fica marcado em
+//    escala.enviados["email7d"][uid] (só o servidor grava "enviados").
+//  - Se um dia não rodar, o aviso sai no dia seguinte.
+// =====================================================================
+const MIN_AVISOS_PADRAO = { emailAtivo: true, pushAtivo: true, whatsappAtivo: true, lembretesDias: [7, 3] };
+
+async function temMinisterios(ig) {
+  return !(await db.collection(`igrejas/${ig}/ministerios`).limit(1).get()).empty;
+}
+
+function textoLembreteMin({ m, e, faltam, nome, funcao, pendente, igrejaNome, link }) {
+  const primeiro = String(nome || "").trim().split(/\s+/)[0] || "";
+  const colegas = (e.pessoas || []).filter((p) => p.nome && p.nome !== nome).map((p) => `  • ${p.nome}${p.funcao ? ` (${p.funcao})` : ""}`);
+  const linhas = [
+    `Olá${primeiro ? " " + primeiro : ""}! ${m.emoji || "⛪"}`,
+    "",
+    cabecalho(faltam),
+    "",
+    `🗓️ ${fmtDay(e.date)}${e.culto ? ` · ${e.culto}` : ""}`,
+    `${m.emoji || "⛪"} ${m.nome || "Ministério"}${e.titulo ? ` · ${e.titulo}` : ""}`
+  ];
+  if (funcao) linhas.push(`👉 Você: ${funcao}`);
+  if (colegas.length) linhas.push("", "Com você:", ...colegas);
+  if (e.obs) linhas.push("", `📌 ${e.obs}`);
+  linhas.push("", pendente ? `⏳ Confirme sua presença no app:\n${link}` : `✅ Presença confirmada. Veja a escala no app:\n${link}`);
+  linhas.push("", "Deus abençoe! 🙌", igrejaNome || "Escala Sim", "", "—", "Lembrete automático do Escala Sim (escalasim.com.br).");
+  return linhas.join("\n");
+}
+
+// Lembretes do dia de todos os ministérios simples da igreja.
+// simular = true: só descreve o que seria enviado.
+async function lembretesMinisteriosDe(ig, { simular = false, igrejaNome = "", hoje = todayISO() } = {}) {
+  const log = [];
+  const say = (t) => { log.push(t); logger.info(`[${ig}] ${t}`); };
+  const fake = simular || DRY_RUN;
+  const comEmail = emailConfigurado();
+  const comWhats = whatsConfigurado();
+  let enviados = 0, falhas = 0, pulados = 0;
+
+  const mins = await db.collection(`igrejas/${ig}/ministerios`).get();
+  for (const md of mins.docs) {
+    const m = md.data();
+    if (m.tipo !== "simples" || m.ativo === false) continue;
+    const av = { ...MIN_AVISOS_PADRAO, ...(m.avisos || {}) };
+    const dias = [...new Set((av.lembretesDias || []).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 60))].sort((a, b) => b - a);
+    const ate = addDays(hoje, Math.max(dias[0] || 0, WHATS_DIAS));
+    const snap = await md.ref.collection("escalas").where("date", ">=", hoje).where("date", "<=", ate).get();
+    const link = `${APP_URL}${appPath(ig, `#/ministerio/${md.id}`)}`;
+    const remetente = igrejaNome ? `${m.nome || "Ministério"} · ${igrejaNome}` : (m.nome || "Escala Sim");
+
+    for (const d of snap.docs) {
+      const e = d.data();
+      const faltam = diasEntre(hoje, e.date);
+      // Lembrete "da vez": o menor N com faltam <= N (faltam 5 -> lembrete de 7)
+      const n = [...dias].reverse().find((x) => faltam <= x);
+      const vezWhats = faltam >= 1 && faltam <= WHATS_DIAS;
+      if (n === undefined && !vezWhats) continue;
+      const ids = [...new Set(e.pessoaIds || [])];
+      if (!ids.length) continue;
+      const snaps = await db.getAll(...ids.map((u) => db.doc(`igrejas/${ig}/membros/${u}`)));
+      for (const us of snaps) {
+        const uid = us.id;
+        const u = us.exists ? us.data() : null;
+        const rotulo = `${m.nome} ${e.date} ${e.culto || ""} — ${u?.name || uid} (${n === undefined ? "" : `lembrete ${n}d, `}faltam ${faltam})`;
+        if (!u || u.active === false || (u.status || "approved") !== "approved") { say(`⚠️ ${rotulo}: cadastro inativo ou excluído`); continue; }
+        const funcao = ((e.pessoas || []).find((p) => p.uid === uid) || {}).funcao || "";
+        const pendente = !(e.confirmacoes || {})[uid];
+        const enviado = (campo) => !!((e.enviados || {})[campo] || {})[uid];
+        const canais = [
+          { ativo: av.emailAtivo !== false && n !== undefined, campo: `email${n}d`, nome: "✉️ E-mail",
+            pronto: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(u.email || "").trim()) && u.emailLembretes !== false && (comEmail || fake),
+            motivo: u.emailLembretes === false ? "a pessoa desligou os e-mails" : !u.email ? "sem e-mail no cadastro" : "e-mail não configurado",
+            enviar: () => enviarEmail(String(u.email).trim(), "", `${faltam <= 1 ? (faltam === 0 ? "⏰ Hoje" : "⏰ Amanhã") : `📅 Em ${faltam} dias`}: ${m.nome} — ${fmtDay(e.date)}${e.culto ? ` (${e.culto})` : ""}`,
+              textoLembreteMin({ m, e, faltam, nome: u.name, funcao, pendente, igrejaNome, link }), remetente) },
+          { ativo: av.whatsappAtivo !== false && vezWhats, campo: `whats${WHATS_DIAS}d`, nome: "💬 WhatsApp",
+            pronto: querWhats(u) && (comWhats || fake),
+            motivo: !whatsValido(u.phone) ? "sem telefone no cadastro" : u.whatsLembretes !== true ? "a pessoa não ligou os lembretes no WhatsApp" : "WhatsApp do Escala Sim ainda não configurado",
+            enviar: () => enviarWhats(u.phone, [String(u.name || "").trim().split(/\s+/)[0], igrejaNome || "Escala Sim",
+              cut(`${m.nome}${e.culto ? ` · ${e.culto}` : ""}${e.titulo ? ` · ${e.titulo}` : ""}`, 60), fmtDay(e.date), funcao || m.nome || "equipe", link]) },
+          { ativo: av.pushAtivo !== false && n !== undefined, campo: `push${n}d`, nome: "📱 Celular", pronto: true, motivo: "",
+            enviar: async () => {
+              const r = await sendToUsers([uid], () => ({
+                title: `${m.emoji || "⛪"} ${m.nome}: ${faltam === 0 ? "escala HOJE" : faltam === 1 ? "escala amanhã" : `escala em ${faltam} dias`}`,
+                body: cut(`${fmtDay(e.date)}${e.culto ? ` · ${e.culto}` : ""}${funcao ? ` · ${funcao}` : ""}${pendente ? " · toque para confirmar" : ""}`, 180),
+                path: appPath(ig, `#/ministerio/${md.id}`),
+                tag: `min-${d.id}`
+              }), ig);
+              if (!r.sent) throw Object.assign(new Error("nenhum celular com notificações ativadas"), { quiet: true });
+            } }
+        ];
+        for (const c of canais) {
+          if (!c.ativo) continue;
+          if (enviado(c.campo)) { pulados++; continue; }
+          if (!c.pronto) { say(`⚠️ ${c.nome} não enviado: ${rotulo} — ${c.motivo}`); continue; }
+          if (fake) { say(`🧪 ${c.nome} seria enviado: ${rotulo}`); continue; }
+          try {
+            await c.enviar();
+            await d.ref.update({ [`enviados.${c.campo}.${uid}`]: true });
+            enviados++;
+            say(`✅ ${c.nome}: ${rotulo}`);
+          } catch (err) {
+            if (err.quiet) { say(`⚠️ ${c.nome} não enviado: ${rotulo} — ${err.message}`); continue; }
+            falhas++;
+            say(`❌ ${c.nome}: ${rotulo} — ${err.message}`);
+          }
+        }
+      }
+    }
+  }
+  say(`Ministérios: ${enviados} enviado(s), ${falhas} falha(s), ${pulados} já enviado(s) antes.`);
+  return log;
+}
 
 // =====================================================================
 // 6) Contagem de usuários ativos do ministério (limite do plano)
@@ -933,6 +1054,27 @@ async function apagarMinisterio(ig) {
   return { membros: membros.size };
 }
 
+// Tira a pessoa das escalas FUTURAS dos ministérios (as passadas ficam no histórico)
+async function tirarDasEscalasMin(ig, uid) {
+  const hoje = todayISO();
+  const docs = [];
+  for (const m of (await db.collection(`igrejas/${ig}/ministerios`).select().get()).docs) {
+    docs.push(...(await m.ref.collection("escalas").where("pessoaIds", "array-contains", uid).get()).docs);
+  }
+  let n = 0;
+  for (const d of docs) {
+    const e = d.data();
+    if (!e.date || e.date < hoje) continue;
+    const pessoas = (e.pessoas || []).filter((p) => p.uid !== uid);
+    await d.ref.update({
+      pessoas, pessoaIds: [...new Set(pessoas.map((p) => p.uid))],
+      [`confirmacoes.${uid}`]: admin.firestore.FieldValue.delete()
+    });
+    n++;
+  }
+  return n;
+}
+
 // Tira a pessoa de todos os ministérios e apaga a conta (login incluído)
 async function apagarPessoa(uid) {
   const igs = await db.collection("igrejas").select().get();
@@ -945,6 +1087,7 @@ async function apagarPessoa(uid) {
     email = email || d.get("email") || null;
     await apagarConsulta(db.collection(`igrejas/${ig}/unavailability`).where("userId", "==", uid));
     await db.doc(`igrejas/${ig}/audioPrivate/${uid}`).delete();
+    await tirarDasEscalasMin(ig, uid);
     await d.ref.delete();
     saiu.push(ig);
   }
