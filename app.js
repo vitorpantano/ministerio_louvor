@@ -235,9 +235,9 @@ const isMinistro = () => myRole() === "ministro";
 
 const can = {
   manageMembers: () => isAdmin(),
-  createSchedule: () => isAdmin() || isMinistro(),
-  editScheduleFull: (s) => isAdmin() || (isMinistro() && s?.createdBy === myId()),
-  deleteSchedule: (s) => isAdmin() || (isMinistro() && s?.createdBy === myId()),
+  createSchedule: () => isAdmin() || isMinistro() || lideraMin(LOUVOR_ID),
+  editScheduleFull: (s) => isAdmin() || lideraMin(LOUVOR_ID) || (isMinistro() && s?.createdBy === myId()),
+  deleteSchedule: (s) => isAdmin() || lideraMin(LOUVOR_ID) || (isMinistro() && s?.createdBy === myId()),
   // Músicas e comentários: quem está na escala, além de Admin e do Ministro que a criou
   editSetlist: (s) => !!s && (isMine(s) || can.editScheduleFull(s)),
   createSong: () => isAdmin() || isMinistro(),
@@ -247,7 +247,7 @@ const can = {
   manageUnavail: (u) => isAdmin() || u?.userId === myId(),
   createEvent: () => isAdmin() || isMinistro(),
   editEvent: (e) => isAdmin() || (isMinistro() && e?.createdBy === myId()),
-  seeConflicts: () => isAdmin() || isMinistro()
+  seeConflicts: () => isAdmin() || isMinistro() || lideraMin(LOUVOR_ID)
 };
 
 // ---------------------------------------------------------------------
@@ -1216,9 +1216,11 @@ const linkPrivacidade = (cls = "font-semibold text-brand-600 hover:underline dar
 // Ao publicar uma novidade: suba a versão aqui, acrescente no topo de
 // NOVIDADES e em CHANGELOG.md.
 // ---------------------------------------------------------------------
-const APP_VERSAO = "2.0.0";
+const APP_VERSAO = "2.0.1";
 const versaoTexto = () => `v${APP_VERSAO}${/\/dev\//.test(location.pathname) ? "-dev" : ""}`;
 const NOVIDADES = [
+  { v: "2.0.1", data: "2026-12-21", itens: [
+    "O Louvor agora tem líderes escolhidos pelo Admin, igual aos outros ministérios (em Ministérios → Louvor). O perfil Ministro continua montando as escalas do Louvor."] },
   { v: "2.0.0", data: "2026-12-21", itens: [
     "Vários ministérios na mesma igreja: Louvor, Áudio, Recepção, Infantil e quantos mais a igreja tiver.",
     "Menu Ministérios: cada um com calendário, escalas com várias pessoas, confirmação de presença e equipe.",
@@ -4342,7 +4344,7 @@ function membroMinHTML(u) {
   const chips = ids.map((id) => {
     const m = minById(id) || (id === LOUVOR_ID ? MIN_LOUVOR : null);
     if (!m || m.ativo === false) return "";
-    const lider = id === LOUVOR_ID ? u.role === "ministro" : lideraMin(id, u);
+    const lider = lideraMin(id, u);
     const base = `<span class="${UI.chip} bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200">${esc(m.emoji || "⛪")} ${esc(m.nome)}${lider ? " · líder" : ""}</span>`;
     return id === LOUVOR_ID ? base + (u.functions || []).map(fnBadge).join("") : base;
   }).join("");
@@ -4400,10 +4402,9 @@ function memberFormHTML(u, mode) {
       <div data-louvor-fns class="sm:col-span-2 ${mode !== "new" && meusMin(u).includes(LOUVOR_ID) ? "" : "hidden"}"><label class="${UI.label}">Funções no louvor${mode === "new" ? " * <span class='normal-case font-normal'>(selecione ao menos uma)</span>" : ""}</label>
         ${functionChipsHTML(u.functions)}
       </div>
-      ${mode !== "self" && isAdmin() && minSimples().length ? `
+      ${mode !== "self" && isAdmin() ? `
         <div class="sm:col-span-2"><label class="${UI.label}">Líder de <span class="normal-case font-normal">(monta a escala desses ministérios)</span></label>
-          ${minChipsHTML(minSimples(), u.lidera || [], "lidera")}
-          <p class="mt-1 text-xs text-slate-400">O líder do Louvor é quem tem o perfil <b>Ministro</b>.</p>
+          ${minChipsHTML(ministerios(), u.lidera || [], "lidera")}
         </div>` : ""}
     </form>`;
 }
@@ -5034,7 +5035,7 @@ const MIN_STATUS = {
 const meusMin = (p = state.profile) => (Array.isArray(p?.ministerios) ? p.ministerios : [LOUVOR_ID]);
 const participa = (mid, p = state.profile) => meusMin(p).includes(mid);
 const lideraMin = (mid, p = state.profile) => (p?.lidera || []).includes(mid);
-const isLiderMin = (mid) => isAdmin() || lideraMin(mid) || (mid === LOUVOR_ID && isMinistro());
+const isLiderMin = (mid) => isAdmin() || lideraMin(mid);
 const isLouvor = () => isAdmin() || participa(LOUVOR_ID);
 // Lidera algum ministério (vê a ocupação das pessoas em todos, para avisar conflitos)
 const souLider = () => isAdmin() || isMinistro() || (state.profile?.lidera || []).length > 0;
@@ -5052,7 +5053,7 @@ const minLabel = (id) => { const m = minById(id); return m ? `${m.emoji || "⛪"
 const minSimples = () => ministerios().filter((m) => m.tipo !== "louvor");
 const minVisiveis = () => ministerios().filter((m) => podeVerMin(m.id));
 const minEquipe = (mid) => activeUsers().filter((u) => participa(mid, u) || lideraMin(mid, u)).sort(byName);
-const minLideres = (mid) => activeUsers().filter((u) => lideraMin(mid, u) || (mid === LOUVOR_ID && u.role === "ministro")).sort(byName);
+const minLideres = (mid) => activeUsers().filter((u) => lideraMin(mid, u)).sort(byName);
 const minCultos = (m) => (m?.cultos?.length ? m.cultos : CULTOS_PADRAO);
 const minAvisos = (m) => ({ ...MIN_AVISOS_PADRAO, ...(m?.avisos || {}) });
 const slugMin = (nome) => norm(nome).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "ministerio";
@@ -5355,7 +5356,7 @@ function dashMinOutrosHTML() {
 }
 
 // ---- Pendências do ministério (lista de tarefas com checkbox)
-//   Admin, o líder do ministério (e o Ministro, no Louvor) cadastram e gerenciam; quem participa só vê.
+//   Admin e o líder do ministério cadastram e gerenciam; quem participa só vê.
 const podeGerirPend = (mid) => isLiderMin(mid) && !igrejaReadOnly();
 const tsMsPend = (t) => (t?.toMillis ? t.toMillis() : typeof t === "number" ? t : 0);
 function pendOrdenadas(mid) {
@@ -6017,15 +6018,15 @@ function openMinEdit(existing, sug = {}) {
           <div><label class="${UI.label}">Emoji</label><input name="emoji" maxlength="8" value="${esc(x.emoji || "")}" class="${UI.input} text-center text-xl"></div>
           <div><label class="${UI.label}">Nome *</label><input name="nome" maxlength="40" required value="${esc(x.nome)}" ${louvor ? "readonly" : ""} class="${UI.input}" placeholder="Ex.: Recepção"></div>
         </div>
-        ${louvor ? `<p class="text-xs text-slate-500">O Louvor tem a escala completa (músicas, chat, repertório). Os líderes dele são os <b>Ministros</b> (perfil de acesso em Membros).</p>` : `
-        <div><label class="${UI.label}">Funções na escala (separadas por vírgula, opcional)</label><input name="funcoes" value="${esc((x.funcoes || []).join(", "))}" class="${UI.input}" placeholder="Ex.: Porta, Estacionamento"></div>
+        ${louvor ? `<p class="text-xs text-slate-500">O Louvor tem a escala completa (músicas, chat, repertório).</p>` : `
+        <div><label class="${UI.label}">Funções na escala (separadas por vírgula, opcional)</label><input name="funcoes" value="${esc((x.funcoes || []).join(", "))}" class="${UI.input}" placeholder="Ex.: Porta, Estacionamento"></div>`}
         <div><label class="${UI.label}">Líderes <span class="normal-case font-normal">(montam a escala deste ministério)</span></label>
           <div class="flex flex-wrap gap-2">${activeUsers().sort(byName).map((u) => `
             <label class="cursor-pointer"><input type="checkbox" name="lider" value="${u.id}" class="peer sr-only" ${lideresAtuais.has(u.id) ? "checked" : ""}>
               <span class="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 transition peer-checked:border-brand-600 peer-checked:bg-brand-600 peer-checked:text-white dark:border-slate-700 dark:text-slate-300">${esc(u.name)}</span></label>`).join("")}</div>
-          <p class="mt-1 text-xs text-slate-400">O líder passa a participar do ministério automaticamente.</p>
+          <p class="mt-1 text-xs text-slate-400">O líder passa a participar do ministério automaticamente.${louvor ? " O perfil Ministro não é líder: continua montando as escalas do Louvor como antes." : ""}</p>
         </div>
-        ${existing ? `<label class="flex items-center gap-2 text-sm"><input type="checkbox" name="ativo" ${x.ativo !== false ? "checked" : ""} class="h-4 w-4 accent-brand-600"> Ministério ativo</label>` : ""}`}
+        ${existing && !louvor ? `<label class="flex items-center gap-2 text-sm"><input type="checkbox" name="ativo" ${x.ativo !== false ? "checked" : ""} class="h-4 w-4 accent-brand-600"> Ministério ativo</label>` : ""}
       </form>`,
     footer: `
       ${existing && !louvor ? `<button data-del class="${UI.danger} mr-auto">${icon("trash", "h-4 w-4")} Excluir</button>` : ""}
@@ -6063,7 +6064,7 @@ function openMinEdit(existing, sug = {}) {
         const b = writeBatch(db);
         if (existing) b.set(igDoc("ministerios", id), data, { merge: true });
         else b.set(igDoc("ministerios", id), { ...data, cultos: CULTOS_PADRAO, avisos: MIN_AVISOS_PADRAO, ordem: ministerios({ todos: true }).length, criadoEm: serverTimestamp(), criadoPor: myId() });
-        if (!louvor) {
+        {
           const novos = new Set($$("input[name=lider]:checked", form).map((i) => i.value));
           for (const u of activeUsers()) {
             const era = lideraMin(id, u), sera = novos.has(u.id);

@@ -27,7 +27,7 @@ export function buildSeed(Timestamp, P) {
     { uid: P.user.uid, name: P.user.name, email: P.user.email, role: "user", ministerios: ["louvor", "audio"], functions: ["Bateria", "Cajon"], birthday: "1999-07-22", phone: "(15) 90000-0003" },
     { uid: "demo-bianca", name: "Bianca Lima", email: "bianca@demo.louvor", role: "user", ministerios: ["louvor", "infantil"], functions: ["Vocalista", "Backing vocal"], birthday: `1995-${pad(month)}-08`, phone: "(15) 90000-0004" },
     { uid: "demo-pedro", name: "Pedro Henrique", email: "pedro@demo.louvor", role: "user", functions: ["Guitarra"], birthday: "1997-11-02", phone: "(15) 90000-0005" },
-    { uid: "demo-julia", name: "Júlia Rocha", email: "julia@demo.louvor", role: "user", functions: ["Teclado"], birthday: "2000-05-19", phone: "(15) 90000-0006" },
+    { uid: "demo-julia", name: "Júlia Rocha", email: "julia@demo.louvor", role: "user", lidera: ["louvor"], functions: ["Teclado"], birthday: "2000-05-19", phone: "(15) 90000-0006" },
     { uid: "demo-thiago", name: "Thiago Martins", email: "thiago@demo.louvor", role: "user", functions: ["Baixo"], birthday: "1993-01-30", phone: "(15) 90000-0007" },
     { uid: "demo-camila", name: "Camila Ferreira", email: "camila@demo.louvor", role: "ministro", functions: ["Ministro", "Backing vocal"], birthday: "1990-09-12", phone: "(15) 90000-0008" },
     { uid: "demo-gabriel", name: "Gabriel Nunes", email: "gabriel@demo.louvor", role: "user", ministerios: ["louvor", "audio"], functions: ["Bateria"], birthday: "2001-04-05", phone: "(15) 90000-0009" },
