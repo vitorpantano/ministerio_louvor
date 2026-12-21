@@ -11,6 +11,22 @@ A versão aparece no app em **Meu perfil** (toque para ver as novidades) e na te
 Ao publicar, suba `APP_VERSAO` e acrescente a novidade no topo de `NOVIDADES` (em `dev/app.js`)
 e aqui. Na versão de teste a versão aparece com `-dev` (ex.: `v1.3.0-dev`).
 
+## [2.0.0] - 2026-12-21
+### Adicionado
+- Vários ministérios por igreja (a conta passa a ser a **igreja**). Menu **Ministérios** com
+  a lista da igreja; cada ministério tem calendário, escalas com várias pessoas e funções,
+  confirmação de presença, equipe, resumo para o grupo e avisos.
+- No cadastro e em Meu perfil a pessoa escolhe de quais ministérios participa e só vê as
+  escalas deles. O Admin vê tudo; o Ministro, o Louvor e os ministérios de que participa.
+- Líderes por ministério, escolhidos pelo Admin (o Ministro é o líder do Louvor).
+- Quem cadastra a igreja escolhe os ministérios que ela tem.
+- Membros: filtro por ministério e ministérios em cada cartão.
+- Lembretes de cada ministério por e-mail e celular (dias configuráveis) e WhatsApp 2 dias antes.
+- Faixas de plano maiores: 26 a 50 (R$ 29,90), 51 a 100 (R$ 39,90) e 101 ou mais (R$ 49,90).
+### Alterado
+- A aba **Áudio** virou o ministério Áudio (escalas antigas copiadas pela migração).
+- "Áudio" deixou de ser uma função do Louvor.
+
 ## [1.3.0] - 2026-12-21
 ### Adicionado
 - Lembretes no WhatsApp pela API oficial da Meta: um lembrete só, 2 dias antes da escala,

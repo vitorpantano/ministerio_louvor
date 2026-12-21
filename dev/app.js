@@ -1216,9 +1216,15 @@ const linkPrivacidade = (cls = "font-semibold text-brand-600 hover:underline dar
 // Ao publicar uma novidade: suba a versão aqui, acrescente no topo de
 // NOVIDADES e em CHANGELOG.md.
 // ---------------------------------------------------------------------
-const APP_VERSAO = "1.3.0";
+const APP_VERSAO = "2.0.0";
 const versaoTexto = () => `v${APP_VERSAO}${/\/dev\//.test(location.pathname) ? "-dev" : ""}`;
 const NOVIDADES = [
+  { v: "2.0.0", data: "2026-12-21", itens: [
+    "Vários ministérios na mesma igreja: Louvor, Áudio, Recepção, Infantil e quantos mais a igreja tiver.",
+    "Menu Ministérios: cada um com calendário, escalas com várias pessoas, confirmação de presença e equipe.",
+    "Em Meu perfil você marca de quais ministérios participa e vê só as escalas deles.",
+    "O Admin escolhe os líderes de cada ministério, que montam as escalas.",
+    "Novas faixas de plano para igrejas maiores: 26 a 50, 51 a 100 e 101 ou mais usuários."] },
   { v: "1.3.0", data: "2026-12-21", itens: [
     "Lembretes no WhatsApp preparados: em breve, quem ativar recebe o lembrete da escala 2 dias antes.",
     "E-mail e notificação no celular continuam 7, 3 e 1 dia antes."] },
