@@ -766,13 +766,15 @@ function readOnlyMsg() {
 // Teste grátis: sem limite. Depois: até 5 grátis; acima disso, a igreja
 // assina a faixa. Quem passa do limite continua usando, mas novas
 // aprovações ficam pausadas até assinar a faixa certa.
-// Ativação manual (por enquanto): igrejas/{id}.plano = { status: "ativa", limite: 15 | 25 | null }
+// Ativação manual (por enquanto): igrejas/{id}.plano = { status: "ativa", limite: 15 | 25 | 50 | 100 | null }
 // ---------------------------------------------------------------------
 const FAIXAS = [
   { ate: 5, preco: 0 },
   { ate: 15, preco: 9.9 },
   { ate: 25, preco: 19.9 },
-  { ate: Infinity, preco: 24.9 }
+  { ate: 50, preco: 29.9 },
+  { ate: 100, preco: 39.9 },
+  { ate: Infinity, preco: 49.9 }
 ];
 const brl = (v) => (v ? v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) : "Grátis");
 const faixaPara = (n) => FAIXAS.find((f) => n <= f.ate);
@@ -2337,7 +2339,7 @@ function openPlatIgreja(id) {
             ${act("gratis", `Plano grátis (até ${FAIXAS[0].ate})`)}
             ${ig.pl.status === "bloqueada" ? "" : act("bloquear", "🔒 Bloquear", UI.danger)}
           </div>
-          <p class="mt-3 text-[11px] text-slate-400">"26 ou mais" ativa sem limite de usuários (como a BDN). Bloquear deixa a igreja somente leitura; nenhum dado é apagado.</p>
+          <p class="mt-3 text-[11px] text-slate-400">"101 ou mais" ativa sem limite de usuários (como a BDN). Bloquear deixa a igreja somente leitura; nenhum dado é apagado.</p>
         </section>
 
         <section>

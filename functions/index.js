@@ -782,7 +782,7 @@ exports.contarMembros = onDocumentWritten("igrejas/{ig}/membros/{uid}", async (e
 const ASAAS_API_KEY = defineSecret("ASAAS_API_KEY");
 const ASAAS_WEBHOOK_TOKEN = defineSecret("ASAAS_WEBHOOK_TOKEN");
 // Mesmas faixas do app (limite de usuários -> valor mensal). 0 = sem limite.
-const FAIXAS_PAGAS = { 15: 9.9, 25: 19.9, 0: 24.9 };
+const FAIXAS_PAGAS = { 15: 9.9, 25: 19.9, 50: 29.9, 100: 39.9, 0: 49.9 }; // 0 = sem limite (101 ou mais)
 const FOLGA_DIAS = 5; // depois do vencimento, antes de voltar para o grátis
 const asaasBase = (key) => (/^\$?aact_prod_/.test(key) ? "https://api.asaas.com/v3" : "https://api-sandbox.asaas.com/v3");
 
@@ -844,10 +844,10 @@ async function exigirAdmin(req) {
 function faixaEscolhida(v, ativos) {
   const limite = Number(v);
   if (!(String(limite) in FAIXAS_PAGAS)) throw new HttpsError("invalid-argument", "Faixa inválida.");
-  if (limite && ativos > limite) throw new HttpsError("failed-precondition", `O ministério tem ${ativos} usuários ativos: escolha uma faixa maior.`);
+  if (limite && ativos > limite) throw new HttpsError("failed-precondition", `A igreja tem ${ativos} usuários ativos: escolha uma faixa maior.`);
   return { limite, valor: FAIXAS_PAGAS[limite] };
 }
-const faixaNome = (limite) => (limite === 15 ? "6 a 15 usuários" : limite === 25 ? "16 a 25 usuários" : "26 ou mais usuários");
+const faixaNome = (limite) => ({ 15: "6 a 15 usuários", 25: "16 a 25 usuários", 50: "26 a 50 usuários", 100: "51 a 100 usuários" })[limite] || "101 ou mais usuários";
 
 // Cria a assinatura e devolve o link da primeira fatura (pagamento com cartão)
 exports.assinaturaCriar = onCall({ secrets: [ASAAS_API_KEY] }, async (req) => {
