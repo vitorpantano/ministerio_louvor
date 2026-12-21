@@ -1314,7 +1314,10 @@ let installPromptEvt = null;
 window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installPromptEvt = e; });
 window.addEventListener("appinstalled", () => { installPromptEvt = null; localStorage.setItem("escalasim:instalado", "1"); updateMudancaBanner(); });
 
+// Mudança para app.escalasim.com.br concluída: avisos desligados (o endereço antigo redireciona).
+const MUDANCA_AVISO = false;
 function mudancaPrecisaAviso() {
+  if (!MUDANCA_AVISO) return false;
   if (enderecoAtual === "antigo") return !sessionStorage.getItem("escalasim:mudancaFechado");
   if (enderecoAtual === "novo") return !isStandalone() && !localStorage.getItem("escalasim:instalado") && !localStorage.getItem("escalasim:mudancaFechado");
   return false;
@@ -1339,6 +1342,7 @@ function updateMudancaBanner() { const el = $("[data-mudanca-banner]"); if (el) 
 
 /** Aviso na tela de login (quem chega pelo app antigo cai aqui, ainda sem login). */
 function mudancaLoginHTML() {
+  if (!MUDANCA_AVISO) return "";
   if (enderecoAtual === "antigo") return `
     <div class="mb-5 rounded-2xl border border-sky-200 bg-sky-50 p-3 text-xs text-sky-950 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-100">
       📢 <b>O app vai mudar para ${NOVO_HOST}.</b> Seu login, escalas e músicas continuam os mesmos. <button type="button" data-action="mudanca-ver" class="font-semibold underline">Ver o que fazer</button>
@@ -1391,6 +1395,44 @@ function openMudanca() {
       installPromptEvt.prompt();
       const r = await installPromptEvt.userChoice;
       if (r?.outcome === "accepted") { localStorage.setItem("escalasim:instalado", "1"); m.close(); toast("App instalado! Abra pelo ícone novo e ative as notificações. 🔔", "success", 6000); updateMudancaBanner(); }
+    } catch {}
+    installPromptEvt = null;
+  });
+}
+
+/** Como instalar o app (botão em Meu perfil). */
+function openInstalar() {
+  const ios = isIOSDevice(), android = isAndroid();
+  const passo = (n, titulo, texto) => `
+    <li class="flex gap-3">
+      <span class="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-brand-600 text-xs font-extrabold text-white">${n}</span>
+      <span class="min-w-0 flex-1 text-sm"><b class="text-slate-900 dark:text-white">${titulo}</b><span class="mt-0.5 block text-slate-600 dark:text-slate-300">${texto}</span></span>
+    </li>`;
+  const instalar = ios
+    ? `No <b>Safari</b>, toque em <b>Compartilhar</b> (o quadrado com a seta ↑) e depois em <b>Adicionar à Tela de Início</b>.`
+    : android
+      ? `No <b>Chrome</b>, toque no menu <b>⋮</b> e depois em <b>Instalar app</b> (ou <b>Adicionar à tela inicial</b>).`
+      : `No Chrome ou Edge, clique no ícone de instalar na barra de endereço (ou menu ⋮ › <b>Instalar</b>).`;
+  const outros = ios ? `No Android: Chrome › menu ⋮ › Instalar app.` : `No iPhone: Safari › Compartilhar ↑ › Adicionar à Tela de Início.`;
+  const m = openModal({
+    title: "Instalar o app",
+    size: "md",
+    body: `
+      <div class="space-y-4">
+        <p class="text-sm text-slate-600 dark:text-slate-300">Com o app instalado, o Escala Sim abre pelo ícone na tela do celular, como qualquer aplicativo, e as notificações funcionam melhor.</p>
+        <ol class="space-y-3">
+          ${passo(1, "Abra app.escalasim.com.br", "No navegador do celular (Safari no iPhone, Chrome no Android).")}
+          ${passo(2, "Instale", `${instalar}<span class="mt-1 block text-xs text-slate-400">${outros}</span>`)}
+          ${passo(3, "Ative as notificações", "Abra o app pelo ícone e toque em <b>Ativar</b> no aviso de notificações (ou em Meu perfil › Notificações).")}
+        </ol>
+        ${installPromptEvt ? `<button data-install class="${UI.primary} w-full">📲 Instalar agora</button>` : ""}
+      </div>`
+  });
+  $("[data-install]", m.el)?.addEventListener("click", async () => {
+    try {
+      installPromptEvt.prompt();
+      const r = await installPromptEvt.userChoice;
+      if (r?.outcome === "accepted") { localStorage.setItem("escalasim:instalado", "1"); m.close(); toast("App instalado! Abra pelo ícone e ative as notificações. 🔔", "success", 6000); }
     } catch {}
     installPromptEvt = null;
   });
@@ -4680,6 +4722,7 @@ routes.perfil = {
           <div class="mt-4 space-y-2">
             <button data-action="igrejas" class="${UI.secondary} w-full">⛪ Meus ministérios</button>
             ${isAdmin() ? `<button data-action="edit-igreja" class="${UI.secondary} w-full">⚙️ Logo e dados do ministério</button>` : ""}
+            ${isStandalone() ? "" : `<button data-action="instalar-app" class="${UI.secondary} w-full">📲 Como instalar o app</button>`}
             <button data-action="reset-password" class="${UI.secondary} w-full">Redefinir senha por e-mail</button>
             <button data-action="theme" class="${UI.secondary} w-full"><span data-theme-icon>${icon(isDark() ? "sun" : "moon")}</span><span data-theme-label>${isDark() ? "Modo claro" : "Modo escuro"}</span></button>
             <button data-action="logout" class="${UI.danger} w-full">${icon("logout", "h-4 w-4")} Sair</button>
@@ -5802,6 +5845,7 @@ const actions = {
     refreshPushUI();
   },
   "mudanca-ver": () => openMudanca(),
+  "instalar-app": () => openInstalar(),
   "assinatura-nova": (d) => openAssinar(d.limite),
   "assinatura-faixa": () => openTrocarFaixa(),
   "assinatura-mudar": (d, btn) => mudarFaixa(d.limite, btn),
