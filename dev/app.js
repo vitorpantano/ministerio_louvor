@@ -1508,9 +1508,12 @@ const linkPrivacidade = (cls = "font-semibold text-brand-600 hover:underline dar
 // Ao publicar uma novidade: suba a versão aqui, acrescente no topo de
 // NOVIDADES e em CHANGELOG.md.
 // ---------------------------------------------------------------------
-const APP_VERSAO = "2.1.0";
+const APP_VERSAO = "2.1.1";
 const versaoTexto = () => `v${APP_VERSAO}${/\/dev\//.test(location.pathname) ? "-dev" : ""}`;
 const NOVIDADES = [
+  { v: "2.1.1", data: "2026-12-22", itens: [
+    "Ministérios em ordem alfabética em todo o app.",
+    "Em Membros, cada pessoa vê a equipe dos ministérios de que faz parte (o Admin continua vendo todos)."] },
   { v: "2.1.0", data: "2026-12-21", itens: [
     "Entrar com o Google, a Microsoft ou a Apple: um toque, sem precisar de senha.",
     "Quem já entra com e-mail e senha pode ligar a conta Google, Microsoft ou Apple em Meu perfil, com os mesmos dados e igrejas.",
@@ -2006,7 +2009,7 @@ function openMoreMenu() {
     isLouvor() && { route: "repertorio", label: "Repertório", icon: "music", desc: "Músicas, tons e cifras" },
     isLouvor() && { action: "metronome", label: "Metrônomo", icon: "metronome", desc: "Marque o tempo da música" },
     isLouvor() && { route: "indisponibilidade", label: "Datas indisponíveis", icon: "block", desc: "Bloqueie sua agenda" },
-    { route: "membros", label: "Membros", icon: "users", desc: "Pessoas da igreja" },
+    { route: "membros", label: "Membros", icon: "users", desc: isAdmin() ? "Pessoas da igreja" : "Pessoas dos seus ministérios" },
     can.viewReports() && { route: "relatorios", label: "Relatórios", icon: "chart", desc: "Músicas mais tocadas" },
     isAdmin() && { route: "plano", label: "Plano", icon: "check", desc: "Usuários e assinatura da igreja" },
     { route: "perfil", label: "Meu perfil", icon: "user", desc: "Seus dados e ministérios" },
@@ -4559,6 +4562,7 @@ function openSongForm(existing = null, opts = {}) {
 routes.membros = {
   render(el) {
     const f = state.filters.membros;
+    if (f.min && !minsVisiveis().some((m) => m.id === f.min)) { f.min = ""; f.fn = ""; }
     el.innerHTML = `
       ${pageHeader("Membros", `Equipe · ${esc(igrejaNome())}`, can.manageMembers() ? `<button data-action="new-member" class="${UI.primary}">${icon("plus", "h-4 w-4")} Novo membro</button>` : "")}
       ${inviteCardHTML()}
@@ -4568,7 +4572,7 @@ routes.membros = {
       </div>
       <div class="no-scrollbar mb-5 flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible">
         <button data-min="" class="${UI.pill(!f.min)}">Todos</button>
-        ${ministerios().map((m) => `<button data-min="${esc(m.id)}" class="${UI.pill(f.min === m.id)}">${esc(m.emoji || "⛪")} ${esc(m.nome)}</button>`).join("")}
+        ${minsVisiveis().map((m) => `<button data-min="${esc(m.id)}" class="${UI.pill(f.min === m.id)}">${esc(m.emoji || "⛪")} ${esc(m.nome)}</button>`).join("")}
       </div>
       ${f.min === LOUVOR_ID ? `<div class="no-scrollbar -mt-3 mb-5 flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible">
         <button data-fn="" class="${UI.pill(!f.fn)} !py-1 text-xs">Todas as funções</button>
@@ -4588,7 +4592,7 @@ routes.membros = {
     const q = norm(f.q);
     const today = todayISO();
     const items = state.users.filter((u) =>
-      (isAdmin() || u.active !== false) && isApproved(u) &&
+      (isAdmin() || u.active !== false) && isApproved(u) && membroVisivel(u) &&
       (!q || norm(`${u.name} ${u.email} ${u.phone}`).includes(q)) &&
       (!f.min || participa(f.min, u) || lideraMin(f.min, u)) &&
       (!f.fn || f.min !== LOUVOR_ID || (u.functions || []).includes(f.fn)));
@@ -5382,6 +5386,9 @@ const meusMin = (p = state.profile) => (Array.isArray(p?.ministerios) ? p.minist
 const participa = (mid, p = state.profile) => meusMin(p).includes(mid);
 const lideraMin = (mid, p = state.profile) => (p?.lidera || []).includes(mid);
 const isLiderMin = (mid) => isAdmin() || lideraMin(mid);
+// Ministérios cujos membros a pessoa pode ver (Admin vê todos)
+const minsVisiveis = () => ministerios().filter((m) => isAdmin() || participa(m.id) || lideraMin(m.id));
+const membroVisivel = (u) => isAdmin() || u.id === myId() || minsVisiveis().some((m) => participa(m.id, u) || lideraMin(m.id, u));
 const isLouvor = () => isAdmin() || participa(LOUVOR_ID);
 // Lidera algum ministério (vê a ocupação das pessoas em todos, para avisar conflitos)
 const souLider = () => isAdmin() || isMinistro() || (state.profile?.lidera || []).length > 0;
@@ -5391,8 +5398,7 @@ const podeVerMin = (mid) => (mid === LOUVOR_ID ? isLouvor() : isAdmin() || parti
 function ministerios({ todos = false } = {}) {
   const list = state.ministerios.filter((m) => todos || m.ativo !== false);
   if (!list.some((m) => m.id === LOUVOR_ID)) list.unshift(MIN_LOUVOR);
-  return list.sort((a, b) => (a.id === LOUVOR_ID ? -1 : b.id === LOUVOR_ID ? 1 : 0)
-    || (a.ordem ?? 99) - (b.ordem ?? 99) || String(a.nome).localeCompare(String(b.nome), "pt-BR"));
+  return list.sort((a, b) => String(a.nome).localeCompare(String(b.nome), "pt-BR", { sensitivity: "base" }));
 }
 const minById = (id) => state.ministerios.find((m) => m.id === id) || (id === LOUVOR_ID ? MIN_LOUVOR : null);
 const minLabel = (id) => { const m = minById(id); return m ? `${m.emoji || "⛪"} ${m.nome}` : id; };
