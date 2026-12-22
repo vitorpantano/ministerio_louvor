@@ -11,6 +11,11 @@ A versão aparece no app em **Meu perfil** (toque para ver as novidades) e na te
 Ao publicar, suba `APP_VERSAO` e acrescente a novidade no topo de `NOVIDADES` (em `dev/app.js`)
 e aqui. Na versão de teste a versão aparece com `-dev` (ex.: `v1.3.0-dev`).
 
+## [2.1.2] - 2026-12-22
+### Alterado
+- Ministérios: seção "Meus ministérios" no topo (os que a pessoa participa ou lidera) e, abaixo,
+  "Outros ministérios" (para o Admin e para quem vê ministérios em que não está).
+
 ## [2.1.1] - 2026-12-22
 ### Alterado
 - Ministérios em ordem alfabética em todo o app (o Louvor deixa de vir sempre primeiro).

@@ -1508,9 +1508,11 @@ const linkPrivacidade = (cls = "font-semibold text-brand-600 hover:underline dar
 // Ao publicar uma novidade: suba a versão aqui, acrescente no topo de
 // NOVIDADES e em CHANGELOG.md.
 // ---------------------------------------------------------------------
-const APP_VERSAO = "2.1.1";
+const APP_VERSAO = "2.1.2";
 const versaoTexto = () => `v${APP_VERSAO}${/\/dev\//.test(location.pathname) ? "-dev" : ""}`;
 const NOVIDADES = [
+  { v: "2.1.2", data: "2026-12-22", itens: [
+    "Em Ministérios, os seus ministérios aparecem primeiro, em “Meus ministérios”."] },
   { v: "2.1.1", data: "2026-12-22", itens: [
     "Ministérios em ordem alfabética em todo o app.",
     "Em Membros, cada pessoa vê a equipe dos ministérios de que faz parte (o Admin continua vendo todos)."] },
@@ -5854,8 +5856,11 @@ routes.ministerios = {
     if (!state.minLoaded) { box.innerHTML = loadingBlock(); return; }
     const vis = minVisiveis();
     const outros = isAdmin() ? [] : ministerios().filter((m) => !podeVerMin(m.id));
-    box.innerHTML = `
-      ${vis.length ? `<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">${vis.map((m) => {
+    const meus = vis.filter((m) => participa(m.id) || lideraMin(m.id));
+    const demais = vis.filter((m) => !meus.includes(m));
+    const titulo = (t) => `<h2 class="mb-3 text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">${t}</h2>`;
+    const grade = (lista) => `<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">${lista.map(card).join("")}</div>`;
+    const card = (m) => {
         const louvor = m.tipo === "louvor";
         const prox = louvor
           ? (state.schedules || []).filter((s) => s.date >= todayISO() && (s.participantIds || []).includes(myId())).sort(bySchedAsc)[0]
@@ -5878,7 +5883,11 @@ routes.ministerios = {
             ${(() => { const n = (state.pendencias[m.id] || []).filter((x) => !x.feito).length; return n ? `<p class="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">📋 ${n} pendência${n === 1 ? "" : "s"} em aberto</p>` : ""; })()}
             ${isLiderMin(m.id) ? `<p class="mt-2 text-[11px] font-bold uppercase tracking-wider text-brand-600 dark:text-brand-400">${isAdmin() ? "Admin" : "Você é líder"}</p>` : ""}
           </a>`;
-      }).join("")}</div>` : emptyState("⛪", "Você ainda não participa de nenhum ministério", "Escolha os seus em Meu perfil.", `<a href="#/perfil" class="${UI.primary}">Ir para Meu perfil</a>`)}
+    };
+    box.innerHTML = `
+      ${vis.length ? (meus.length && demais.length
+        ? `<section>${titulo("Meus ministérios")}${grade(meus)}</section><section class="mt-8">${titulo("Outros ministérios")}${grade(demais)}</section>`
+        : `${meus.length ? titulo("Meus ministérios") : ""}${grade(vis)}`) : emptyState("⛪", "Você ainda não participa de nenhum ministério", "Escolha os seus em Meu perfil.", `<a href="#/perfil" class="${UI.primary}">Ir para Meu perfil</a>`)}
       ${outros.length ? `<p class="mt-6 text-xs text-slate-500">Outros ministérios da igreja: ${outros.map((m) => esc(`${m.emoji || ""} ${m.nome}`)).join(" · ")}. Para participar, marque em <a href="#/perfil" class="font-semibold text-brand-600 hover:underline dark:text-brand-400">Meu perfil</a>.</p>` : ""}`;
   }
 };
