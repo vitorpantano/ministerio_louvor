@@ -11,7 +11,7 @@ import { getFirestore } from "https://www.gstatic.com/firebasejs/10.12.2/firebas
 
 export const firebaseConfig = {
   apiKey: "AIzaSyADqkrV-zKLZ_Y6CcOaa4mwaOsIn4Pt9Iw",
-  authDomain: "ministerio-louvor-11289.firebaseapp.com",
+  authDomain: "auth.escalasim.com.br",
   projectId: "ministerio-louvor-11289",
   storageBucket: "ministerio-louvor-11289.firebasestorage.app",
   messagingSenderId: "590133804400",

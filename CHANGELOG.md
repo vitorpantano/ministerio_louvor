@@ -11,6 +11,24 @@ A versão aparece no app em **Meu perfil** (toque para ver as novidades) e na te
 Ao publicar, suba `APP_VERSAO` e acrescente a novidade no topo de `NOVIDADES` (em `dev/app.js`)
 e aqui. Na versão de teste a versão aparece com `-dev` (ex.: `v1.3.0-dev`).
 
+## [2.1.0] - 2026-12-21
+### Adicionado
+- Login com Google, Microsoft e Apple, na mesma linha, nas abas Entrar e Criar conta (popup,
+  telas de login em português).
+- Apple: o nome (enviado só na primeira autorização) é salvo sem sobrescrever um nome existente; com
+  e-mail oculto (@privaterelay.appleid.com), a tela inicial avisa que convites por e-mail não chegam
+  e oferece Sair. Se o e-mail já tem conta, a Apple é ligada depois que a pessoa entra pelo método original.
+- Excluir conta com a Apple ligada: confirma a identidade com a Apple e revoga o token antes de excluir.
+- Regras do login social em `auth-logic.js` (publicado com o app) e testes em `ferramentas/testes/`.
+- No primeiro login com Google, Microsoft ou Apple, a pessoa informa telefone (WhatsApp) e aniversário
+  (obrigatório) e aceita os Termos de Uso e a Política de Privacidade antes de continuar.
+- Quem entra com senha e usa Gmail recebe, depois do login, o convite para ligar a conta Google
+  (mesmo uid e mesmos dados). Em Meu perfil, que mostra com o que a pessoa entra, dá para ligar Google, Microsoft ou Apple.
+### Alterado
+- Convite por e-mail (`convites`) só é aceito com e-mail confirmado: o app pede a confirmação por link
+  (ou pela conta Google) antes de entrar na igreja.
+- "Redefinir senha por e-mail" fica oculto para quem só entra com Google, Microsoft ou Apple.
+
 ## [2.0.2] - 2026-12-21
 ### Alterado
 - Ministérios da igreja: um único botão "Cadastrar novo ministério" no lugar das sugestões.

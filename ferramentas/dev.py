@@ -15,7 +15,8 @@ RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEV = os.path.join(RAIZ, "dev")
 
 # Arquivos que vão e voltam entre a versão oficial e a de teste
-CODIGO = ["app.js", "styles.css", "metronome.js", "push.js", "index.html"]
+# auth-logic.js: regras do login social importadas pelo app.js (sem ele, o login quebra)
+CODIGO = ["app.js", "auth-logic.js", "styles.css", "metronome.js", "push.js", "index.html"]
 PASTAS = ["demo", "assets"]
 
 # Ícones e logo da versão oficial: NUNCA são copiados entre oficial e dev.

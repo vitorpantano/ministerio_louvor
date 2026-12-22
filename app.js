@@ -1,13 +1,16 @@
 // =====================================================================
-//  app.js - Ministério de Louvor · Bola de Neve Sorocaba
+//  app.js - Escala Sim
 //  SPA em JavaScript puro (ES Modules) + Firebase Auth + Cloud Firestore
 // =====================================================================
 import { app, auth, db, isConfigured, firebaseConfig } from "./firebase-config.js";
 import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
-  signOut, sendPasswordResetEmail, updateProfile
+  signOut, sendPasswordResetEmail, updateProfile,
+  GoogleAuthProvider, OAuthProvider, signInWithPopup, linkWithPopup, sendEmailVerification, reload,
+  linkWithCredential, reauthenticateWithPopup, revokeAccessToken, getAdditionalUserInfo
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { ehEmailOculto, nomeDaApple, nomeParaSalvar, mensagemErroSocial, proximoPassoContaExistente, podeLigarPendente, MSG_APPLE_PENDENTE } from "./auth-logic.js";
 import {
   collection, doc, getDoc, getDocs, onSnapshot, addDoc as fsAddDoc, setDoc as fsSetDoc, updateDoc as fsUpdateDoc, deleteDoc as fsDeleteDoc,
   runTransaction, serverTimestamp, writeBatch as fsWriteBatch, query, orderBy, limitToLast, increment, deleteField, where, Timestamp, collectionGroup
@@ -424,6 +427,189 @@ function firebaseErrorMessage(err) {
 }
 
 // ---------------------------------------------------------------------
+// Login com Google, Microsoft e Apple (sempre por popup). O authDomain do
+// Firebase (auth.escalasim.com.br) é outra origem que não a do app
+// (app.escalasim.com.br), então NÃO usamos signInWithRedirect: navegadores
+// que bloqueiam armazenamento de terceiros (Safari, por exemplo) quebram esse fluxo.
+// As regras de decisão (erros, nome, e-mail oculto, conta existente) ficam
+// em auth-logic.js, que tem testes.
+// ---------------------------------------------------------------------
+const GOOGLE_ICON = `<svg class="h-5 w-5 shrink-0" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>`;
+const MICROSOFT_ICON = `<svg class="h-5 w-5 shrink-0" viewBox="0 0 21 21" aria-hidden="true"><path fill="#F25022" d="M1 1h9v9H1z"/><path fill="#7FBA00" d="M11 1h9v9h-9z"/><path fill="#00A4EF" d="M1 11h9v9H1z"/><path fill="#FFB900" d="M11 11h9v9h-9z"/></svg>`;
+// Logo da Apple em currentColor: preto no botão claro, branco no escuro (diretrizes da Apple)
+const APPLE_ICON = `<svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>`;
+
+// Provedores sociais aceitos (precisam estar ativados no Firebase Authentication)
+const PROVEDORES = {
+  google: { id: "google.com", nome: "Google", icon: GOOGLE_ICON },
+  microsoft: { id: "microsoft.com", nome: "Microsoft", icon: MICROSOFT_ICON },
+  apple: { id: "apple.com", nome: "Apple", icon: APPLE_ICON }
+};
+const provedorPorId = (id) => Object.entries(PROVEDORES).find(([, p]) => p.id === id)?.[0];
+// "o Google", "a Microsoft", "a Apple"
+const comArtigo = (chave) => `${chave === "google" ? "o" : "a"} ${PROVEDORES[chave].nome}`;
+
+// Botões sociais no mesmo estilo dos botões secundários do app (UI.secondary), com o logo de cada provedor
+const SOCIAL_BASE = "items-center justify-center rounded-xl py-3 text-sm font-semibold transition active:scale-[.98] disabled:opacity-70 bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700";
+const socialBtnHTML = (chave, label = `Continuar com ${comArtigo(chave)}`, attr = `data-social="${chave}"`) => `
+  <button type="button" ${attr} class="flex w-full gap-3 px-4 ${SOCIAL_BASE} disabled:cursor-wait">${PROVEDORES[chave].icon}<span>${label}</span></button>`;
+
+// Tela de login: todos os provedores na mesma linha (só o ícone no celular; ícone e nome a partir de 640px)
+const SOCIAL_COMPACTO = `flex min-w-0 gap-2 px-2 ${SOCIAL_BASE}`;
+const socialIconBtnHTML = (chave) => `<button type="button" data-social="${chave}" data-compacto aria-label="Continuar com ${comArtigo(chave)}" title="Continuar com ${comArtigo(chave)}" class="${SOCIAL_COMPACTO} disabled:cursor-wait">${PROVEDORES[chave].icon}<span class="hidden truncate sm:inline">${PROVEDORES[chave].nome}</span></button>`;
+
+const providerIds = (user) => (user?.providerData || []).map((p) => p.providerId);
+const temProvedor = (user, chave) => providerIds(user).includes(PROVEDORES[chave].id);
+const temGoogle = (user) => temProvedor(user, "google");
+const temSocial = (user) => Object.keys(PROVEDORES).some((k) => temProvedor(user, k));
+const temSenha = (user) => providerIds(user).includes("password");
+const ehGmail = (email) => /@(gmail|googlemail)\.com$/i.test(String(email || "").trim());
+function formasDeEntrar(user) {
+  const f = Object.entries(PROVEDORES).filter(([k]) => temProvedor(user, k)).map(([, p]) => p.nome);
+  if (temSenha(user)) f.push("e-mail e senha");
+  return f.join(" ou ");
+}
+
+function provedorAuth(chave, email) {
+  if (chave === "apple") {
+    const p = new OAuthProvider("apple.com");
+    p.addScope("email");
+    p.addScope("name");
+    p.setCustomParameters({ locale: "pt_BR" });
+    return p;
+  }
+  const p = chave === "microsoft" ? new OAuthProvider("microsoft.com") : new GoogleAuthProvider();
+  p.setCustomParameters(email ? { prompt: "select_account", login_hint: email } : { prompt: "select_account" });
+  return p;
+}
+
+/**
+ * Mensagem amigável; "" quando a pessoa só fechou ou cancelou o popup.
+ * O log leva o código e a descrição do erro do provedor (ex.: AADSTS da
+ * Microsoft), para diagnóstico; nunca tokens nem credenciais.
+ */
+function socialErrorMessage(err, nome = "o provedor") {
+  const code = err?.code || "";
+  const msg = mensagemErroSocial(code, nome);
+  if (msg) {
+    const detalhe = String(err?.message || "").replace(/(access_token|id_token|refresh_token|code)=[^&\s"]+/gi, "$1=…").slice(0, 600);
+    console.error(`Login social (${nome}):`, code || "erro", detalhe);
+  }
+  return msg;
+}
+
+/**
+ * Clique num botão de login social. O popup precisa abrir no mesmo clique,
+ * sem nenhum await antes; senão o navegador o bloqueia. Evita clique duplo.
+ * `tratarErro(err)` pode devolver true para dispensar a mensagem padrão.
+ */
+let socialOcupado = false;
+function socialClick(btn, chave, abrir, depois, tratarErro) {
+  if (socialOcupado) return;
+  socialOcupado = true;
+  let p;
+  try { p = abrir(); } catch (err) { p = Promise.reject(err); }
+  const nome = PROVEDORES[chave].nome;
+  const original = btn.innerHTML;
+  btn.disabled = true;
+  btn.setAttribute("aria-busy", "true");
+  btn.innerHTML = btn.hasAttribute("data-compacto") ? `<span class="spinner !h-4 !w-4 !border-2"></span>` : `<span class="spinner !h-4 !w-4 !border-2"></span><span>Aguardando ${comArtigo(chave)}…</span>`;
+  return Promise.resolve(p)
+    .then((r) => depois?.(r), (err) => {
+      if (tratarErro?.(err)) return;
+      const msg = socialErrorMessage(err, nome);
+      if (msg) toast(msg, err?.code === "auth/popup-blocked" ? "warning" : "error", 9000);
+    })
+    .finally(() => {
+      socialOcupado = false;
+      if (document.body.contains(btn)) { btn.disabled = false; btn.removeAttribute("aria-busy"); btn.innerHTML = original; }
+    });
+}
+
+/** Entrar com Google, Microsoft ou Apple; o restante segue no onAuthStateChanged, como no login por senha. */
+function entrarSocial(btn, chave) {
+  if (chave !== "apple") return socialClick(btn, chave, () => signInWithPopup(auth, provedorAuth(chave)));
+  return socialClick(btn, chave, () => signInWithPopup(auth, provedorAuth("apple")), salvarNomeApple, guardarApplePendente);
+}
+
+/** A Apple só manda o nome na primeira autorização: salva nessa hora, sem sobrescrever um nome existente. */
+async function salvarNomeApple(result) {
+  const u = result?.user;
+  if (!u) return;
+  const nome = nomeParaSalvar(u.displayName, nomeDaApple(result, getAdditionalUserInfo));
+  if (nome) await updateProfile(u, { displayName: nome }).catch((err) => console.warn("Apple: nome não salvo", err?.code || ""));
+}
+
+/**
+ * Apple com e-mail que já tem conta: guarda a credencial só na memória desta
+ * aba e pede para entrar pelo método original. Depois de entrar, liga a Apple
+ * (a pessoa provou que controla a conta existente). Google e Microsoft só orientam.
+ */
+let applePendente = null;
+function guardarApplePendente(err) {
+  if (err?.code !== "auth/account-exists-with-different-credential") return false;
+  let cred = null;
+  try { cred = OAuthProvider.credentialFromError(err); } catch { cred = null; }
+  if (proximoPassoContaExistente({ chave: "apple", temCredencial: !!cred }) !== "guardar") return false;
+  applePendente = { cred, email: err?.customData?.email || "" };
+  toast(MSG_APPLE_PENDENTE, "info", 12000);
+  return true;
+}
+function ligarApplePendente(user) {
+  const p = applePendente;
+  if (!p) return;
+  applePendente = null;
+  if (!podeLigarPendente(p, user)) {
+    if (!temProvedor(user, "apple")) toast("Você entrou com outra conta, então a Apple não foi ligada. Para ligar, use Meu perfil.", "info", 8000);
+    return;
+  }
+  linkWithCredential(user, p.cred)
+    .then(async () => {
+      await reload(user).catch(() => {});
+      toast("Pronto! Sua Apple foi ligada a esta conta: da próxima vez, entre com a Apple. 🙌", "success", 7000);
+      if (location.hash.startsWith("#/perfil")) router();
+    })
+    .catch((err) => { const msg = socialErrorMessage(err, "Apple"); if (msg) toast(msg, "error", 9000); });
+}
+
+/** Quem já tem login liga outra forma de entrar (mesmo uid, mesmos dados). */
+function ligarProvedor(chave, btn, onDone) {
+  const u = auth.currentUser;
+  if (!u) return;
+  return socialClick(btn, chave, () => linkWithPopup(u, provedorAuth(chave, u.email)), async () => {
+    await reload(u).catch(() => {});
+    await u.getIdToken(true).catch(() => {});
+    toast(`Pronto! Agora você também entra com ${comArtigo(chave)}, com os mesmos dados. 🙌`, "success", 6000);
+    onDone?.();
+  });
+}
+
+/** Depois de entrar com senha: quem usa Gmail recebe o convite para passar a entrar com o Google. */
+function sugerirGoogle() {
+  const u = auth?.currentUser;
+  if (!u || temSocial(u) || !temSenha(u)) return;
+  if (DEMO ? !IS_DEV : !ehGmail(u.email)) return;
+  const kSessao = "escalasim:google-sugerido", kNunca = `escalasim:google-dispensado:${u.uid}`;
+  if (sessionStorage.getItem(kSessao) || igStore.getItem(kNunca)) return;
+  sessionStorage.setItem(kSessao, "1");
+  const m = openModal({
+    title: "Entre com o Google",
+    size: "sm",
+    body: `
+      <p class="text-sm text-slate-600 dark:text-slate-300">Seu e-mail <b>${esc(u.email)}</b> é uma conta Google. Ligue a conta e passe a entrar com um toque, sem precisar lembrar a senha.</p>
+      <p class="mt-2 text-sm text-slate-600 dark:text-slate-300">Suas igrejas, escalas e dados continuam os mesmos.</p>
+      <div class="mt-4">${socialBtnHTML("google", "Ligar minha conta Google", "data-ligar")}</div>`,
+    footer: `<button class="${UI.secondary}" data-nunca>Não perguntar de novo</button><button class="${UI.secondary}" data-close-btn>Agora não</button>`
+  });
+  $("[data-close-btn]", m.el).addEventListener("click", m.close);
+  $("[data-nunca]", m.el).addEventListener("click", () => { igStore.setItem(kNunca, "1"); m.close(); });
+  $("[data-ligar]", m.el).addEventListener("click", (e) => ligarProvedor("google", e.currentTarget, () => {
+    m.close();
+    if (location.hash.startsWith("#/perfil")) router();
+  }));
+}
+
+// ---------------------------------------------------------------------
 // Tema claro/escuro
 // ---------------------------------------------------------------------
 const isDark = () => document.documentElement.classList.contains("dark");
@@ -680,6 +866,7 @@ async function chooseIgreja(user) {
   const join = sessionStorage.getItem("escalasim:join");
   if (join) return renderJoin(user, join);
   const accepted = await acceptInvites(user);
+  if (state.convitesSemVerificar?.length && !state.verificacaoAdiada) return renderVerificarEmail(user);
   for (const a of accepted) if (!state.minhasIgrejas.some((x) => x.id === a.id)) state.minhasIgrejas.push(a);
   const ids = state.minhasIgrejas.map((x) => x.id);
   if (!ids.length) return renderWelcome(user);
@@ -882,6 +1069,11 @@ async function acceptInvites(user) {
   const accepted = [];
   try {
     const snap = await getDocs(query(collection(db, "convites"), where("email", "==", user.email.toLowerCase())));
+    // O convite é ligado pelo e-mail: só vale com e-mail confirmado (as regras também exigem)
+    if (!snap.empty && !user.emailVerified) {
+      state.convitesSemVerificar = snap.docs.map((d) => d.data());
+      return [];
+    }
     for (const d of snap.docs) {
       const inv = d.data();
       const batch = writeBatch(db);
@@ -897,6 +1089,100 @@ async function acceptInvites(user) {
     console.error("acceptInvites", err);
   }
   return accepted;
+}
+
+/** Há convite para este e-mail, mas ele ainda não foi confirmado: pede a confirmação. */
+function renderVerificarEmail(user) {
+  state.shellRendered = false;
+  const nomes = [...new Set(state.convitesSemVerificar.map((c) => c.igrejaNome).filter(Boolean))];
+  const alvo = nomes.length ? nomes.map((n) => `<b>${esc(n)}</b>`).join(", ") : "uma igreja";
+  $("#app").innerHTML = authLayout(`
+    <p class="text-xs font-bold uppercase tracking-wider text-brand-600">Convite</p>
+    <h2 class="mt-1 text-xl font-extrabold text-slate-900 dark:text-white">Confirme seu e-mail</h2>
+    <p class="mt-2 text-sm text-slate-600 dark:text-slate-300">Você foi convidado(a) para ${alvo}. Para entrar, confirme que o e-mail <b>${esc(user.email)}</b> é seu: enviamos um link e você toca nele.</p>
+    <div class="mt-5 space-y-3">
+      <button type="button" data-enviar class="${UI.primary} w-full py-3">Enviar link de confirmação</button>
+      <button type="button" data-confirmei class="${UI.secondary} w-full py-3">Já confirmei</button>
+      ${ehGmail(user.email) ? `<div class="flex items-center gap-3 text-xs font-semibold uppercase tracking-wider text-slate-400"><span class="h-px flex-1 bg-slate-200 dark:bg-slate-700"></span>ou<span class="h-px flex-1 bg-slate-200 dark:bg-slate-700"></span></div>
+        ${socialBtnHTML("google", "Confirmar com a conta Google", "data-ligar")}` : ""}
+      <button type="button" data-depois class="w-full text-center text-sm font-medium text-slate-500 hover:underline">Agora não</button>
+    </div>`);
+  const continuar = () => { state.invitesChecked = false; state.convitesSemVerificar = null; chooseIgreja(user); };
+  $("[data-enviar]").addEventListener("click", async (e) => {
+    try { await withBusy(e.currentTarget, () => sendEmailVerification(user)); toast(`Link enviado para ${user.email}. Toque nele e volte aqui.`, "success", 8000); }
+    catch (err) { console.error(err); toast(err?.code === "auth/too-many-requests" ? "Já enviamos um link há pouco. Confira a caixa de entrada e o spam." : firebaseErrorMessage(err), "error", 8000); }
+  });
+  $("[data-confirmei]").addEventListener("click", async (e) => {
+    const ok = await withBusy(e.currentTarget, async () => {
+      await reload(user);
+      if (user.emailVerified) await user.getIdToken(true); // as regras leem email_verified do token
+      return user.emailVerified;
+    }).catch((err) => { console.error(err); return false; });
+    if (ok) continuar();
+    else toast("Ainda não aparece como confirmado. Toque no link do e-mail (veja também o spam) e tente de novo.", "warning", 8000);
+  });
+  $("[data-ligar]")?.addEventListener("click", (e) => ligarProvedor("google", e.currentTarget, continuar));
+  $("[data-depois]").addEventListener("click", () => { state.verificacaoAdiada = true; chooseIgreja(user); });
+}
+
+/** Primeiro login com Google ou Microsoft: aceite dos Termos (o cadastro por e-mail pede no formulário). */
+async function exigirTermosSocial(user) {
+  let conta = null;
+  try {
+    const s = await getDoc(doc(db, "contas", user.uid));
+    conta = s.exists() ? s.data() : null;
+  } catch (err) {
+    // Sem conseguir ler, não trava a pessoa: segue como antes
+    console.warn("contas", err);
+    return entrarNaConta(user);
+  }
+  if (state.authUser !== user) return; // trocou de usuário no meio
+  if (conta?.termos) return entrarNaConta(user);
+  state.shellRendered = false;
+  $("#app").innerHTML = authLayout(`
+    <h2 class="text-xl font-extrabold text-slate-900 dark:text-white">Olá${user.displayName ? `, ${esc(firstName(user.displayName))}` : ""}! 👋</h2>
+    <p class="mt-1 text-sm text-slate-500">Conta ${esc(PROVEDORES[provedorPorId(providerIds(user).find(provedorPorId))]?.nome || "")}: <b>${esc(user.email || "")}</b>.<br>Complete seus dados e aceite os termos.</p>
+    <form data-dados class="mt-5 space-y-4" novalidate>
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="${UI.label}">Telefone (WhatsApp)</label><input name="phone" type="tel" inputmode="numeric" autocomplete="tel" class="${UI.input}" value="${esc(formatPhone(conta?.perfil?.phone))}" placeholder="(15) 99999-9999"></div>
+        <div><label class="${UI.label}">Aniversário *</label><input name="birthday" type="date" required max="${todayISO()}" autocomplete="bday" class="${UI.input}" value="${esc(conta?.perfil?.birthday || "")}"></div>
+      </div>
+      <label class="flex cursor-pointer items-start gap-3 rounded-xl bg-slate-50 p-3 text-sm text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
+        <input type="checkbox" data-termos class="mt-0.5 h-5 w-5 shrink-0 accent-brand-600">
+        <span>Aceito os ${linkTermos()} e a ${linkPrivacidade(undefined, "Privacidade")}.</span>
+      </label>
+      <button type="submit" data-aceitar class="${UI.primary} w-full py-3" disabled>Aceitar e continuar</button>
+    </form>
+    <button type="button" data-action="logout-now" class="mt-3 w-full text-center text-sm font-medium text-slate-500 hover:underline">Não aceito, sair</button>`);
+  const form = $("[data-dados]"), chk = $("[data-termos]"), btn = $("[data-aceitar]");
+  chk.addEventListener("change", () => { btn.disabled = !chk.checked; });
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!chk.checked) return;
+    const phone = form.phone.value.trim(), birthday = form.birthday.value || "";
+    const invalid = validateMemberData({ birthday, functions: ["-"] }, true);
+    if (invalid) return toast(invalid, "warning");
+    const nome = conta?.perfil?.name || conta?.nome || user.displayName || "";
+    try {
+      await withBusy(btn, () => setDoc(doc(db, "contas", user.uid), {
+        email: user.email,
+        ...(conta?.nome ? {} : { nome: user.displayName || "" }),
+        // Mesmos dados do formulário de cadastro: não são pedidos de novo ao entrar na igreja
+        perfil: { name: nome, phone, birthday },
+        termos: { versao: TERMOS_VERSAO, aceitoEm: serverTimestamp() },
+        updatedAt: serverTimestamp()
+      }, { merge: true }));
+      entrarNaConta(user);
+    } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
+  });
+}
+
+/** Depois do login (e do aceite dos termos, se for o caso): carrega conta e igrejas. */
+function entrarNaConta(user) {
+  if (state.authUser !== user) return;
+  $("#app").innerHTML = `<div class="flex min-h-screen items-center justify-center">${loadingBlock()}</div>`;
+  startAccount(user);
+  checkDono(user);
 }
 
 function stopSubscriptions() {
@@ -948,6 +1234,7 @@ function listenProfile(user) {
       subscribeMinisterios();
       router();
       refreshPush(user.uid);
+      setTimeout(sugerirGoogle, 1500);
     } else if (prev?.role !== state.profile.role || prev?.name !== state.profile.name
       || meusMin(prev).join() !== meusMin().join() || (prev?.lidera || []).join() !== (state.profile.lidera || []).join()) {
       // Entrou ou saiu do Louvor (ou mudou o papel): reassina escalas e repertório
@@ -971,7 +1258,7 @@ function personFieldsHTML(user, perfil = {}, minLista = null, { fnsOpcional = fa
   return `
     <div><label class="${UI.label}">Seu nome completo *</label><input name="name" required autocomplete="name" class="${UI.input}" value="${esc(perfil.name || user.displayName || "")}" placeholder="Seu nome"></div>
     <div class="grid grid-cols-2 gap-3">
-      <div><label class="${UI.label}">Telefone (WhatsApp)</label><input name="phone" type="tel" autocomplete="tel" class="${UI.input}" value="${esc(perfil.phone || "")}" placeholder="(15) 99999-9999"></div>
+      <div><label class="${UI.label}">Telefone (WhatsApp)</label><input name="phone" type="tel" inputmode="numeric" autocomplete="tel" class="${UI.input}" value="${esc(formatPhone(perfil.phone))}" placeholder="(15) 99999-9999"></div>
       <div><label class="${UI.label}">Aniversário *</label><input name="birthday" type="date" required max="${todayISO()}" class="${UI.input}" value="${esc(perfil.birthday || "")}"></div>
     </div>
     ${minLista ? `<div><label class="${UI.label}">De quais ministérios você participa? *</label>${minChipsHTML(minLista, sel)}</div>` : ""}
@@ -1005,6 +1292,11 @@ function renderWelcome(user) {
   $("#app").innerHTML = authLayout(`
     <h2 class="text-xl font-extrabold text-slate-900 dark:text-white">Olá${user.displayName ? `, ${esc(firstName(user.displayName))}` : ""}! 👋</h2>
     <p class="mt-1 text-sm text-slate-500">${state.minhasIgrejas.length ? "Entre em outra igreja ou cadastre uma nova." : "Para começar, entre na sua igreja ou cadastre a sua."}</p>
+    ${ehEmailOculto(user.email) && !state.minhasIgrejas.length ? `
+    <div class="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100" role="note">
+      <p>Você entrou com o e-mail oculto da Apple, por isso não encontramos convites enviados ao seu e-mail. Peça o código da igreja para solicitar acesso. Já tem uma conta no Escala Sim? Saia e entre da forma que você usava antes.</p>
+      <button type="button" data-action="logout-now" class="mt-2 rounded-lg bg-amber-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-800 dark:bg-amber-200 dark:text-amber-950">Sair</button>
+    </div>` : ""}
 
     <form id="codeForm" class="mt-5 rounded-2xl border border-slate-200 p-4 dark:border-slate-700" novalidate>
       <p class="flex items-center gap-2 font-bold text-slate-900 dark:text-white">🔑 Tenho um código de convite</p>
@@ -1075,7 +1367,7 @@ function renderCreateIgreja(user) {
   state.shellRendered = false;
   const chip = (val, label, checked, disabled = false) => `
     <label class="cursor-pointer"><input type="checkbox" name="minSug" value="${val}" class="peer sr-only" ${checked ? "checked" : ""} ${disabled ? "disabled" : ""}>
-      <span class="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 transition peer-checked:border-brand-600 peer-checked:bg-brand-600 peer-checked:text-white peer-disabled:opacity-80 dark:border-slate-700 dark:text-slate-300">${label}</span></label>`;
+      <span class="flex w-full items-center justify-center gap-1 whitespace-nowrap rounded-full border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 transition peer-checked:border-brand-600 peer-checked:bg-brand-600 peer-checked:text-white peer-disabled:opacity-80 dark:border-slate-700 dark:text-slate-300">${label}</span></label>`;
   $("#app").innerHTML = authLayout(`
     <p class="text-xs font-bold uppercase tracking-wider text-brand-600">Teste grátis · ${TRIAL_DAYS} dias</p>
     <h2 class="mt-1 text-xl font-extrabold text-slate-900 dark:text-white">Cadastrar minha igreja</h2>
@@ -1087,7 +1379,7 @@ function renderCreateIgreja(user) {
         <div><label class="${UI.label}">UF *</label><select name="uf" required class="${UI.input}"><option value="">—</option>${UFS.map((u) => `<option>${u}</option>`).join("")}</select></div>
       </div>
       <div><label class="${UI.label}">Quais ministérios a igreja tem?</label>
-        <div class="flex flex-wrap gap-2">${chip("louvor", "🎤 Louvor", true, true)}${MIN_SUGESTOES.map((x, i) => chip(i, `${esc(x.emoji)} ${esc(x.nome)}`, false)).join("")}</div>
+        <div class="grid grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))] gap-2">${chip("louvor", "🎤 Louvor", true, true)}${MIN_SUGESTOES.map((x, i) => chip(i, `${esc(x.emoji)} ${esc(x.nome)}`, false)).join("")}</div>
         <p class="mt-1 text-xs text-slate-400">Você pode criar outros (e mudar estes) depois, em Ministérios.</p>
       </div>
       <div class="border-t border-slate-100 pt-4 dark:border-slate-800"></div>
@@ -1205,8 +1497,8 @@ const PRIVACIDADE_URL = "https://escalasim.com.br/privacidade.html";
 const TERMOS_VERSAO = "2026-12-21";
 const linkTermos = (cls = "font-semibold text-brand-600 hover:underline dark:text-brand-400") =>
   `<a href="${TERMOS_URL}" target="_blank" rel="noopener" class="${cls}">Termos de Uso</a>`;
-const linkPrivacidade = (cls = "font-semibold text-brand-600 hover:underline dark:text-brand-400") =>
-  `<a href="${PRIVACIDADE_URL}" target="_blank" rel="noopener" class="${cls}">Política de Privacidade</a>`;
+const linkPrivacidade = (cls = "font-semibold text-brand-600 hover:underline dark:text-brand-400", texto = "Política de Privacidade") =>
+  `<a href="${PRIVACIDADE_URL}" target="_blank" rel="noopener" class="${cls}">${texto}</a>`;
 
 // ---------------------------------------------------------------------
 // Versão do app (Versionamento Semântico: MAJOR.MINOR.PATCH)
@@ -1216,9 +1508,13 @@ const linkPrivacidade = (cls = "font-semibold text-brand-600 hover:underline dar
 // Ao publicar uma novidade: suba a versão aqui, acrescente no topo de
 // NOVIDADES e em CHANGELOG.md.
 // ---------------------------------------------------------------------
-const APP_VERSAO = "2.0.2";
+const APP_VERSAO = "2.1.0";
 const versaoTexto = () => `v${APP_VERSAO}${/\/dev\//.test(location.pathname) ? "-dev" : ""}`;
 const NOVIDADES = [
+  { v: "2.1.0", data: "2026-12-21", itens: [
+    "Entrar com o Google, a Microsoft ou a Apple: um toque, sem precisar de senha.",
+    "Quem já entra com e-mail e senha pode ligar a conta Google, Microsoft ou Apple em Meu perfil, com os mesmos dados e igrejas.",
+    "Convites por e-mail agora pedem a confirmação do e-mail antes de entrar na igreja."] },
   { v: "2.0.2", data: "2026-12-21", itens: [
     "Cadastro de ministério mais simples: um botão para cadastrar e uma lista de ícones prontos para escolher."] },
   { v: "2.0.1", data: "2026-12-21", itens: [
@@ -1278,7 +1574,7 @@ function renderLogin(mode = "login") {
       ${!isLogin ? `
         <div><label class="${UI.label}">Nome completo</label><input name="name" required autocomplete="name" class="${UI.input}" placeholder="Seu nome"></div>
         <div class="grid grid-cols-2 gap-3">
-          <div><label class="${UI.label}">Telefone (WhatsApp)</label><input name="phone" type="tel" autocomplete="tel" class="${UI.input}" placeholder="(15) 99999-9999"></div>
+          <div><label class="${UI.label}">Telefone (WhatsApp)</label><input name="phone" type="tel" inputmode="numeric" autocomplete="tel" class="${UI.input}" placeholder="(15) 99999-9999"></div>
           <div><label class="${UI.label}">Aniversário *</label><input name="birthday" type="date" required max="${todayISO()}" autocomplete="bday" class="${UI.input}"></div>
         </div>` : ""}
       <div><label class="${UI.label}">E-mail</label><input name="email" type="email" required autocomplete="email" class="${UI.input}" placeholder="voce@email.com"></div>
@@ -1292,11 +1588,12 @@ function renderLogin(mode = "login") {
       ${!isLogin ? `
         <label class="flex cursor-pointer items-start gap-3 rounded-xl bg-slate-50 p-3 text-sm text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
           <input type="checkbox" name="termos" class="mt-0.5 h-5 w-5 shrink-0 accent-brand-600">
-          <span>Li e concordo com os ${linkTermos()} e a ${linkPrivacidade()}.</span>
+          <span>Aceito os ${linkTermos()} e a ${linkPrivacidade(undefined, "Privacidade")}.</span>
         </label>` : ""}
       <button type="submit" class="${UI.primary} w-full py-3" ${isLogin ? "" : "disabled"}>${isLogin ? "Entrar" : "Criar minha conta"}</button>
       ${isLogin ? `<button type="button" data-forgot class="w-full text-center text-sm font-medium text-brand-600 hover:underline dark:text-brand-400">Esqueci minha senha</button>`
                 : `<p class="text-center text-xs text-slate-500">Depois de criar a conta, você entra na sua igreja com o <b>código de convite</b> ou cadastra a sua.</p>`}
+      <div class="grid grid-cols-3 gap-2">${socialIconBtnHTML("google")}${socialIconBtnHTML("microsoft")}${socialIconBtnHTML("apple")}</div>
     </form>
     <div class="mt-6 border-t border-slate-200 pt-5 text-center dark:border-slate-700">
       <button type="button" data-demo class="${UI.secondary} w-full py-3">👀 Conhecer o app (demonstração)</button>
@@ -1304,6 +1601,8 @@ function renderLogin(mode = "login") {
     </div>
     <p class="mt-5 text-center text-xs text-slate-400">${linkTermos("hover:underline")} · ${linkPrivacidade("hover:underline")} · ${versaoTexto()}</p>`);
   $("[data-demo]")?.addEventListener("click", openDemoPicker);
+  // O popup abre direto no clique; o restante segue no onAuthStateChanged, como no login por senha
+  $$("[data-social]").forEach((b) => b.addEventListener("click", (e) => entrarSocial(e.currentTarget, b.dataset.social)));
 
   $$("[data-mode]").forEach((b) => b.addEventListener("click", () => renderLogin(b.dataset.mode)));
   const aceite = $("#authForm").termos;
@@ -1644,13 +1943,13 @@ function renderShell() {
         ${icon("chevron", "h-4 w-4 shrink-0 rotate-90 text-slate-400")}
       </button>
       <nav class="thin-scroll flex-1 space-y-1 overflow-y-auto">${side}</nav>
-      <div class="mt-4 space-y-1 border-t border-slate-100 pt-4 dark:border-slate-800">
-        <button data-action="theme" class="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"><span data-theme-icon>${icon(isDark() ? "sun" : "moon")}</span><span data-theme-label>${isDark() ? "Modo claro" : "Modo escuro"}</span></button>
-        <a href="#/perfil" class="flex items-center gap-3 rounded-xl px-3 py-2.5 hover:bg-slate-100 dark:hover:bg-slate-800">
+      <div class="mt-3 flex items-center gap-1 border-t border-slate-100 pt-3 dark:border-slate-800">
+        <a href="#/perfil" class="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800" title="Meu perfil">
           ${avatar(p)}
           <span class="min-w-0 flex-1"><span class="block truncate text-sm font-semibold text-slate-800 dark:text-slate-100">${esc(p.name)}</span>${roleBadge(p.role)}</span>
         </a>
-        <button data-action="logout" class="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10">${icon("logout")}Sair</button>
+        <button data-action="theme" class="${UI.iconBtn} shrink-0" title="Alternar modo claro/escuro" aria-label="Alternar modo claro/escuro"><span data-theme-icon>${icon(isDark() ? "sun" : "moon")}</span></button>
+        <button data-action="logout" class="${UI.iconBtn} shrink-0 text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-500/10" title="Sair" aria-label="Sair">${icon("logout")}</button>
       </div>
     </aside>
 
@@ -2531,6 +2830,8 @@ function openExcluirPessoa(p, igNome, onDone) {
 /** Qualquer pessoa: excluir a própria conta. */
 function openExcluirConta() {
   const minhas = state.minhasIgrejas || [];
+  // Quem tem a Apple ligada confirma a identidade com ela e tem o token revogado antes de excluir
+  const comApple = !DEMO && temProvedor(auth.currentUser, "apple");
   const m = openModal({
     title: "Excluir minha conta",
     size: "sm",
@@ -2544,13 +2845,34 @@ function openExcluirConta() {
         </ul>
         <div><label class="${UI.label}" for="ex-conta">Para confirmar, digite EXCLUIR</label>
           <input id="ex-conta" class="${UI.input}" autocomplete="off" placeholder="EXCLUIR"></div>
+        ${comApple ? `<p class="rounded-xl bg-slate-100 p-3 text-xs font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">${APPLE_ICON.replace("h-5 w-5", "mr-1 inline h-4 w-4 align-[-2px]")}Para excluir sua conta, confirme sua identidade com a Apple.</p>` : ""}
       </div>`,
-    footer: `<button class="${UI.secondary}" data-close>Cancelar</button><button class="${UI.btn} bg-rose-600 text-white hover:bg-rose-700" data-go disabled>Excluir minha conta</button>`
+    footer: `<button class="${UI.secondary}" data-close>Cancelar</button><button class="${UI.btn} bg-rose-600 text-white hover:bg-rose-700" data-go disabled>${comApple ? "Confirmar com a Apple e excluir" : "Excluir minha conta"}</button>`
   });
   const go = $("[data-go]", m.el), inp = $("#ex-conta", m.el);
   inp.addEventListener("input", () => { go.disabled = inp.value.trim().toUpperCase() !== "EXCLUIR"; });
   go.addEventListener("click", async () => {
+    // Apple ligada: o popup abre já no clique (sem await antes), senão o Safari bloqueia
+    let reauth = null;
+    if (comApple) { try { reauth = reauthenticateWithPopup(auth.currentUser, provedorAuth("apple")); } catch (err) { reauth = Promise.reject(err); } }
+    let revogacaoFalhou = false;
+    if (reauth) {
+      // 1) Reautenticar. Cancelou ou falhou: não exclui nada.
+      let result;
+      try { result = await withBusy(go, () => reauth); }
+      catch (err) { const msg = socialErrorMessage(err, "Apple"); if (msg) toast(msg, "error", 9000); return; }
+      // 2) Revogar o token da Apple. Se só isso falhar, a exclusão continua.
+      try {
+        const cred = OAuthProvider.credentialFromResult(result);
+        if (!cred?.accessToken) throw Object.assign(new Error("sem token"), { code: "escalasim/sem-token" });
+        await withBusy(go, () => revokeAccessToken(auth, cred.accessToken));
+      } catch (err) {
+        revogacaoFalhou = true;
+        console.warn("Apple: revogação do token falhou", err?.code || ""); // nunca registra o token
+      }
+    }
     try {
+      // 3) Excluir os dados e 4) por último o usuário: a Function faz nessa ordem
       excluindo.conta = true;
       const res = await withBusy(go, async () => {
         if (DEMO) { await new Promise((r) => setTimeout(r, 400)); return { data: { demo: true } }; }
@@ -2559,7 +2881,8 @@ function openExcluirConta() {
       excluindo.conta = !res?.data?.demo;
       m.close();
       if (res?.data?.demo) return toast("🧪 Demonstração: nada foi apagado. No app de verdade, sua conta seria excluída e você sairia do app.", "info", 7000);
-      toast("Sua conta foi excluída. Até logo! 👋", "success", 8000);
+      if (revogacaoFalhou) toast("Sua conta foi excluída. Para concluir, remova o Escala Sim nos ajustes da sua Conta Apple, em \"Iniciar Sessão com a Apple\" (no iPhone: Ajustes > seu nome > Iniciar Sessão e Segurança).", "warning", 15000);
+      else toast("Sua conta foi excluída. Até logo! 👋", "success", 8000);
       stopSubscriptions();
       await signOut(auth).catch(() => {});
     } catch (err) {
@@ -3979,10 +4302,9 @@ function openEventForm(existing = null, date = null) {
         <div class="sm:col-span-2"><label class="${UI.label}">Título *</label><input name="title" list="titlesList2" required class="${UI.input}" value="${esc(e.title)}" placeholder="Ex: Culto de Domingo">
           <datalist id="titlesList2">${SCHEDULE_TITLES.map((t) => `<option value="${esc(t)}">`).join("")}</datalist></div>
         <div class="sm:col-span-2"><label class="${UI.label}">Tipo</label>
-          <div class="flex flex-wrap gap-2">${Object.keys(EVENT_TYPES).map((t) => `
-            <label class="cursor-pointer"><input type="radio" name="type" value="${t}" class="peer sr-only" ${e.type === t ? "checked" : ""}>
-              <span class="inline-flex items-center gap-1.5 rounded-full border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 transition peer-checked:border-slate-900 peer-checked:bg-slate-900 peer-checked:text-white dark:border-slate-700 dark:text-slate-300 dark:peer-checked:border-white dark:peer-checked:bg-white dark:peer-checked:text-slate-900"><span class="h-2 w-2 rounded-full ${EVENT_TYPES[t].dot}"></span>${t}</span></label>`).join("")}
-          </div></div>
+          ${carrosselHTML(Object.keys(EVENT_TYPES).map((t) => `
+            <label class="shrink-0 cursor-pointer"><input type="radio" name="type" value="${t}" class="peer sr-only" ${e.type === t ? "checked" : ""}>
+              <span class="inline-flex items-center gap-1.5 rounded-full border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 transition peer-checked:border-slate-900 peer-checked:bg-slate-900 peer-checked:text-white dark:border-slate-700 dark:text-slate-300 dark:peer-checked:border-white dark:peer-checked:bg-white dark:peer-checked:text-slate-900"><span class="h-2 w-2 rounded-full ${EVENT_TYPES[t].dot}"></span>${t}</span></label>`).join(""))}</div>
         <div class="sm:col-span-2"><label class="${UI.label}">Data *</label><input name="date" type="date" required class="${UI.input}" value="${esc(e.date)}"></div>
         <div><label class="${UI.label}">Início</label><input name="time" type="time" class="${UI.input}" value="${esc(e.time)}"></div>
         <div><label class="${UI.label}">Término</label><input name="endTime" type="time" class="${UI.input}" value="${esc(e.endTime || "")}"></div>
@@ -4000,6 +4322,7 @@ function openEventForm(existing = null, date = null) {
     footer: `<button class="${UI.secondary}" data-cancel>Cancelar</button><button class="${UI.primary}" data-save>${icon("check", "h-4 w-4")} Salvar</button>`
   });
   const form = $("#eventForm", m.el);
+  initCarrossel(form);
   $("[data-cancel]", m.el).addEventListener("click", m.close);
   $("[data-save]", m.el).addEventListener("click", async (ev) => {
     const data = {
@@ -4168,7 +4491,7 @@ function openSongForm(existing = null, opts = {}) {
             <input name="extraUrl" type="url" class="${UI.input}" value="${esc(s.extraUrl)}" placeholder="https://... (Spotify, Drive, partitura…)">
           </div></div>
         <div class="sm:col-span-2"><label class="${UI.label}">Classificações</label>
-          <div class="flex flex-wrap gap-2" data-tags></div>
+          ${carrosselHTML("", "data-tags")}
           <div class="mt-2 flex gap-2"><input data-newtag class="${UI.input}" placeholder="Outra classificação…"><button type="button" data-addtag class="${UI.secondary} px-3">${icon("plus", "h-4 w-4")}</button></div>
         </div>
       </form>`,
@@ -4179,11 +4502,18 @@ function openSongForm(existing = null, opts = {}) {
   if (s.title && !existing) setTimeout(() => (window.matchMedia("(min-width: 640px)").matches ? form.artist : null)?.focus(), 60);
   const renderTags = () => {
     const all = [...new Set([...SONG_TAGS, ...tags])];
-    $("[data-tags]", m.el).innerHTML = all.map((t) => `<button type="button" data-t="${esc(t)}" class="rounded-full border px-3 py-1.5 text-xs font-semibold transition ${tags.has(t) ? "border-brand-600 bg-brand-600 text-white" : "border-slate-200 text-slate-600 hover:border-brand-300 dark:border-slate-700 dark:text-slate-300"}">${tags.has(t) ? "✓ " : ""}${esc(t)}</button>`).join("");
+    $("[data-tags]", m.el).innerHTML = all.map((t) => `<button type="button" data-t="${esc(t)}" class="shrink-0 whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-semibold transition ${tags.has(t) ? "border-brand-600 bg-brand-600 text-white" : "border-slate-200 text-slate-600 hover:border-brand-300 dark:border-slate-700 dark:text-slate-300"}">${tags.has(t) ? "✓ " : ""}${esc(t)}</button>`).join("");
     $$("[data-t]", m.el).forEach((b) => b.addEventListener("click", () => { tags.has(b.dataset.t) ? tags.delete(b.dataset.t) : tags.add(b.dataset.t); renderTags(); }));
   };
   renderTags();
-  const addTag = () => { const v = $("[data-newtag]", m.el).value.trim(); if (v) { tags.add(capitalize(v)); $("[data-newtag]", m.el).value = ""; renderTags(); } };
+  initCarrossel(m.el);
+  const addTag = () => {
+    const v = $("[data-newtag]", m.el).value.trim();
+    if (!v) return;
+    tags.add(capitalize(v)); $("[data-newtag]", m.el).value = ""; renderTags();
+    // Mostra a classificação nova (fica no fim da lista)
+    $(`[data-t="${CSS.escape(capitalize(v))}"]`, m.el)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  };
   $("[data-addtag]", m.el).addEventListener("click", addTag);
   $("[data-newtag]", m.el).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addTag(); } });
   $("[data-search-cifra]", m.el).addEventListener("click", () => window.open(cifraUrlFor({ title: form.title.value, artist: form.artist.value }), "_blank", "noopener"));
@@ -4277,7 +4607,7 @@ routes.membros = {
             ${avatar(u, "h-10 w-10 text-xs")}
             <div class="min-w-0 flex-1">
               <p class="flex flex-wrap items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-white">${esc(u.name)}${rej ? `<span class="${UI.chip} bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">Recusado</span>` : ""}</p>
-              <p class="truncate text-xs text-slate-500">${esc(u.email || "")}${u.phone ? ` · ${esc(u.phone)}` : ""}${u.birthday ? ` · 🎂 ${esc(fmtDate(u.birthday, { day: "2-digit", month: "2-digit" }))}` : ""}</p>
+              <p class="truncate text-xs text-slate-500">${ehEmailOculto(u.email) ? "E-mail oculto (Apple)" : esc(u.email || "")}${u.phone ? ` · ${esc(u.phone)}` : ""}${u.birthday ? ` · 🎂 ${esc(fmtDate(u.birthday, { day: "2-digit", month: "2-digit" }))}` : ""}</p>
               <div class="mt-1 flex flex-wrap gap-1">${membroMinHTML(u)}</div>
             </div>
             <div class="flex w-full flex-wrap justify-end gap-2 sm:w-auto">
@@ -4385,7 +4715,7 @@ function memberFormHTML(u, mode) {
   return `
     <form id="memberForm" class="grid gap-4 sm:grid-cols-2" novalidate>
       <div class="sm:col-span-2"><label class="${UI.label}">Nome completo *</label><input name="name" required class="${UI.input}" value="${esc(u.name || "")}"></div>
-      <div><label class="${UI.label}">Telefone (WhatsApp)</label><input name="phone" type="tel" class="${UI.input}" value="${esc(u.phone || "")}" placeholder="(15) 99999-9999"></div>
+      <div><label class="${UI.label}">Telefone (WhatsApp)</label><input name="phone" type="tel" inputmode="numeric" class="${UI.input}" value="${esc(formatPhone(u.phone))}" placeholder="(15) 99999-9999"></div>
       <div><label class="${UI.label}">Data de aniversário${mode === "new" ? " *" : ""}</label><input name="birthday" type="date" max="${todayISO()}" ${mode === "new" ? "required" : ""} class="${UI.input}" value="${esc(u.birthday || "")}"></div>
       <div class="${mode === "new" ? "" : "sm:col-span-2"}"><label class="${UI.label}">E-mail ${mode === "new" ? "*" : "(login)"}</label>
         <input name="email" type="email" class="${UI.input} ${mode === "new" ? "" : "bg-slate-50 text-slate-500 dark:bg-slate-800/50"}" value="${esc(u.email || "")}" ${mode === "new" ? "required" : "readonly"}></div>
@@ -4873,12 +5203,14 @@ routes.perfil = {
           <div class="flex justify-center">${avatar(p, "h-20 w-20 text-2xl")}</div>
           <h2 class="mt-3 text-lg font-bold text-slate-900 dark:text-white">${esc(p.name)}</h2>
           <p class="text-sm text-slate-500">${esc(p.email)}</p>
+          ${formasDeEntrar(state.authUser) ? `<p class="mt-0.5 text-xs text-slate-400">Entra com ${formasDeEntrar(state.authUser)}</p>` : ""}
           <div class="mt-2 flex flex-wrap justify-center gap-1.5">${roleBadge(p.role)}</div>
           <div class="mt-4 space-y-2">
             <button data-action="igrejas" class="${UI.secondary} w-full">⛪ Minhas igrejas</button>
             ${isAdmin() ? `<button data-action="edit-igreja" class="${UI.secondary} w-full">⚙️ Logo e dados da igreja</button>` : ""}
             ${isStandalone() ? "" : `<button data-action="instalar-app" class="${UI.secondary} w-full">📲 Como instalar o app</button>`}
-            <button data-action="reset-password" class="${UI.secondary} w-full">Redefinir senha por e-mail</button>
+            ${Object.entries(PROVEDORES).filter(([k]) => !temProvedor(state.authUser, k)).map(([k, pv]) => `<button data-action="ligar-provedor" data-provedor="${k}" class="${UI.secondary} w-full">${pv.icon} Ligar conta ${pv.nome}</button>`).join("")}
+            ${temSenha(state.authUser) ? `<button data-action="reset-password" class="${UI.secondary} w-full">Redefinir senha por e-mail</button>` : ""}
             <button data-action="theme" class="${UI.secondary} w-full"><span data-theme-icon>${icon(isDark() ? "sun" : "moon")}</span><span data-theme-label>${isDark() ? "Modo claro" : "Modo escuro"}</span></button>
             <button data-action="logout" class="${UI.danger} w-full">${icon("logout", "h-4 w-4")} Sair</button>
             <button data-action="excluir-conta" class="mt-1 w-full text-center text-xs font-semibold text-slate-400 hover:text-rose-600 hover:underline">Excluir minha conta</button>
@@ -6105,11 +6437,35 @@ function openMinEdit(existing, sug = {}) {
 
 // ---- Escolha de ministérios (cadastro, Meu perfil e Membros)
 // lista: [{id, nome, emoji}] ; selected: ids marcados
+// Lista horizontal sem quebra de linha e sem barra de rolagem: setas para os lados
+function carrosselHTML(itens, attrs = "") {
+  const seta = (lado) => `<button type="button" data-carr="${lado}" class="${UI.iconBtn} invisible h-8 w-8 shrink-0" aria-label="${lado < 0 ? "Anteriores" : "Próximos"}">${icon("chevron", `h-4 w-4${lado < 0 ? " rotate-180" : ""}`)}</button>`;
+  return `<div class="flex items-center gap-1" data-carrossel>${seta(-1)}<div class="no-scrollbar flex min-w-0 flex-1 gap-2 overflow-x-auto overflow-y-hidden scroll-smooth py-0.5" data-carr-trilho ${attrs}>${itens}</div>${seta(1)}</div>`;
+}
+function initCarrossel(root) {
+  $$("[data-carrossel]", root).forEach((box) => {
+    const trilho = $("[data-carr-trilho]", box);
+    const atualizar = () => {
+      const max = trilho.scrollWidth - trilho.clientWidth;
+      $("[data-carr='-1']", box).classList.toggle("invisible", trilho.scrollLeft <= 1);
+      $("[data-carr='1']", box).classList.toggle("invisible", trilho.scrollLeft >= max - 1);
+    };
+    $$("[data-carr]", box).forEach((b) => b.addEventListener("click", () =>
+      trilho.scrollBy({ left: Number(b.dataset.carr) * trilho.clientWidth * 0.8 })));
+    trilho.addEventListener("scroll", atualizar, { passive: true });
+    new ResizeObserver(atualizar).observe(trilho);
+    new MutationObserver(atualizar).observe(trilho, { childList: true }); // itens redesenhados
+    // Mostra o item marcado (ex.: ao editar um evento do tipo "Outro")
+    const marcado = $("input:checked", trilho)?.closest("label");
+    if (marcado) trilho.scrollLeft = Math.max(0, marcado.offsetLeft - trilho.offsetLeft - 8);
+    atualizar();
+  });
+}
 function minChipsHTML(lista, selected = [], name = "ministerios") {
   const sel = new Set(selected);
-  return `<div class="flex flex-wrap gap-2">${lista.map((m) => `
+  return `<div class="grid grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))] gap-2">${lista.map((m) => `
     <label class="cursor-pointer"><input type="checkbox" name="${name}" value="${esc(m.id)}" ${name === "ministerios" ? "data-min-chip" : ""} class="peer sr-only" ${sel.has(m.id) ? "checked" : ""}>
-      <span class="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 transition peer-checked:border-brand-600 peer-checked:bg-brand-600 peer-checked:text-white dark:border-slate-700 dark:text-slate-300">${esc(m.emoji || "⛪")} ${esc(m.nome)}</span></label>`).join("")}
+      <span class="flex w-full items-center justify-center gap-1 whitespace-nowrap rounded-full border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 transition peer-checked:border-brand-600 peer-checked:bg-brand-600 peer-checked:text-white dark:border-slate-700 dark:text-slate-300">${esc(m.emoji || "⛪")} ${esc(m.nome)}</span></label>`).join("")}
   </div>`;
 }
 // Mostra as funções do Louvor (instrumentos) só quando o Louvor está marcado
@@ -6154,6 +6510,8 @@ const actions = {
     try { input.setSelectionRange(input.value.length, input.value.length); } catch {}
   },
   "print-page": () => window.print(),
+  // Popup aberto já no clique (o despachante de ações chama sem await antes)
+  "ligar-provedor": (d, btn) => ligarProvedor(d.provedor, btn, () => { if (location.hash.startsWith("#/perfil")) router(); }),
   "reset-password": async () => {
     try { await sendPasswordResetEmail(auth, state.profile.email); toast("Enviamos um link de redefinição para seu e-mail."); }
     catch (err) { toast(firebaseErrorMessage(err), "error"); }
@@ -6381,6 +6739,28 @@ const actions = {
   }
 };
 
+// Máscara de telefone em todos os campos type="tel": (11) 91234-5678 ou (11) 1234-5678
+const maskPhone = (v) => {
+  let d = phoneDigits(v);
+  if (d.length > 11 && d.startsWith("55")) d = d.slice(2); // colou com +55
+  d = d.slice(0, 11);
+  if (!d) return "";
+  if (d.length <= 2) return `(${d}`;
+  if (d.length <= 6) return `(${d.slice(0, 2)}) ${d.slice(2)}`;
+  if (d.length <= 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
+  return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
+};
+document.addEventListener("input", (e) => {
+  const el = e.target;
+  if (!(el instanceof HTMLInputElement) || el.type !== "tel") return;
+  // Apagou só um "(", ")", " " ou "-": deixa assim, para o próximo apagar remover o número
+  if (e.inputType?.startsWith("delete") && phoneDigits(el.value).length === phoneDigits(el.dataset.ultimo || "").length) {
+    el.dataset.ultimo = el.value; return;
+  }
+  el.value = maskPhone(el.value);
+  el.dataset.ultimo = el.value;
+});
+
 document.addEventListener("click", (e) => {
   const t = e.target.closest("[data-action]");
   if (!t) return;
@@ -6399,16 +6779,21 @@ function init() {
   metroPanel.mount($("#metronome-host"));
   syncThemeColor();
   if (!isConfigured) { renderSetupNeeded(); return; }
+  auth.languageCode = "pt-BR"; // tela do Google e e-mails do Firebase em português
   onAuthStateChanged(auth, (user) => {
     stopAccount();
     stopSubscriptions();
     resetState();
-    Object.assign(state, { authUser: user, igrejaId: null, conta: null, minhasIgrejas: [], invitesChecked: false, dono: false, plat: null });
+    Object.assign(state, { authUser: user, igrejaId: null, conta: null, minhasIgrejas: [], invitesChecked: false, convitesSemVerificar: null, verificacaoAdiada: false, dono: false, plat: null });
     if (!user) { renderLogin("login"); return; }
+    // Algumas contas Microsoft (de empresa) não informam e-mail; o app precisa dele
+    if (!user.email && !DEMO) { toast("Esta conta não informou um e-mail. Entre com outra forma de login.", "error", 9000); signOut(auth).catch(() => {}); return; }
+    ligarApplePendente(user);
     $("#app").innerHTML = `<div class="flex min-h-screen items-center justify-center">${loadingBlock()}</div>`;
-    if (state.pendingProfile) saveContaPerfil(user, state.pendingProfile).catch(() => {});
-    startAccount(user);
-    checkDono(user);
+    if (state.pendingProfile) { saveContaPerfil(user, state.pendingProfile).catch(() => {}); return entrarNaConta(user); }
+    // Entrou com Google ou Microsoft e ainda não aceitou os termos: pede antes de seguir
+    if (temSocial(user) && !DEMO) return exigirTermosSocial(user);
+    entrarNaConta(user);
   });
 }
 

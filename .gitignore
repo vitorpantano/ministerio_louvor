@@ -1,0 +1,2 @@
+# Chaves privadas (ex.: chave .p8 do "Entrar com a Apple"): nunca no repositório
+*.p8
