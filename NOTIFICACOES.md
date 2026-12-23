@@ -123,8 +123,8 @@ exigido pela Meta e pela LGPD.
 **Quem envia:** um número só, o do Escala Sim, para todos os ministérios. Esse chip
 **não pode ter WhatsApp instalado** (nem o comum, nem o Business).
 
-Enquanto o número não estiver pronto, a opção só aparece para o dono da plataforma
-(`WHATS_ABERTO = false` em `app.js`). Quando estiver tudo funcionando, troque para `true`.
+Desde a versão 2.2.0 a opção aparece para todos. Para esconder de novo, mostrando só ao dono da plataforma,
+use `WHATS_ABERTO = false` em `app.js`. Número oficial: +55 15 99854-4264.
 
 ### Passo a passo (uma vez só)
 

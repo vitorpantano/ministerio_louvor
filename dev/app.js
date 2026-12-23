@@ -1508,9 +1508,11 @@ const linkPrivacidade = (cls = "font-semibold text-brand-600 hover:underline dar
 // Ao publicar uma novidade: suba a versão aqui, acrescente no topo de
 // NOVIDADES e em CHANGELOG.md.
 // ---------------------------------------------------------------------
-const APP_VERSAO = "2.1.2";
+const APP_VERSAO = "2.2.0";
 const versaoTexto = () => `v${APP_VERSAO}${/\/dev\//.test(location.pathname) ? "-dev" : ""}`;
 const NOVIDADES = [
+  { v: "2.2.0", data: "2026-12-23", itens: [
+    "💬 Lembretes no WhatsApp: ative em Meu perfil e receba o lembrete da escala 2 dias antes, do número oficial do Escala Sim."] },
   { v: "2.1.2", data: "2026-12-22", itens: [
     "Em Ministérios, os seus ministérios aparecem primeiro, em “Meus ministérios”."] },
   { v: "2.1.1", data: "2026-12-22", itens: [
@@ -2137,7 +2139,7 @@ function updatePlanBanner() {
 // Chave de produção salva: cartão liberado para todos os Admins.
 const CARTAO_ABERTO = true;
 // Lembretes no WhatsApp (API oficial): só o dono vê até o número do Escala Sim estar pronto
-const WHATS_ABERTO = false;
+const WHATS_ABERTO = true;
 const whatsLiberado = () => WHATS_ABERTO || state.dono;
 const cartaoLiberado = () => CARTAO_ABERTO || state.dono;
 const FAIXAS_PAGAS = () => FAIXAS.filter((f) => f.preco);

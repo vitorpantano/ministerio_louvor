@@ -11,6 +11,12 @@ A versão aparece no app em **Meu perfil** (toque para ver as novidades) e na te
 Ao publicar, suba `APP_VERSAO` e acrescente a novidade no topo de `NOVIDADES` (em `dev/app.js`)
 e aqui. Na versão de teste a versão aparece com `-dev` (ex.: `v1.3.0-dev`).
 
+## [2.2.0] - 2026-12-23
+### Adicionado
+- Lembretes no WhatsApp liberados para todas as igrejas (`WHATS_ABERTO = true`): quem ativar em
+  Meu perfil recebe o lembrete 2 dias antes, do número oficial do Escala Sim (API oficial da Meta,
+  modelo `lembrete_escala`).
+
 ## [2.1.2] - 2026-12-22
 ### Alterado
 - Ministérios: seção "Meus ministérios" no topo (os que a pessoa participa ou lidera) e, abaixo,
