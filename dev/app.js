@@ -1512,7 +1512,8 @@ const APP_VERSAO = "2.3.0";
 const versaoTexto = () => `v${APP_VERSAO}${/\/dev\//.test(location.pathname) ? "-dev" : ""}`;
 const NOVIDADES = [
   { v: "2.3.0", data: "2026-12-28", itens: [
-    "✅ Confirmação opcional por ministério: em Configurar, o líder escolhe se cada pessoa precisa confirmar a escala ou se a confirmação é automática."] },
+    "✅ Confirmação opcional por ministério: em Configurar, o líder escolhe se cada pessoa precisa confirmar a escala ou se a confirmação é automática.",
+    "🎤 Louvor: em Escalas → Configurar, cadastre os cultos e horários; em Nova escala, um toque no culto preenche o título e o horário."] },
   { v: "2.2.0", data: "2026-12-23", itens: [
     "💬 Lembretes no WhatsApp: ative em Meu perfil e receba o lembrete da escala 2 dias antes, do número oficial do Escala Sim."] },
   { v: "2.1.2", data: "2026-12-22", itens: [
@@ -4072,7 +4073,8 @@ function openScheduleForm(existing = null, prefill = {}) {
         <section class="grid gap-4 sm:grid-cols-6">
           <div class="sm:col-span-6"><label class="${UI.label}">Título da escala *</label>
             <input name="title" list="titlesList" required class="${UI.input}" value="${esc(s.title)}" placeholder="Ex: Culto de Domingo - Noite">
-            <datalist id="titlesList">${SCHEDULE_TITLES.map((t) => `<option value="${esc(t)}">`).join("")}</datalist></div>
+            <datalist id="titlesList">${[...new Set([...louvorCultos(), ...SCHEDULE_TITLES])].map((t) => `<option value="${esc(t)}">`).join("")}</datalist>
+            ${louvorCultos().length ? `<div class="mt-2 flex flex-wrap gap-1.5">${louvorCultos().map((c) => `<button type="button" data-culto="${esc(c)}" class="${UI.chip} bg-slate-100 text-slate-700 hover:bg-brand-100 hover:text-brand-700 dark:bg-slate-800 dark:text-slate-200">${esc(c)}${cultoHora(LOUVOR_ID, c) ? ` · ${esc(cultoHora(LOUVOR_ID, c))}` : ""}</button>`).join("")}</div>` : ""}</div>
           <div class="sm:col-span-3"><label class="${UI.label}">Data *</label><input name="date" type="date" required class="${UI.input}" value="${esc(s.date)}"></div>
           <div class="sm:col-span-3"><label class="${UI.label}">Horário</label><input name="time" type="time" class="${UI.input}" value="${esc(s.time)}"></div>
           <div class="sm:col-span-6"><label class="${UI.label}">Observações gerais</label><textarea name="notes" rows="2" class="${UI.input}" placeholder="Passagem de som às 17h30 · Dress code: preto">${esc(s.notes || "")}</textarea></div>
@@ -4100,6 +4102,10 @@ function openScheduleForm(existing = null, prefill = {}) {
   const setlist = createSetlistEditor($("[data-setlist]", m.el), s.songs);
   form.date.addEventListener("change", () => picker.refresh());
   form.time.addEventListener("change", () => picker.refresh());
+  // Cultos pré-definidos do Louvor (Configurar): um toque preenche título e horário
+  const usarCulto = (c) => { const h = cultoHora(LOUVOR_ID, c); if (h) { form.time.value = h; picker.refresh(); } };
+  $$("[data-culto]", m.el).forEach((b) => b.addEventListener("click", () => { form.title.value = b.dataset.culto; usarCulto(b.dataset.culto); }));
+  form.title.addEventListener("change", () => { if (louvorCultos().includes(form.title.value.trim())) usarCulto(form.title.value.trim()); });
   $("[data-template]", m.el).addEventListener("click", () => { if (!form.roteiro.value.trim() || confirm("Substituir os comentários atuais pelo modelo?")) form.roteiro.value = ROTEIRO_TEMPLATE; });
   $("[data-cancel]", m.el).addEventListener("click", m.close);
   $("[data-save]", m.el).addEventListener("click", async (e) => {
@@ -5415,6 +5421,8 @@ const minVisiveis = () => ministerios().filter((m) => podeVerMin(m.id));
 const minEquipe = (mid) => activeUsers().filter((u) => participa(mid, u) || lideraMin(mid, u)).sort(byName);
 const minLideres = (mid) => activeUsers().filter((u) => lideraMin(mid, u)).sort(byName);
 const minCultos = (m) => (m?.cultos?.length ? m.cultos : CULTOS_PADRAO);
+// Cultos pré-definidos do Louvor (sem padrão: só os que o líder configurou)
+const louvorCultos = () => minById(LOUVOR_ID)?.cultos || [];
 const minAvisos = (m) => ({ ...MIN_AVISOS_PADRAO, ...(m?.avisos || {}) });
 const slugMin = (nome) => norm(nome).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "ministerio";
 
@@ -6291,39 +6299,27 @@ function openMinConfig(mid) {
   const confirmacaoHTML = `
         <p class="text-sm font-bold text-slate-900 dark:text-white">Confirmação da escala</p>
         ${chk("confirmacao", "✅ Pedir que cada pessoa confirme a escala", min.confirmacao !== false, "Ligado: quem é escalado confirma a presença no app. Desligado: a confirmação é automática, ao ser escalado.")}`;
-  if (min.tipo === "louvor") {
-    const ml = openModal({
-      title: `Configurar · ${min.nome}`,
-      body: `<form class="space-y-3" novalidate>${confirmacaoHTML}</form>`,
-      footer: `<button data-cancel class="${UI.secondary}">Cancelar</button><button data-save class="${UI.primary}">${icon("check", "h-4 w-4")} Salvar</button>`
-    });
-    $("[data-cancel]", ml.el).addEventListener("click", ml.close);
-    $("[data-save]", ml.el).addEventListener("click", async (ev) => {
-      try { await withBusy(ev.currentTarget, () => updateDoc(igDoc("ministerios", mid), { confirmacao: $("form", ml.el).confirmacao.checked, atualizadoEm: serverTimestamp() })); ml.close(); toast("Configuração salva!"); }
-      catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
-    });
-    return;
-  }
+  const louvor = min.tipo === "louvor";
   const m = openModal({
     title: `Configurar · ${min.nome}`,
     size: "lg",
     body: `
       <form class="space-y-4" novalidate>
         ${confirmacaoHTML}
-        <div><label class="${UI.label}">Cultos (separados por vírgula)</label><input name="cultos" value="${esc(minCultos(min).join(", "))}" class="${UI.input}"></div>
+        <div><label class="${UI.label}">Cultos (separados por vírgula${louvor ? ", opcional" : ""})</label><input name="cultos" value="${esc((louvor ? min.cultos || [] : minCultos(min)).join(", "))}" placeholder="${louvor ? "Ex.: Culto de Domingo - Manhã, Culto de Domingo - Noite, Quinta-feira" : ""}" class="${UI.input}">${louvor ? `<p class="mt-1 text-xs text-slate-500">Aparecem como atalhos em Nova escala: um toque preenche o título e o horário.</p>` : ""}</div>
         <div>
           <p class="${UI.label}">Horário de cada culto (opcional)</p>
           <p class="mb-2 text-xs text-slate-500">Com o horário, o app avisa quem já está escalado no Louvor ou em outro ministério no mesmo culto.</p>
           <div data-horas class="grid gap-2 sm:grid-cols-2"></div>
         </div>
-        <div><label class="${UI.label}">Funções na escala (separadas por vírgula, opcional)</label><input name="funcoes" value="${esc((min.funcoes || []).join(", "))}" placeholder="Ex.: Porta, Estacionamento" class="${UI.input}"></div>
+        ${louvor ? "" : `<div><label class="${UI.label}">Funções na escala (separadas por vírgula, opcional)</label><input name="funcoes" value="${esc((min.funcoes || []).join(", "))}" placeholder="Ex.: Porta, Estacionamento" class="${UI.input}"></div>
         <p class="text-sm font-bold text-slate-900 dark:text-white">Lembretes automáticos (todo dia às 9h)</p>
         <div class="grid gap-2 sm:grid-cols-3">
           ${chk("emailAtivo", "✉️ E-mail", av.emailAtivo)}
           ${chk("pushAtivo", "📱 Celular", av.pushAtivo, "Para quem ativou as notificações")}
           ${chk("whatsappAtivo", "💬 WhatsApp", av.whatsappAtivo, "Só 2 dias antes, para quem ativou")}
         </div>
-        <div><label class="${UI.label}">E-mail e celular: quantos dias antes</label><input name="dias" value="${esc((av.lembretesDias || []).join(", "))}" placeholder="7, 3" class="${UI.input}"></div>
+        <div><label class="${UI.label}">E-mail e celular: quantos dias antes</label><input name="dias" value="${esc((av.lembretesDias || []).join(", "))}" placeholder="7, 3" class="${UI.input}"></div>`}
       </form>`,
     footer: `<button data-cancel class="${UI.secondary}">Cancelar</button><button data-save class="${UI.primary}">${icon("check", "h-4 w-4")} Salvar</button>`
   });
@@ -6343,11 +6339,11 @@ function openMinConfig(mid) {
   $("[data-cancel]", m.el).addEventListener("click", m.close);
   $("[data-save]", m.el).addEventListener("click", async (ev) => {
     const cultos = lista(form.cultos.value, 20);
-    if (!cultos.length) return toast("Informe ao menos um culto.", "warning");
-    const dias = [...new Set(String(form.dias.value).split(/[,\s]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 30))].sort((a, b) => b - a);
+    if (!cultos.length && !louvor) return toast("Informe ao menos um culto.", "warning");
+    const dias = louvor ? [] : [...new Set(String(form.dias.value).split(/[,\s]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 30))].sort((a, b) => b - a);
     $$("[data-hora]", m.el).forEach((i) => { horas[i.dataset.hora] = i.value; });
     const cultoHoras = Object.fromEntries(cultos.filter((c) => /^\d{2}:\d{2}$/.test(horas[c] || "")).map((c) => [c, horas[c]]));
-    const data = {
+    const data = louvor ? { cultos, cultoHoras, confirmacao: form.confirmacao.checked, atualizadoEm: serverTimestamp() } : {
       cultos, cultoHoras, funcoes: lista(form.funcoes.value, 40), confirmacao: form.confirmacao.checked,
       avisos: { emailAtivo: form.emailAtivo.checked, pushAtivo: form.pushAtivo.checked, whatsappAtivo: form.whatsappAtivo.checked, lembretesDias: dias },
       atualizadoEm: serverTimestamp()
