@@ -689,6 +689,7 @@ service cloud.firestore {
           && d.get('cultos', []) is list && d.get('cultos', []).size() <= 20
           && d.get('funcoes', []) is list && d.get('funcoes', []).size() <= 40
           && d.get('avisos', {}) is map
+          && d.get('confirmacao', true) is bool
           && d.get('cultoHoras', {}) is map && d.get('cultoHoras', {}).size() <= 20
           && !('enviados' in d);
       }
@@ -724,7 +725,7 @@ service cloud.firestore {
         allow update: if canWrite() && validMinisterio(mid) && (
           isAdminIg()
           || (isLiderMin(mid) && request.resource.data.diff(resource.data).affectedKeys()
-                .hasOnly(['avisos', 'cultos', 'cultoHoras', 'funcoes', 'atualizadoEm']))
+                .hasOnly(['avisos', 'cultos', 'cultoHoras', 'funcoes', 'confirmacao', 'atualizadoEm']))
         );
         allow delete: if isAdminIg() && canWrite() && mid != 'louvor';
 

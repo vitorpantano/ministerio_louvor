@@ -11,6 +11,15 @@ A versão aparece no app em **Meu perfil** (toque para ver as novidades) e na te
 Ao publicar, suba `APP_VERSAO` e acrescente a novidade no topo de `NOVIDADES` (em `dev/app.js`)
 e aqui. Na versão de teste a versão aparece com `-dev` (ex.: `v1.3.0-dev`).
 
+## [2.3.0] - 2026-12-28
+### Adicionado
+- Confirmação da escala opcional por ministério (`ministerios/{id}.confirmacao`, padrão ligado). Em
+  **Configurar** (no Louvor, em Escalas → Configurar), o líder escolhe: ligado, cada pessoa confirma
+  a presença; desligado, quem é escalado já fica confirmado (sem botão Confirmar/Desfazer e sem
+  "⏳ aguardando"). Vale também para escalas já criadas.
+- Lembretes (e-mail, celular) deixam de pedir confirmação nos ministérios com a confirmação desligada.
+- Regras do Firestore: líder do ministério pode alterar o campo `confirmacao`.
+
 ## [2.2.0] - 2026-12-23
 ### Adicionado
 - Lembretes no WhatsApp liberados para todas as igrejas (`WHATS_ABERTO = true`): quem ativar em

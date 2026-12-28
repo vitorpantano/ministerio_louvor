@@ -659,7 +659,7 @@ const isMine = (s) => (s.participantIds || []).includes(myId());
 // ---------------------------------------------------------------------
 const scheduleUids = (s) => [...new Set((s.participants || []).map((p) => p.uid))];
 // Quem criou a escala está sempre confirmado (vale também para escalas antigas).
-const isConfirmed = (s, uid) => uid === s.createdBy || !!(s.confirmations && s.confirmations[uid]);
+const isConfirmed = (s, uid) => !exigeConfirmacao(LOUVOR_ID) || uid === s.createdBy || !!(s.confirmations && s.confirmations[uid]);
 const needsConfirmation = (s) => s.date >= todayISO();
 const pendingUids = (s) => needsConfirmation(s) ? scheduleUids(s).filter((u) => !isConfirmed(s, u)) : [];
 const iNeedToConfirm = (s) => isMine(s) && needsConfirmation(s) && !isConfirmed(s, myId());
@@ -693,8 +693,8 @@ function myConfirmBannerHTML(s) {
     return `
       <div class="mt-4 flex flex-wrap items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200" data-no-print>
         <span class="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-emerald-500 text-white">${icon("check", "h-4 w-4")}</span>
-        <p class="min-w-0 flex-1"><b>Presença confirmada.</b> ${s.createdBy === myId() ? "Você criou a escala, então a confirmação foi automática." : "Obrigado! Quem criou a escala já foi avisado."}</p>
-        ${s.createdBy === myId() ? "" : `<button data-action="confirm-schedule" data-id="${s.id}" data-undo="1" class="text-xs font-semibold text-emerald-700 underline-offset-2 hover:underline dark:text-emerald-300">Desfazer</button>`}
+        <p class="min-w-0 flex-1"><b>Presença confirmada.</b> ${!exigeConfirmacao(LOUVOR_ID) ? "Neste ministério a confirmação é automática." : s.createdBy === myId() ? "Você criou a escala, então a confirmação foi automática." : "Obrigado! Quem criou a escala já foi avisado."}</p>
+        ${s.createdBy === myId() || !exigeConfirmacao(LOUVOR_ID) ? "" : `<button data-action="confirm-schedule" data-id="${s.id}" data-undo="1" class="text-xs font-semibold text-emerald-700 underline-offset-2 hover:underline dark:text-emerald-300">Desfazer</button>`}
       </div>`;
   }
   return `
@@ -1508,9 +1508,11 @@ const linkPrivacidade = (cls = "font-semibold text-brand-600 hover:underline dar
 // Ao publicar uma novidade: suba a versão aqui, acrescente no topo de
 // NOVIDADES e em CHANGELOG.md.
 // ---------------------------------------------------------------------
-const APP_VERSAO = "2.2.0";
+const APP_VERSAO = "2.3.0";
 const versaoTexto = () => `v${APP_VERSAO}${/\/dev\//.test(location.pathname) ? "-dev" : ""}`;
 const NOVIDADES = [
+  { v: "2.3.0", data: "2026-12-28", itens: [
+    "✅ Confirmação opcional por ministério: em Configurar, o líder escolhe se cada pessoa precisa confirmar a escala ou se a confirmação é automática."] },
   { v: "2.2.0", data: "2026-12-23", itens: [
     "💬 Lembretes no WhatsApp: ative em Meu perfil e receba o lembrete da escala 2 dias antes, do número oficial do Escala Sim."] },
   { v: "2.1.2", data: "2026-12-22", itens: [
@@ -3367,7 +3369,7 @@ routes.escalas = {
   render(el) {
     const f = state.filters.escalas;
     el.innerHTML = `
-      ${pageHeader("Escalas", "Cultos, ensaios e eventos do louvor", can.createSchedule() ? `<button data-action="new-schedule" class="${UI.primary}">${icon("plus", "h-4 w-4")} Nova escala</button>` : "")}
+      ${pageHeader("Escalas", "Cultos, ensaios e eventos do louvor", `${isLiderMin(LOUVOR_ID) ? `<button data-action="min-config" data-mid="${LOUVOR_ID}" class="${UI.secondary}">${icon("edit", "h-4 w-4")} Configurar</button>` : ""}${can.createSchedule() ? `<button data-action="new-schedule" class="${UI.primary}">${icon("plus", "h-4 w-4")} Nova escala</button>` : ""}`)}
       <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between" data-no-print>
         <div class="no-scrollbar flex gap-2 overflow-x-auto" data-scope>
           <button data-v="all" class="${UI.pill(f.scope === "all")}">Todas as escalas</button>
@@ -5390,6 +5392,8 @@ const meusMin = (p = state.profile) => (Array.isArray(p?.ministerios) ? p.minist
 const participa = (mid, p = state.profile) => meusMin(p).includes(mid);
 const lideraMin = (mid, p = state.profile) => (p?.lidera || []).includes(mid);
 const isLiderMin = (mid) => isAdmin() || lideraMin(mid);
+// Configuração do ministério: pedir confirmação da escala (padrão: sim). Desligada, quem é escalado já fica confirmado.
+function exigeConfirmacao(mid) { return minById(mid)?.confirmacao !== false; }
 // Ministérios cujos membros a pessoa pode ver (Admin vê todos)
 const minsVisiveis = () => ministerios().filter((m) => isAdmin() || participa(m.id) || lideraMin(m.id));
 const membroVisivel = (u) => isAdmin() || u.id === myId() || minsVisiveis().some((m) => participa(m.id, u) || lideraMin(m.id, u));
@@ -5421,7 +5425,7 @@ const escalasMin = (mid) => [...(state.minEscalas[mid] || [])].sort((a, b) => es
 const escalasMinOn = (mid, iso) => escalasMin(mid).filter((e) => e.date === iso);
 const escalasMinProximas = (mid) => escalasMin(mid).filter((e) => e.date >= todayISO());
 const naEscala = (e, uid = myId()) => (e.pessoaIds || []).includes(uid);
-const confirmou = (e, uid = myId()) => !!(e.confirmacoes || {})[uid];
+const confirmou = (e, uid = myId()) => !exigeConfirmacao(e._mid) || !!(e.confirmacoes || {})[uid];
 function escStatus(e) {
   const ids = e.pessoaIds || [];
   if (!ids.length) return "vago";
@@ -5662,7 +5666,7 @@ function minRowHTML(e, { showMin = false } = {}) {
         ${unav && leader ? `<p class="mt-1"><span class="${UI.chip} bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">⚠ alguém marcou indisponível</span></p>` : ""}
       </div>
       <div class="flex shrink-0 flex-col items-end gap-1">
-        ${mine && e.date >= todayISO() ? `<button data-action="min-confirm" data-mid="${e._mid}" data-id="${e.id}" class="rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${confirmou(e) ? "bg-slate-200 text-slate-600 hover:bg-slate-300 dark:bg-slate-700 dark:text-slate-200" : "bg-emerald-600 text-white hover:bg-emerald-700"}">${confirmou(e) ? "Desfazer" : "Confirmar"}</button>` : ""}
+        ${mine && e.date >= todayISO() && exigeConfirmacao(e._mid) ? `<button data-action="min-confirm" data-mid="${e._mid}" data-id="${e.id}" class="rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${confirmou(e) ? "bg-slate-200 text-slate-600 hover:bg-slate-300 dark:bg-slate-700 dark:text-slate-200" : "bg-emerald-600 text-white hover:bg-emerald-700"}">${confirmou(e) ? "Desfazer" : "Confirmar"}</button>` : ""}
         ${leader ? `<div class="flex">
           ${(e.pessoas || []).length ? `<button data-action="min-aviso" data-mid="${e._mid}" data-id="${e.id}" class="${UI.iconBtn} h-8 w-8" title="Avisar pelo WhatsApp" aria-label="Avisar">${icon("bell", "h-4 w-4")}</button>` : ""}
           <button data-action="min-edit" data-mid="${e._mid}" data-id="${e.id}" class="${UI.iconBtn} h-8 w-8" title="Editar" aria-label="Editar">${icon("edit", "h-4 w-4")}</button>
@@ -6219,7 +6223,7 @@ function openMinForm(mid, existing = null, prefill = {}) {
 
 async function minToggleConfirm(mid, id, btn) {
   const e = escalaMin(mid, id);
-  if (!e || !naEscala(e)) return;
+  if (!e || !naEscala(e) || !exigeConfirmacao(mid)) return;
   const undo = confirmou(e);
   try {
     await withBusy(btn, () => updateDoc(igDoc("ministerios", mid, "escalas", id), { [`confirmacoes.${myId()}`]: undo ? deleteField() : serverTimestamp() }));
@@ -6235,7 +6239,7 @@ function minTextoEscala(e, nome) {
     `📅 ${capitalize(fmtLong(e.date))} · ${e.culto || ""}${e.titulo ? " · " + e.titulo : ""}`,
     minha?.funcao ? `🎯 Sua função: ${minha.funcao}` : "",
     e.obs ? `📝 ${e.obs}` : "", "",
-    `Confirme sua presença no app: ${new URL("./", location.href).href}#/ministerio/${e._mid}`].filter((l, i, a) => l !== "" || a[i - 1] !== "").join("\n");
+    `${exigeConfirmacao(e._mid) ? "Confirme sua presença" : "Veja a escala"} no app: ${new URL("./", location.href).href}#/ministerio/${e._mid}`].filter((l, i, a) => l !== "" || a[i - 1] !== "").join("\n");
 }
 
 // Aviso manual: abre o WhatsApp de cada pessoa com a mensagem pronta
@@ -6270,7 +6274,7 @@ function minResumoGrupo(mid) {
     return `${S.emoji} *${capitalize(fmtDate(e.date, { weekday: "short", day: "2-digit", month: "2-digit" }))}* · ${e.culto || ""}${e.titulo ? " · " + e.titulo : ""}\n    ${ps || "❌ ninguém escalado"}`;
   });
   if (!linhas.length) return toast("Nenhuma escala nos próximos 30 dias.", "info");
-  const texto = `${m.emoji || "⛪"} *Escala ${m.nome} · próximos 30 dias*\n\n${linhas.join("\n")}\n\n✅ confirmado  ⏳ aguardando\nConfirme no app: ${new URL("./", location.href).href}#/ministerio/${mid}`;
+  const texto = `${m.emoji || "⛪"} *Escala ${m.nome} · próximos 30 dias*\n\n${linhas.join("\n")}\n\n${exigeConfirmacao(mid) ? `✅ confirmado  ⏳ aguardando\nConfirme no app` : "Veja no app"}: ${new URL("./", location.href).href}#/ministerio/${mid}`;
   window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`, "_blank", "noopener");
 }
 
@@ -6284,11 +6288,28 @@ function openMinConfig(mid) {
       <input type="checkbox" name="${name}" ${on ? "checked" : ""} class="mt-0.5 h-4 w-4 accent-brand-600">
       <span><span class="block text-sm font-semibold">${label}</span>${help ? `<span class="block text-xs text-slate-500">${help}</span>` : ""}</span>
     </label>`;
+  const confirmacaoHTML = `
+        <p class="text-sm font-bold text-slate-900 dark:text-white">Confirmação da escala</p>
+        ${chk("confirmacao", "✅ Pedir que cada pessoa confirme a escala", min.confirmacao !== false, "Ligado: quem é escalado confirma a presença no app. Desligado: a confirmação é automática, ao ser escalado.")}`;
+  if (min.tipo === "louvor") {
+    const ml = openModal({
+      title: `Configurar · ${min.nome}`,
+      body: `<form class="space-y-3" novalidate>${confirmacaoHTML}</form>`,
+      footer: `<button data-cancel class="${UI.secondary}">Cancelar</button><button data-save class="${UI.primary}">${icon("check", "h-4 w-4")} Salvar</button>`
+    });
+    $("[data-cancel]", ml.el).addEventListener("click", ml.close);
+    $("[data-save]", ml.el).addEventListener("click", async (ev) => {
+      try { await withBusy(ev.currentTarget, () => updateDoc(igDoc("ministerios", mid), { confirmacao: $("form", ml.el).confirmacao.checked, atualizadoEm: serverTimestamp() })); ml.close(); toast("Configuração salva!"); }
+      catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
+    });
+    return;
+  }
   const m = openModal({
     title: `Configurar · ${min.nome}`,
     size: "lg",
     body: `
       <form class="space-y-4" novalidate>
+        ${confirmacaoHTML}
         <div><label class="${UI.label}">Cultos (separados por vírgula)</label><input name="cultos" value="${esc(minCultos(min).join(", "))}" class="${UI.input}"></div>
         <div>
           <p class="${UI.label}">Horário de cada culto (opcional)</p>
@@ -6327,7 +6348,7 @@ function openMinConfig(mid) {
     $$("[data-hora]", m.el).forEach((i) => { horas[i.dataset.hora] = i.value; });
     const cultoHoras = Object.fromEntries(cultos.filter((c) => /^\d{2}:\d{2}$/.test(horas[c] || "")).map((c) => [c, horas[c]]));
     const data = {
-      cultos, cultoHoras, funcoes: lista(form.funcoes.value, 40),
+      cultos, cultoHoras, funcoes: lista(form.funcoes.value, 40), confirmacao: form.confirmacao.checked,
       avisos: { emailAtivo: form.emailAtivo.checked, pushAtivo: form.pushAtivo.checked, whatsappAtivo: form.whatsappAtivo.checked, lembretesDias: dias },
       atualizadoEm: serverTimestamp()
     };

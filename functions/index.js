@@ -356,6 +356,8 @@ async function lembretesDe(ig, today, ministerio = "") {
   let emails = 0, falhasEmail = 0, whats = 0, falhasWhats = 0;
 
   const snap = await db.collection(`${base(ig)}schedules`).where("date", "in", [...byDate.keys()]).get();
+  // Confirmação desligada no Louvor (ministerios/louvor.confirmacao = false): todos já estão confirmados
+  const exige = snap.empty || (await db.doc(`${base(ig)}ministerios/louvor`).get()).get("confirmacao") !== false;
   let total = 0;
   for (const d of snap.docs) {
     const s = d.data();
@@ -385,7 +387,7 @@ async function lembretesDe(ig, today, ministerio = "") {
 
     const result = await sendToUsers(s.participantIds || [], (uid) => {
       const fns = fnsOf(uid);
-      const pending = uid !== s.createdBy && !(s.confirmations && s.confirmations[uid]);
+      const pending = exige && uid !== s.createdBy && !(s.confirmations && s.confirmations[uid]);
       return {
         title: days === 1 ? `⏰ Sua escala é amanhã!` : `📅 Lembrete: escala ${when}`,
         body: `${cut(s.title || "Escala", 60)} · ${fmtDay(s.date)}${hour}${fns.length ? ` · Você: ${fns.join(", ")}` : ""}${pending ? " · ⏳ Toque para confirmar sua presença" : ""}`,
@@ -401,7 +403,7 @@ async function lembretesDe(ig, today, ministerio = "") {
     if (!comEmail && !DRY_RUN) continue;
     for (const p of await destinatariosEmail(s.participantIds, ig)) {
       const fns = fnsOf(p.uid);
-      const pendente = p.uid !== s.createdBy && !(s.confirmations && s.confirmations[p.uid]);
+      const pendente = exige && p.uid !== s.createdBy && !(s.confirmations && s.confirmations[p.uid]);
       const assunto = `${days === 1 ? "⏰ Amanhã" : `📅 Em ${days} dias`}: ${cut(s.title || "Escala", 60)} — ${fmtDay(s.date)}${hour}`;
       const texto = textoLembreteEscala({ s, sid: d.id, ig, days, nome: p.name, fns, pendente, ministerio });
       if (DRY_RUN) { logger.info("[DRY_RUN] e-mail", { para: p.email, assunto, texto }); emails++; continue; }
@@ -699,7 +701,7 @@ async function lembretesMinisteriosDe(ig, { simular = false, igrejaNome = "", ho
         const rotulo = `${m.nome} ${e.date} ${e.culto || ""} — ${u?.name || uid} (${n === undefined ? "" : `lembrete ${n}d, `}faltam ${faltam})`;
         if (!u || u.active === false || (u.status || "approved") !== "approved") { say(`⚠️ ${rotulo}: cadastro inativo ou excluído`); continue; }
         const funcao = ((e.pessoas || []).find((p) => p.uid === uid) || {}).funcao || "";
-        const pendente = !(e.confirmacoes || {})[uid];
+        const pendente = m.confirmacao !== false && !(e.confirmacoes || {})[uid];
         const enviado = (campo) => !!((e.enviados || {})[campo] || {})[uid];
         const canais = [
           { ativo: av.emailAtivo !== false && n !== undefined, campo: `email${n}d`, nome: "✉️ E-mail",
