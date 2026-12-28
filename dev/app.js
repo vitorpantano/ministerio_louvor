@@ -1514,7 +1514,7 @@ const NOVIDADES = [
   { v: "2.3.0", data: "2026-12-28", itens: [
     "✅ Confirmação opcional por ministério: em Configurar, o líder escolhe se cada pessoa precisa confirmar a escala ou se a confirmação é automática.",
     "🎤 Louvor: em Escalas → Configurar, cadastre os cultos e horários; em Nova escala, escolha o culto na lista e o título e o horário são preenchidos.",
-    "📊 Ao escalar no Louvor, cada pessoa mostra quantas vezes já está escalada no mês (somando todas as funções)."] },
+    "📊 Ao escalar (no Louvor e nos outros ministérios), cada pessoa mostra quantas vezes já está escalada no mês naquele ministério (somando todas as funções)."] },
   { v: "2.2.0", data: "2026-12-23", itens: [
     "💬 Lembretes no WhatsApp: ative em Meu perfil e receba o lembrete da escala 2 dias antes, do número oficial do Escala Sim."] },
   { v: "2.1.2", data: "2026-12-22", itens: [
@@ -3728,21 +3728,28 @@ routes.escala = {
 // ---------------------------------------------------------------------
 // Quantas vezes a pessoa já está escalada no Louvor no mês da data (sem contar a escala em edição).
 // Cada função conta: escalada como Vocal e Violão no mesmo culto = 2.
-function vezesNoMes(uid, date, exceptId) {
+// Nos outros ministérios (mid), conta as escalas daquele ministério no mês.
+function vezesNoMes(uid, date, exceptId, mid = LOUVOR_ID) {
   const ym = String(date || "").slice(0, 7), porFn = {};
   let total = 0;
   if (!ym) return { total, porFn };
-  for (const s of state.schedules || []) {
+  const louvor = mid === LOUVOR_ID;
+  for (const s of louvor ? state.schedules || [] : escalasMin(mid)) {
     if (s.id === exceptId || String(s.date || "").slice(0, 7) !== ym) continue;
-    for (const p of s.participants || []) if (p.uid === uid) { total++; porFn[p.function] = (porFn[p.function] || 0) + 1; }
+    for (const p of (louvor ? s.participants : s.pessoas) || []) {
+      if (p.uid !== uid) continue;
+      const f = (louvor ? p.function : p.funcao) || "";
+      total++; if (f) porFn[f] = (porFn[f] || 0) + 1;
+    }
   }
   return { total, porFn };
 }
+const vezesCls = (total) => total >= 4 ? "bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300"
+  : total === 3 ? "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
+  : "bg-slate-100 text-slate-500 dark:bg-slate-700 dark:text-slate-300";
 function vezesChip({ total, porFn }, date) {
   const mes = date ? fmtDate(date, { month: "long" }) : "no mês";
-  const cls = total >= 4 ? "bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300"
-    : total === 3 ? "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
-    : "bg-slate-100 text-slate-500 dark:bg-slate-700 dark:text-slate-300";
+  const cls = vezesCls(total);
   const det = Object.entries(porFn).map(([f, n]) => `${f}: ${n}`).join(" · ");
   return `<span class="shrink-0 rounded-full px-1.5 text-[10.5px] font-bold leading-[18px] ${cls}" title="Já escalado(a) ${total}× em ${esc(mes)}${det ? ` (${esc(det)})` : ""}">${total}× no mês</span>`;
 }
@@ -6136,7 +6143,7 @@ function roundSelect(sel) {
       <button type="button" role="option" data-i="${i}" ${o.disabled ? "disabled" : ""} aria-selected="${i === sel.selectedIndex}"
         class="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm outline-none transition hover:bg-brand-50 focus-visible:bg-brand-50 disabled:opacity-40 dark:hover:bg-brand-500/10 dark:focus-visible:bg-brand-500/10
           ${i === sel.selectedIndex ? "font-semibold text-brand-700 dark:text-brand-200" : o.value === "" ? "text-slate-400" : "text-slate-700 dark:text-slate-200"}">
-        <span class="min-w-0 flex-1 truncate">${esc(o.text)}</span>${i === sel.selectedIndex && o.value !== "" ? icon("check", "h-4 w-4 shrink-0") : ""}
+        <span class="min-w-0 flex-1 truncate">${esc(o.text)}</span>${o.dataset.vezes !== undefined ? `<span class="shrink-0 rounded-full px-1.5 text-[10.5px] font-bold leading-[18px] ${vezesCls(Number(o.dataset.vezes))}" title="${esc(o.dataset.vezesTitle || "")}">${esc(o.dataset.vezes)}× no mês</span>` : ""}${i === sel.selectedIndex && o.value !== "" ? icon("check", "h-4 w-4 shrink-0") : ""}
       </button>`).join("");
     panel.addEventListener("click", (ev) => { const b = ev.target.closest("[data-i]"); if (b && !b.disabled) escolher(Number(b.dataset.i)); });
     panel.addEventListener("keydown", (ev) => {
@@ -6219,7 +6226,9 @@ function openMinForm(mid, existing = null, prefill = {}) {
     $("[data-add-person]", m.el).innerHTML = `<option value="">+ Adicionar pessoa…</option>${team.filter((u) => !used.has(u.id)).map((u) => {
       const oc = ocupacoesDe(u.id, date, refAtual());
       const flag = unavailabilityFor(u.id, date) ? " (indisponível)" : oc.some((x) => x.conflito) ? " (conflito de horário)" : oc.length ? " (já escalado neste dia)" : "";
-      return `<option value="${u.id}">${esc(u.name)}${flag}</option>`;
+      const nm = vezesNoMes(u.id, date, existing?.id, mid);
+      const det = Object.entries(nm.porFn).map(([f, n]) => `${f}: ${n}`).join(" · ");
+      return `<option value="${u.id}" data-vezes="${nm.total}" data-vezes-title="${esc(`Já escalado(a) ${nm.total}× em ${date ? fmtDate(date, { month: "long" }) : "neste mês"} neste ministério${det ? ` (${det})` : ""}`)}">${esc(u.name)}${flag}</option>`;
     }).join("")}`;
     $$("[data-rm]", m.el).forEach((b) => b.addEventListener("click", () => { pessoas.splice(Number(b.dataset.rm), 1); draw(); }));
     $$("[data-fn]", m.el).forEach((s) => { s.addEventListener("change", () => { pessoas[Number(s.dataset.fn)].funcao = s.value; }); roundSelect(s); });

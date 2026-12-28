@@ -24,6 +24,8 @@ e aqui. Na versão de teste a versão aparece com `-dev` (ex.: `v1.3.0-dev`).
 - Louvor: na escolha dos participantes, cada pessoa mostra "N× no mês": quantas vezes já está
   escalada no mês da escala, somando todas as funções (sem contar a escala que está sendo editada).
   Cinza até 2, amarelo com 3, vermelho com 4 ou mais; ao passar o mouse, o total por função.
+- Outros ministérios: o mesmo "N× no mês" na lista **+ Adicionar pessoa…** da escala, contando as
+  escalas daquele ministério no mês.
 - Regras do Firestore: líder do ministério pode alterar o campo `confirmacao`.
 
 ## [2.2.0] - 2026-12-23
