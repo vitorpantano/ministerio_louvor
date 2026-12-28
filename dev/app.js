@@ -1513,7 +1513,8 @@ const versaoTexto = () => `v${APP_VERSAO}${/\/dev\//.test(location.pathname) ? "
 const NOVIDADES = [
   { v: "2.3.0", data: "2026-12-28", itens: [
     "✅ Confirmação opcional por ministério: em Configurar, o líder escolhe se cada pessoa precisa confirmar a escala ou se a confirmação é automática.",
-    "🎤 Louvor: em Escalas → Configurar, cadastre os cultos e horários; em Nova escala, escolha o culto na lista e o título e o horário são preenchidos."] },
+    "🎤 Louvor: em Escalas → Configurar, cadastre os cultos e horários; em Nova escala, escolha o culto na lista e o título e o horário são preenchidos.",
+    "📊 Ao escalar no Louvor, cada pessoa mostra quantas vezes já está escalada no mês (somando todas as funções)."] },
   { v: "2.2.0", data: "2026-12-23", itens: [
     "💬 Lembretes no WhatsApp: ative em Meu perfil e receba o lembrete da escala 2 dias antes, do número oficial do Escala Sim."] },
   { v: "2.1.2", data: "2026-12-22", itens: [
@@ -3725,6 +3726,27 @@ routes.escala = {
 // ---------------------------------------------------------------------
 // Componente: Seletor de participantes (agrupado por função)
 // ---------------------------------------------------------------------
+// Quantas vezes a pessoa já está escalada no Louvor no mês da data (sem contar a escala em edição).
+// Cada função conta: escalada como Vocal e Violão no mesmo culto = 2.
+function vezesNoMes(uid, date, exceptId) {
+  const ym = String(date || "").slice(0, 7), porFn = {};
+  let total = 0;
+  if (!ym) return { total, porFn };
+  for (const s of state.schedules || []) {
+    if (s.id === exceptId || String(s.date || "").slice(0, 7) !== ym) continue;
+    for (const p of s.participants || []) if (p.uid === uid) { total++; porFn[p.function] = (porFn[p.function] || 0) + 1; }
+  }
+  return { total, porFn };
+}
+function vezesChip({ total, porFn }, date) {
+  const mes = date ? fmtDate(date, { month: "long" }) : "no mês";
+  const cls = total >= 4 ? "bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300"
+    : total === 3 ? "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
+    : "bg-slate-100 text-slate-500 dark:bg-slate-700 dark:text-slate-300";
+  const det = Object.entries(porFn).map(([f, n]) => `${f}: ${n}`).join(" · ");
+  return `<span class="shrink-0 rounded-full px-1.5 text-[10.5px] font-bold leading-[18px] ${cls}" title="Já escalado(a) ${total}× em ${esc(mes)}${det ? ` (${esc(det)})` : ""}">${total}× no mês</span>`;
+}
+
 function createParticipantPicker(host, initial, getDate, getRef = () => ({})) {
   const sel = new Map(); // key "uid|fn" -> {uid,name,function}
   for (const p of initial || []) sel.set(`${p.uid}|${p.function}`, { ...p });
@@ -3738,13 +3760,14 @@ function createParticipantPicker(host, initial, getDate, getRef = () => ({})) {
     const other = [...sel.values()].filter((p) => p.uid === u.id && p.function !== fn).map((p) => p.function);
     const oc = ocupacoesDe(u.id, date, { mid: LOUVOR_ID, ...getRef() });
     const choque = oc.filter((x) => x.conflito), dia = oc.filter((x) => !x.conflito);
+    const nm = vezesNoMes(u.id, date, getRef().id);
     return `
       <li role="option">
         <button type="button" data-pick-uid="${esc(u.id)}" data-search="${esc((u.name || "").toLowerCase())}"
           class="group flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left outline-none transition hover:bg-brand-50 focus-visible:bg-brand-50 dark:hover:bg-brand-500/10 dark:focus-visible:bg-brand-500/10">
           ${avatar(u, "h-8 w-8 text-[10px] !ring-0")}
           <span class="min-w-0 flex-1">
-            <span class="block truncate text-sm font-semibold text-slate-800 group-hover:text-brand-700 dark:text-slate-100 dark:group-hover:text-brand-200">${esc(u.name)}</span>
+            <span class="flex items-center gap-1.5"><span class="truncate text-sm font-semibold text-slate-800 group-hover:text-brand-700 dark:text-slate-100 dark:group-hover:text-brand-200">${esc(u.name)}</span>${vezesChip(nm, date)}</span>
             ${un || other.length || oc.length ? `<span class="mt-0.5 flex flex-wrap gap-1">
               ${un ? `<span class="rounded-full bg-rose-100 px-1.5 text-[10.5px] font-bold leading-[18px] text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">⚠ Indisponível${un.reason ? `: ${esc(un.reason)}` : ""}</span>` : ""}
               ${other.length ? `<span class="rounded-full bg-slate-100 px-1.5 text-[10.5px] font-semibold leading-[18px] text-slate-600 dark:bg-slate-700 dark:text-slate-300">Já está como ${esc(other.join(", "))}</span>` : ""}
