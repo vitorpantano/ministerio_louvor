@@ -19,8 +19,8 @@ e aqui. Na versão de teste a versão aparece com `-dev` (ex.: `v1.3.0-dev`).
   "⏳ aguardando"). Vale também para escalas já criadas.
 - Lembretes (e-mail, celular) deixam de pedir confirmação nos ministérios com a confirmação desligada.
 - Louvor: cultos e horários pré-definidos em Escalas → Configurar (`ministerios/louvor.cultos` e
-  `cultoHoras`). Em Nova escala viram atalhos que preenchem o título e o horário (e entram nas
-  sugestões do título); escolher um culto pelo título também preenche o horário.
+  `cultoHoras`). Em Nova escala aparece o campo **Culto** (lista suspensa com os cultos cadastrados
+  e "Outro"): escolher o culto preenche o título e o horário, e o título continua editável.
 - Regras do Firestore: líder do ministério pode alterar o campo `confirmacao`.
 
 ## [2.2.0] - 2026-12-23

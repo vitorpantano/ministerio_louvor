@@ -1513,7 +1513,7 @@ const versaoTexto = () => `v${APP_VERSAO}${/\/dev\//.test(location.pathname) ? "
 const NOVIDADES = [
   { v: "2.3.0", data: "2026-12-28", itens: [
     "✅ Confirmação opcional por ministério: em Configurar, o líder escolhe se cada pessoa precisa confirmar a escala ou se a confirmação é automática.",
-    "🎤 Louvor: em Escalas → Configurar, cadastre os cultos e horários; em Nova escala, um toque no culto preenche o título e o horário."] },
+    "🎤 Louvor: em Escalas → Configurar, cadastre os cultos e horários; em Nova escala, escolha o culto na lista e o título e o horário são preenchidos."] },
   { v: "2.2.0", data: "2026-12-23", itens: [
     "💬 Lembretes no WhatsApp: ative em Meu perfil e receba o lembrete da escala 2 dias antes, do número oficial do Escala Sim."] },
   { v: "2.1.2", data: "2026-12-22", itens: [
@@ -4071,12 +4071,19 @@ function openScheduleForm(existing = null, prefill = {}) {
     body: `
       <form id="schedForm" class="space-y-6" novalidate>
         <section class="grid gap-4 sm:grid-cols-6">
+          ${louvorCultos().length ? `
+          <div class="sm:col-span-2"><label class="${UI.label}">Data *</label><input name="date" type="date" required class="${UI.input}" value="${esc(s.date)}"></div>
+          <div class="sm:col-span-2"><label class="${UI.label}">Culto</label><select name="culto" class="${UI.input}">${[...louvorCultos().map((c) => [c, c]), ["", "Outro (escrever o título)"]].map(([v, t]) => `<option value="${esc(v)}" ${v === (louvorCultos().includes(s.title) ? s.title : existing ? "" : louvorCultos()[0]) ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></div>
+          <div class="sm:col-span-2"><label class="${UI.label}">Horário</label><input name="time" type="time" class="${UI.input}" value="${esc(s.time)}"></div>
           <div class="sm:col-span-6"><label class="${UI.label}">Título da escala *</label>
             <input name="title" list="titlesList" required class="${UI.input}" value="${esc(s.title)}" placeholder="Ex: Culto de Domingo - Noite">
             <datalist id="titlesList">${[...new Set([...louvorCultos(), ...SCHEDULE_TITLES])].map((t) => `<option value="${esc(t)}">`).join("")}</datalist>
-            ${louvorCultos().length ? `<div class="mt-2 flex flex-wrap gap-1.5">${louvorCultos().map((c) => `<button type="button" data-culto="${esc(c)}" class="${UI.chip} bg-slate-100 text-slate-700 hover:bg-brand-100 hover:text-brand-700 dark:bg-slate-800 dark:text-slate-200">${esc(c)}${cultoHora(LOUVOR_ID, c) ? ` · ${esc(cultoHora(LOUVOR_ID, c))}` : ""}</button>`).join("")}</div>` : ""}</div>
+            <p class="mt-1 text-xs text-slate-500">Escolher o culto preenche o título e o horário; você pode ajustar o título (ex.: “… · Santa Ceia”).</p></div>` : `
+          <div class="sm:col-span-6"><label class="${UI.label}">Título da escala *</label>
+            <input name="title" list="titlesList" required class="${UI.input}" value="${esc(s.title)}" placeholder="Ex: Culto de Domingo - Noite">
+            <datalist id="titlesList">${SCHEDULE_TITLES.map((t) => `<option value="${esc(t)}">`).join("")}</datalist></div>
           <div class="sm:col-span-3"><label class="${UI.label}">Data *</label><input name="date" type="date" required class="${UI.input}" value="${esc(s.date)}"></div>
-          <div class="sm:col-span-3"><label class="${UI.label}">Horário</label><input name="time" type="time" class="${UI.input}" value="${esc(s.time)}"></div>
+          <div class="sm:col-span-3"><label class="${UI.label}">Horário</label><input name="time" type="time" class="${UI.input}" value="${esc(s.time)}"></div>`}
           <div class="sm:col-span-6"><label class="${UI.label}">Observações gerais</label><textarea name="notes" rows="2" class="${UI.input}" placeholder="Passagem de som às 17h30 · Dress code: preto">${esc(s.notes || "")}</textarea></div>
         </section>
         <section>
@@ -4104,8 +4111,11 @@ function openScheduleForm(existing = null, prefill = {}) {
   form.time.addEventListener("change", () => picker.refresh());
   // Cultos pré-definidos do Louvor (Configurar): um toque preenche título e horário
   const usarCulto = (c) => { const h = cultoHora(LOUVOR_ID, c); if (h) { form.time.value = h; picker.refresh(); } };
-  $$("[data-culto]", m.el).forEach((b) => b.addEventListener("click", () => { form.title.value = b.dataset.culto; usarCulto(b.dataset.culto); }));
-  form.title.addEventListener("change", () => { if (louvorCultos().includes(form.title.value.trim())) usarCulto(form.title.value.trim()); });
+  form.culto?.addEventListener("change", () => { const c = form.culto.value; if (!c) { form.title.value = ""; form.title.focus(); return; } form.title.value = c; usarCulto(c); });
+  form.title.addEventListener("change", () => { const t = form.title.value.trim(); if (!form.culto) return; if (louvorCultos().includes(t)) { form.culto.value = t; form.culto._rsSync?.(); usarCulto(t); } });
+  roundSelect(form.culto);
+  // Nova escala: já começa com o primeiro culto (título e horário)
+  if (!existing && form.culto?.value && !s.title) { form.title.value = form.culto.value; usarCulto(form.culto.value); }
   $("[data-template]", m.el).addEventListener("click", () => { if (!form.roteiro.value.trim() || confirm("Substituir os comentários atuais pelo modelo?")) form.roteiro.value = ROTEIRO_TEMPLATE; });
   $("[data-cancel]", m.el).addEventListener("click", m.close);
   $("[data-save]", m.el).addEventListener("click", async (e) => {
