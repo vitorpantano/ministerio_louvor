@@ -659,7 +659,7 @@ const isMine = (s) => (s.participantIds || []).includes(myId());
 // ---------------------------------------------------------------------
 const scheduleUids = (s) => [...new Set((s.participants || []).map((p) => p.uid))];
 // Quem criou a escala está sempre confirmado (vale também para escalas antigas).
-const isConfirmed = (s, uid) => uid === s.createdBy || !!(s.confirmations && s.confirmations[uid]);
+const isConfirmed = (s, uid) => !exigeConfirmacao(LOUVOR_ID) || uid === s.createdBy || !!(s.confirmations && s.confirmations[uid]);
 const needsConfirmation = (s) => s.date >= todayISO();
 const pendingUids = (s) => needsConfirmation(s) ? scheduleUids(s).filter((u) => !isConfirmed(s, u)) : [];
 const iNeedToConfirm = (s) => isMine(s) && needsConfirmation(s) && !isConfirmed(s, myId());
@@ -693,8 +693,8 @@ function myConfirmBannerHTML(s) {
     return `
       <div class="mt-4 flex flex-wrap items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200" data-no-print>
         <span class="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-emerald-500 text-white">${icon("check", "h-4 w-4")}</span>
-        <p class="min-w-0 flex-1"><b>Presença confirmada.</b> ${s.createdBy === myId() ? "Você criou a escala, então a confirmação foi automática." : "Obrigado! Quem criou a escala já foi avisado."}</p>
-        ${s.createdBy === myId() ? "" : `<button data-action="confirm-schedule" data-id="${s.id}" data-undo="1" class="text-xs font-semibold text-emerald-700 underline-offset-2 hover:underline dark:text-emerald-300">Desfazer</button>`}
+        <p class="min-w-0 flex-1"><b>Presença confirmada.</b> ${!exigeConfirmacao(LOUVOR_ID) ? "Neste ministério a confirmação é automática." : s.createdBy === myId() ? "Você criou a escala, então a confirmação foi automática." : "Obrigado! Quem criou a escala já foi avisado."}</p>
+        ${s.createdBy === myId() || !exigeConfirmacao(LOUVOR_ID) ? "" : `<button data-action="confirm-schedule" data-id="${s.id}" data-undo="1" class="text-xs font-semibold text-emerald-700 underline-offset-2 hover:underline dark:text-emerald-300">Desfazer</button>`}
       </div>`;
   }
   return `
@@ -1508,9 +1508,13 @@ const linkPrivacidade = (cls = "font-semibold text-brand-600 hover:underline dar
 // Ao publicar uma novidade: suba a versão aqui, acrescente no topo de
 // NOVIDADES e em CHANGELOG.md.
 // ---------------------------------------------------------------------
-const APP_VERSAO = "2.2.0";
+const APP_VERSAO = "2.3.0";
 const versaoTexto = () => `v${APP_VERSAO}${/\/dev\//.test(location.pathname) ? "-dev" : ""}`;
 const NOVIDADES = [
+  { v: "2.3.0", data: "2026-12-28", itens: [
+    "✅ Confirmação opcional por ministério: em Configurar, o líder escolhe se cada pessoa precisa confirmar a escala ou se a confirmação é automática.",
+    "🎤 Louvor: em Escalas → Configurar, cadastre os cultos e horários; em Nova escala, escolha o culto na lista e o título e o horário são preenchidos.",
+    "📊 Ao escalar (no Louvor e nos outros ministérios), cada pessoa mostra quantas vezes já está escalada no mês naquele ministério (somando todas as funções)."] },
   { v: "2.2.0", data: "2026-12-23", itens: [
     "💬 Lembretes no WhatsApp: ative em Meu perfil e receba o lembrete da escala 2 dias antes, do número oficial do Escala Sim."] },
   { v: "2.1.2", data: "2026-12-22", itens: [
@@ -3367,7 +3371,7 @@ routes.escalas = {
   render(el) {
     const f = state.filters.escalas;
     el.innerHTML = `
-      ${pageHeader("Escalas", "Cultos, ensaios e eventos do louvor", can.createSchedule() ? `<button data-action="new-schedule" class="${UI.primary}">${icon("plus", "h-4 w-4")} Nova escala</button>` : "")}
+      ${pageHeader("Escalas", "Cultos, ensaios e eventos do louvor", `${isLiderMin(LOUVOR_ID) ? `<button data-action="min-config" data-mid="${LOUVOR_ID}" class="${UI.secondary}">${icon("edit", "h-4 w-4")} Configurar</button>` : ""}${can.createSchedule() ? `<button data-action="new-schedule" class="${UI.primary}">${icon("plus", "h-4 w-4")} Nova escala</button>` : ""}`)}
       <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between" data-no-print>
         <div class="no-scrollbar flex gap-2 overflow-x-auto" data-scope>
           <button data-v="all" class="${UI.pill(f.scope === "all")}">Todas as escalas</button>
@@ -3722,6 +3726,34 @@ routes.escala = {
 // ---------------------------------------------------------------------
 // Componente: Seletor de participantes (agrupado por função)
 // ---------------------------------------------------------------------
+// Quantas vezes a pessoa já está escalada no Louvor no mês da data (sem contar a escala em edição).
+// Cada função conta: escalada como Vocal e Violão no mesmo culto = 2.
+// Nos outros ministérios (mid), conta as escalas daquele ministério no mês.
+function vezesNoMes(uid, date, exceptId, mid = LOUVOR_ID) {
+  const ym = String(date || "").slice(0, 7), porFn = {};
+  let total = 0;
+  if (!ym) return { total, porFn };
+  const louvor = mid === LOUVOR_ID;
+  for (const s of louvor ? state.schedules || [] : escalasMin(mid)) {
+    if (s.id === exceptId || String(s.date || "").slice(0, 7) !== ym) continue;
+    for (const p of (louvor ? s.participants : s.pessoas) || []) {
+      if (p.uid !== uid) continue;
+      const f = (louvor ? p.function : p.funcao) || "";
+      total++; if (f) porFn[f] = (porFn[f] || 0) + 1;
+    }
+  }
+  return { total, porFn };
+}
+const vezesCls = (total) => total >= 4 ? "bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300"
+  : total === 3 ? "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
+  : "bg-slate-100 text-slate-500 dark:bg-slate-700 dark:text-slate-300";
+function vezesChip({ total, porFn }, date) {
+  const mes = date ? fmtDate(date, { month: "long" }) : "no mês";
+  const cls = vezesCls(total);
+  const det = Object.entries(porFn).map(([f, n]) => `${f}: ${n}`).join(" · ");
+  return `<span class="shrink-0 rounded-full px-1.5 text-[10.5px] font-bold leading-[18px] ${cls}" title="Já escalado(a) ${total}× em ${esc(mes)}${det ? ` (${esc(det)})` : ""}">${total}× no mês</span>`;
+}
+
 function createParticipantPicker(host, initial, getDate, getRef = () => ({})) {
   const sel = new Map(); // key "uid|fn" -> {uid,name,function}
   for (const p of initial || []) sel.set(`${p.uid}|${p.function}`, { ...p });
@@ -3735,13 +3767,14 @@ function createParticipantPicker(host, initial, getDate, getRef = () => ({})) {
     const other = [...sel.values()].filter((p) => p.uid === u.id && p.function !== fn).map((p) => p.function);
     const oc = ocupacoesDe(u.id, date, { mid: LOUVOR_ID, ...getRef() });
     const choque = oc.filter((x) => x.conflito), dia = oc.filter((x) => !x.conflito);
+    const nm = vezesNoMes(u.id, date, getRef().id);
     return `
       <li role="option">
         <button type="button" data-pick-uid="${esc(u.id)}" data-search="${esc((u.name || "").toLowerCase())}"
           class="group flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left outline-none transition hover:bg-brand-50 focus-visible:bg-brand-50 dark:hover:bg-brand-500/10 dark:focus-visible:bg-brand-500/10">
           ${avatar(u, "h-8 w-8 text-[10px] !ring-0")}
           <span class="min-w-0 flex-1">
-            <span class="block truncate text-sm font-semibold text-slate-800 group-hover:text-brand-700 dark:text-slate-100 dark:group-hover:text-brand-200">${esc(u.name)}</span>
+            <span class="flex items-center gap-1.5"><span class="truncate text-sm font-semibold text-slate-800 group-hover:text-brand-700 dark:text-slate-100 dark:group-hover:text-brand-200">${esc(u.name)}</span>${vezesChip(nm, date)}</span>
             ${un || other.length || oc.length ? `<span class="mt-0.5 flex flex-wrap gap-1">
               ${un ? `<span class="rounded-full bg-rose-100 px-1.5 text-[10.5px] font-bold leading-[18px] text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">⚠ Indisponível${un.reason ? `: ${esc(un.reason)}` : ""}</span>` : ""}
               ${other.length ? `<span class="rounded-full bg-slate-100 px-1.5 text-[10.5px] font-semibold leading-[18px] text-slate-600 dark:bg-slate-700 dark:text-slate-300">Já está como ${esc(other.join(", "))}</span>` : ""}
@@ -4068,11 +4101,19 @@ function openScheduleForm(existing = null, prefill = {}) {
     body: `
       <form id="schedForm" class="space-y-6" novalidate>
         <section class="grid gap-4 sm:grid-cols-6">
+          ${louvorCultos().length ? `
+          <div class="sm:col-span-2"><label class="${UI.label}">Data *</label><input name="date" type="date" required class="${UI.input}" value="${esc(s.date)}"></div>
+          <div class="sm:col-span-2"><label class="${UI.label}">Culto</label><select name="culto" class="${UI.input}">${[...louvorCultos().map((c) => [c, c]), ["", "Outro (escrever o título)"]].map(([v, t]) => `<option value="${esc(v)}" ${v === (louvorCultos().includes(s.title) ? s.title : existing ? "" : louvorCultos()[0]) ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></div>
+          <div class="sm:col-span-2"><label class="${UI.label}">Horário</label><input name="time" type="time" class="${UI.input}" value="${esc(s.time)}"></div>
+          <div class="sm:col-span-6"><label class="${UI.label}">Título da escala *</label>
+            <input name="title" list="titlesList" required class="${UI.input}" value="${esc(s.title)}" placeholder="Ex: Culto de Domingo - Noite">
+            <datalist id="titlesList">${[...new Set([...louvorCultos(), ...SCHEDULE_TITLES])].map((t) => `<option value="${esc(t)}">`).join("")}</datalist>
+            <p class="mt-1 text-xs text-slate-500">Escolher o culto preenche o título e o horário; você pode ajustar o título (ex.: “… · Santa Ceia”).</p></div>` : `
           <div class="sm:col-span-6"><label class="${UI.label}">Título da escala *</label>
             <input name="title" list="titlesList" required class="${UI.input}" value="${esc(s.title)}" placeholder="Ex: Culto de Domingo - Noite">
             <datalist id="titlesList">${SCHEDULE_TITLES.map((t) => `<option value="${esc(t)}">`).join("")}</datalist></div>
           <div class="sm:col-span-3"><label class="${UI.label}">Data *</label><input name="date" type="date" required class="${UI.input}" value="${esc(s.date)}"></div>
-          <div class="sm:col-span-3"><label class="${UI.label}">Horário</label><input name="time" type="time" class="${UI.input}" value="${esc(s.time)}"></div>
+          <div class="sm:col-span-3"><label class="${UI.label}">Horário</label><input name="time" type="time" class="${UI.input}" value="${esc(s.time)}"></div>`}
           <div class="sm:col-span-6"><label class="${UI.label}">Observações gerais</label><textarea name="notes" rows="2" class="${UI.input}" placeholder="Passagem de som às 17h30 · Dress code: preto">${esc(s.notes || "")}</textarea></div>
         </section>
         <section>
@@ -4098,6 +4139,13 @@ function openScheduleForm(existing = null, prefill = {}) {
   const setlist = createSetlistEditor($("[data-setlist]", m.el), s.songs);
   form.date.addEventListener("change", () => picker.refresh());
   form.time.addEventListener("change", () => picker.refresh());
+  // Cultos pré-definidos do Louvor (Configurar): um toque preenche título e horário
+  const usarCulto = (c) => { const h = cultoHora(LOUVOR_ID, c); if (h) { form.time.value = h; picker.refresh(); } };
+  form.culto?.addEventListener("change", () => { const c = form.culto.value; if (!c) { form.title.value = ""; form.title.focus(); return; } form.title.value = c; usarCulto(c); });
+  form.title.addEventListener("change", () => { const t = form.title.value.trim(); if (!form.culto) return; if (louvorCultos().includes(t)) { form.culto.value = t; form.culto._rsSync?.(); usarCulto(t); } });
+  roundSelect(form.culto);
+  // Nova escala: já começa com o primeiro culto (título e horário)
+  if (!existing && form.culto?.value && !s.title) { form.title.value = form.culto.value; usarCulto(form.culto.value); }
   $("[data-template]", m.el).addEventListener("click", () => { if (!form.roteiro.value.trim() || confirm("Substituir os comentários atuais pelo modelo?")) form.roteiro.value = ROTEIRO_TEMPLATE; });
   $("[data-cancel]", m.el).addEventListener("click", m.close);
   $("[data-save]", m.el).addEventListener("click", async (e) => {
@@ -5390,6 +5438,8 @@ const meusMin = (p = state.profile) => (Array.isArray(p?.ministerios) ? p.minist
 const participa = (mid, p = state.profile) => meusMin(p).includes(mid);
 const lideraMin = (mid, p = state.profile) => (p?.lidera || []).includes(mid);
 const isLiderMin = (mid) => isAdmin() || lideraMin(mid);
+// Configuração do ministério: pedir confirmação da escala (padrão: sim). Desligada, quem é escalado já fica confirmado.
+function exigeConfirmacao(mid) { return minById(mid)?.confirmacao !== false; }
 // Ministérios cujos membros a pessoa pode ver (Admin vê todos)
 const minsVisiveis = () => ministerios().filter((m) => isAdmin() || participa(m.id) || lideraMin(m.id));
 const membroVisivel = (u) => isAdmin() || u.id === myId() || minsVisiveis().some((m) => participa(m.id, u) || lideraMin(m.id, u));
@@ -5411,6 +5461,8 @@ const minVisiveis = () => ministerios().filter((m) => podeVerMin(m.id));
 const minEquipe = (mid) => activeUsers().filter((u) => participa(mid, u) || lideraMin(mid, u)).sort(byName);
 const minLideres = (mid) => activeUsers().filter((u) => lideraMin(mid, u)).sort(byName);
 const minCultos = (m) => (m?.cultos?.length ? m.cultos : CULTOS_PADRAO);
+// Cultos pré-definidos do Louvor (sem padrão: só os que o líder configurou)
+const louvorCultos = () => minById(LOUVOR_ID)?.cultos || [];
 const minAvisos = (m) => ({ ...MIN_AVISOS_PADRAO, ...(m?.avisos || {}) });
 const slugMin = (nome) => norm(nome).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "ministerio";
 
@@ -5421,7 +5473,7 @@ const escalasMin = (mid) => [...(state.minEscalas[mid] || [])].sort((a, b) => es
 const escalasMinOn = (mid, iso) => escalasMin(mid).filter((e) => e.date === iso);
 const escalasMinProximas = (mid) => escalasMin(mid).filter((e) => e.date >= todayISO());
 const naEscala = (e, uid = myId()) => (e.pessoaIds || []).includes(uid);
-const confirmou = (e, uid = myId()) => !!(e.confirmacoes || {})[uid];
+const confirmou = (e, uid = myId()) => !exigeConfirmacao(e._mid) || !!(e.confirmacoes || {})[uid];
 function escStatus(e) {
   const ids = e.pessoaIds || [];
   if (!ids.length) return "vago";
@@ -5662,7 +5714,7 @@ function minRowHTML(e, { showMin = false } = {}) {
         ${unav && leader ? `<p class="mt-1"><span class="${UI.chip} bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">⚠ alguém marcou indisponível</span></p>` : ""}
       </div>
       <div class="flex shrink-0 flex-col items-end gap-1">
-        ${mine && e.date >= todayISO() ? `<button data-action="min-confirm" data-mid="${e._mid}" data-id="${e.id}" class="rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${confirmou(e) ? "bg-slate-200 text-slate-600 hover:bg-slate-300 dark:bg-slate-700 dark:text-slate-200" : "bg-emerald-600 text-white hover:bg-emerald-700"}">${confirmou(e) ? "Desfazer" : "Confirmar"}</button>` : ""}
+        ${mine && e.date >= todayISO() && exigeConfirmacao(e._mid) ? `<button data-action="min-confirm" data-mid="${e._mid}" data-id="${e.id}" class="rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${confirmou(e) ? "bg-slate-200 text-slate-600 hover:bg-slate-300 dark:bg-slate-700 dark:text-slate-200" : "bg-emerald-600 text-white hover:bg-emerald-700"}">${confirmou(e) ? "Desfazer" : "Confirmar"}</button>` : ""}
         ${leader ? `<div class="flex">
           ${(e.pessoas || []).length ? `<button data-action="min-aviso" data-mid="${e._mid}" data-id="${e.id}" class="${UI.iconBtn} h-8 w-8" title="Avisar pelo WhatsApp" aria-label="Avisar">${icon("bell", "h-4 w-4")}</button>` : ""}
           <button data-action="min-edit" data-mid="${e._mid}" data-id="${e.id}" class="${UI.iconBtn} h-8 w-8" title="Editar" aria-label="Editar">${icon("edit", "h-4 w-4")}</button>
@@ -6091,7 +6143,7 @@ function roundSelect(sel) {
       <button type="button" role="option" data-i="${i}" ${o.disabled ? "disabled" : ""} aria-selected="${i === sel.selectedIndex}"
         class="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm outline-none transition hover:bg-brand-50 focus-visible:bg-brand-50 disabled:opacity-40 dark:hover:bg-brand-500/10 dark:focus-visible:bg-brand-500/10
           ${i === sel.selectedIndex ? "font-semibold text-brand-700 dark:text-brand-200" : o.value === "" ? "text-slate-400" : "text-slate-700 dark:text-slate-200"}">
-        <span class="min-w-0 flex-1 truncate">${esc(o.text)}</span>${i === sel.selectedIndex && o.value !== "" ? icon("check", "h-4 w-4 shrink-0") : ""}
+        <span class="min-w-0 flex-1 truncate">${esc(o.text)}</span>${o.dataset.vezes !== undefined ? `<span class="shrink-0 rounded-full px-1.5 text-[10.5px] font-bold leading-[18px] ${vezesCls(Number(o.dataset.vezes))}" title="${esc(o.dataset.vezesTitle || "")}">${esc(o.dataset.vezes)}× no mês</span>` : ""}${i === sel.selectedIndex && o.value !== "" ? icon("check", "h-4 w-4 shrink-0") : ""}
       </button>`).join("");
     panel.addEventListener("click", (ev) => { const b = ev.target.closest("[data-i]"); if (b && !b.disabled) escolher(Number(b.dataset.i)); });
     panel.addEventListener("keydown", (ev) => {
@@ -6174,7 +6226,9 @@ function openMinForm(mid, existing = null, prefill = {}) {
     $("[data-add-person]", m.el).innerHTML = `<option value="">+ Adicionar pessoa…</option>${team.filter((u) => !used.has(u.id)).map((u) => {
       const oc = ocupacoesDe(u.id, date, refAtual());
       const flag = unavailabilityFor(u.id, date) ? " (indisponível)" : oc.some((x) => x.conflito) ? " (conflito de horário)" : oc.length ? " (já escalado neste dia)" : "";
-      return `<option value="${u.id}">${esc(u.name)}${flag}</option>`;
+      const nm = vezesNoMes(u.id, date, existing?.id, mid);
+      const det = Object.entries(nm.porFn).map(([f, n]) => `${f}: ${n}`).join(" · ");
+      return `<option value="${u.id}" data-vezes="${nm.total}" data-vezes-title="${esc(`Já escalado(a) ${nm.total}× em ${date ? fmtDate(date, { month: "long" }) : "neste mês"} neste ministério${det ? ` (${det})` : ""}`)}">${esc(u.name)}${flag}</option>`;
     }).join("")}`;
     $$("[data-rm]", m.el).forEach((b) => b.addEventListener("click", () => { pessoas.splice(Number(b.dataset.rm), 1); draw(); }));
     $$("[data-fn]", m.el).forEach((s) => { s.addEventListener("change", () => { pessoas[Number(s.dataset.fn)].funcao = s.value; }); roundSelect(s); });
@@ -6219,7 +6273,7 @@ function openMinForm(mid, existing = null, prefill = {}) {
 
 async function minToggleConfirm(mid, id, btn) {
   const e = escalaMin(mid, id);
-  if (!e || !naEscala(e)) return;
+  if (!e || !naEscala(e) || !exigeConfirmacao(mid)) return;
   const undo = confirmou(e);
   try {
     await withBusy(btn, () => updateDoc(igDoc("ministerios", mid, "escalas", id), { [`confirmacoes.${myId()}`]: undo ? deleteField() : serverTimestamp() }));
@@ -6235,7 +6289,7 @@ function minTextoEscala(e, nome) {
     `📅 ${capitalize(fmtLong(e.date))} · ${e.culto || ""}${e.titulo ? " · " + e.titulo : ""}`,
     minha?.funcao ? `🎯 Sua função: ${minha.funcao}` : "",
     e.obs ? `📝 ${e.obs}` : "", "",
-    `Confirme sua presença no app: ${new URL("./", location.href).href}#/ministerio/${e._mid}`].filter((l, i, a) => l !== "" || a[i - 1] !== "").join("\n");
+    `${exigeConfirmacao(e._mid) ? "Confirme sua presença" : "Veja a escala"} no app: ${new URL("./", location.href).href}#/ministerio/${e._mid}`].filter((l, i, a) => l !== "" || a[i - 1] !== "").join("\n");
 }
 
 // Aviso manual: abre o WhatsApp de cada pessoa com a mensagem pronta
@@ -6270,7 +6324,7 @@ function minResumoGrupo(mid) {
     return `${S.emoji} *${capitalize(fmtDate(e.date, { weekday: "short", day: "2-digit", month: "2-digit" }))}* · ${e.culto || ""}${e.titulo ? " · " + e.titulo : ""}\n    ${ps || "❌ ninguém escalado"}`;
   });
   if (!linhas.length) return toast("Nenhuma escala nos próximos 30 dias.", "info");
-  const texto = `${m.emoji || "⛪"} *Escala ${m.nome} · próximos 30 dias*\n\n${linhas.join("\n")}\n\n✅ confirmado  ⏳ aguardando\nConfirme no app: ${new URL("./", location.href).href}#/ministerio/${mid}`;
+  const texto = `${m.emoji || "⛪"} *Escala ${m.nome} · próximos 30 dias*\n\n${linhas.join("\n")}\n\n${exigeConfirmacao(mid) ? `✅ confirmado  ⏳ aguardando\nConfirme no app` : "Veja no app"}: ${new URL("./", location.href).href}#/ministerio/${mid}`;
   window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`, "_blank", "noopener");
 }
 
@@ -6284,25 +6338,30 @@ function openMinConfig(mid) {
       <input type="checkbox" name="${name}" ${on ? "checked" : ""} class="mt-0.5 h-4 w-4 accent-brand-600">
       <span><span class="block text-sm font-semibold">${label}</span>${help ? `<span class="block text-xs text-slate-500">${help}</span>` : ""}</span>
     </label>`;
+  const confirmacaoHTML = `
+        <p class="text-sm font-bold text-slate-900 dark:text-white">Confirmação da escala</p>
+        ${chk("confirmacao", "✅ Pedir que cada pessoa confirme a escala", min.confirmacao !== false, "Ligado: quem é escalado confirma a presença no app. Desligado: a confirmação é automática, ao ser escalado.")}`;
+  const louvor = min.tipo === "louvor";
   const m = openModal({
     title: `Configurar · ${min.nome}`,
     size: "lg",
     body: `
       <form class="space-y-4" novalidate>
-        <div><label class="${UI.label}">Cultos (separados por vírgula)</label><input name="cultos" value="${esc(minCultos(min).join(", "))}" class="${UI.input}"></div>
+        ${confirmacaoHTML}
+        <div><label class="${UI.label}">Cultos (separados por vírgula${louvor ? ", opcional" : ""})</label><input name="cultos" value="${esc((louvor ? min.cultos || [] : minCultos(min)).join(", "))}" placeholder="${louvor ? "Ex.: Culto de Domingo - Manhã, Culto de Domingo - Noite, Quinta-feira" : ""}" class="${UI.input}">${louvor ? `<p class="mt-1 text-xs text-slate-500">Aparecem como atalhos em Nova escala: um toque preenche o título e o horário.</p>` : ""}</div>
         <div>
           <p class="${UI.label}">Horário de cada culto (opcional)</p>
           <p class="mb-2 text-xs text-slate-500">Com o horário, o app avisa quem já está escalado no Louvor ou em outro ministério no mesmo culto.</p>
           <div data-horas class="grid gap-2 sm:grid-cols-2"></div>
         </div>
-        <div><label class="${UI.label}">Funções na escala (separadas por vírgula, opcional)</label><input name="funcoes" value="${esc((min.funcoes || []).join(", "))}" placeholder="Ex.: Porta, Estacionamento" class="${UI.input}"></div>
+        ${louvor ? "" : `<div><label class="${UI.label}">Funções na escala (separadas por vírgula, opcional)</label><input name="funcoes" value="${esc((min.funcoes || []).join(", "))}" placeholder="Ex.: Porta, Estacionamento" class="${UI.input}"></div>
         <p class="text-sm font-bold text-slate-900 dark:text-white">Lembretes automáticos (todo dia às 9h)</p>
         <div class="grid gap-2 sm:grid-cols-3">
           ${chk("emailAtivo", "✉️ E-mail", av.emailAtivo)}
           ${chk("pushAtivo", "📱 Celular", av.pushAtivo, "Para quem ativou as notificações")}
           ${chk("whatsappAtivo", "💬 WhatsApp", av.whatsappAtivo, "Só 2 dias antes, para quem ativou")}
         </div>
-        <div><label class="${UI.label}">E-mail e celular: quantos dias antes</label><input name="dias" value="${esc((av.lembretesDias || []).join(", "))}" placeholder="7, 3" class="${UI.input}"></div>
+        <div><label class="${UI.label}">E-mail e celular: quantos dias antes</label><input name="dias" value="${esc((av.lembretesDias || []).join(", "))}" placeholder="7, 3" class="${UI.input}"></div>`}
       </form>`,
     footer: `<button data-cancel class="${UI.secondary}">Cancelar</button><button data-save class="${UI.primary}">${icon("check", "h-4 w-4")} Salvar</button>`
   });
@@ -6322,12 +6381,12 @@ function openMinConfig(mid) {
   $("[data-cancel]", m.el).addEventListener("click", m.close);
   $("[data-save]", m.el).addEventListener("click", async (ev) => {
     const cultos = lista(form.cultos.value, 20);
-    if (!cultos.length) return toast("Informe ao menos um culto.", "warning");
-    const dias = [...new Set(String(form.dias.value).split(/[,\s]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 30))].sort((a, b) => b - a);
+    if (!cultos.length && !louvor) return toast("Informe ao menos um culto.", "warning");
+    const dias = louvor ? [] : [...new Set(String(form.dias.value).split(/[,\s]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 30))].sort((a, b) => b - a);
     $$("[data-hora]", m.el).forEach((i) => { horas[i.dataset.hora] = i.value; });
     const cultoHoras = Object.fromEntries(cultos.filter((c) => /^\d{2}:\d{2}$/.test(horas[c] || "")).map((c) => [c, horas[c]]));
-    const data = {
-      cultos, cultoHoras, funcoes: lista(form.funcoes.value, 40),
+    const data = louvor ? { cultos, cultoHoras, confirmacao: form.confirmacao.checked, atualizadoEm: serverTimestamp() } : {
+      cultos, cultoHoras, funcoes: lista(form.funcoes.value, 40), confirmacao: form.confirmacao.checked,
       avisos: { emailAtivo: form.emailAtivo.checked, pushAtivo: form.pushAtivo.checked, whatsappAtivo: form.whatsappAtivo.checked, lembretesDias: dias },
       atualizadoEm: serverTimestamp()
     };
