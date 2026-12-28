@@ -1508,9 +1508,11 @@ const linkPrivacidade = (cls = "font-semibold text-brand-600 hover:underline dar
 // Ao publicar uma novidade: suba a versão aqui, acrescente no topo de
 // NOVIDADES e em CHANGELOG.md.
 // ---------------------------------------------------------------------
-const APP_VERSAO = "2.3.0";
+const APP_VERSAO = "2.3.1";
 const versaoTexto = () => `v${APP_VERSAO}${/\/dev\//.test(location.pathname) ? "-dev" : ""}`;
 const NOVIDADES = [
+  { v: "2.3.1", data: "2026-12-28", itens: [
+    "Configurar: texto da opção de confirmação mais claro (sem o ícone que parecia uma segunda caixa marcada)."] },
   { v: "2.3.0", data: "2026-12-28", itens: [
     "✅ Confirmação opcional por ministério: em Configurar, o líder escolhe se cada pessoa precisa confirmar a escala ou se a confirmação é automática.",
     "🎤 Louvor: em Escalas → Configurar, cadastre os cultos e horários; em Nova escala, escolha o culto na lista e o título e o horário são preenchidos.",
@@ -6340,7 +6342,7 @@ function openMinConfig(mid) {
     </label>`;
   const confirmacaoHTML = `
         <p class="text-sm font-bold text-slate-900 dark:text-white">Confirmação da escala</p>
-        ${chk("confirmacao", "✅ Pedir que cada pessoa confirme a escala", min.confirmacao !== false, "Ligado: quem é escalado confirma a presença no app. Desligado: a confirmação é automática, ao ser escalado.")}`;
+        ${chk("confirmacao", "Pedir que cada pessoa confirme a escala", min.confirmacao !== false, "Ligado: quem é escalado confirma a presença no app. Desligado: a confirmação é automática, ao ser escalado.")}`;
   const louvor = min.tipo === "louvor";
   const m = openModal({
     title: `Configurar · ${min.nome}`,
@@ -6348,7 +6350,7 @@ function openMinConfig(mid) {
     body: `
       <form class="space-y-4" novalidate>
         ${confirmacaoHTML}
-        <div><label class="${UI.label}">Cultos (separados por vírgula${louvor ? ", opcional" : ""})</label><input name="cultos" value="${esc((louvor ? min.cultos || [] : minCultos(min)).join(", "))}" placeholder="${louvor ? "Ex.: Culto de Domingo - Manhã, Culto de Domingo - Noite, Quinta-feira" : ""}" class="${UI.input}">${louvor ? `<p class="mt-1 text-xs text-slate-500">Aparecem como atalhos em Nova escala: um toque preenche o título e o horário.</p>` : ""}</div>
+        <div><label class="${UI.label}">Cultos (separados por vírgula${louvor ? ", opcional" : ""})</label><input name="cultos" value="${esc((louvor ? min.cultos || [] : minCultos(min)).join(", "))}" placeholder="${louvor ? "Ex.: Culto de Domingo - Manhã, Culto de Domingo - Noite, Quinta-feira" : ""}" class="${UI.input}">${louvor ? `<p class="mt-1 text-xs text-slate-500">Aparecem no campo Culto, em Nova escala: escolher o culto preenche o título e o horário.</p>` : ""}</div>
         <div>
           <p class="${UI.label}">Horário de cada culto (opcional)</p>
           <p class="mb-2 text-xs text-slate-500">Com o horário, o app avisa quem já está escalado no Louvor ou em outro ministério no mesmo culto.</p>

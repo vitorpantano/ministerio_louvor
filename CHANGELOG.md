@@ -11,6 +11,11 @@ A versão aparece no app em **Meu perfil** (toque para ver as novidades) e na te
 Ao publicar, suba `APP_VERSAO` e acrescente a novidade no topo de `NOVIDADES` (em `dev/app.js`)
 e aqui. Na versão de teste a versão aparece com `-dev` (ex.: `v1.3.0-dev`).
 
+## [2.3.1] - 2026-12-28
+### Alterado
+- Configurar: tirado o ícone ✅ do texto "Pedir que cada pessoa confirme a escala", que parecia uma
+  segunda caixa marcada. No Louvor, a explicação dos cultos agora fala do campo Culto.
+
 ## [2.3.0] - 2026-12-28
 ### Adicionado
 - Confirmação da escala opcional por ministério (`ministerios/{id}.confirmacao`, padrão ligado). Em
