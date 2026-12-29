@@ -42,7 +42,12 @@ const ROLES = {
 };
 
 // Funções do Louvor (instrumentos). "Áudio" virou um ministério na versão 2.0.
-const FUNCTIONS = ["Ministro", "Vocalista", "Backing vocal", "Violão", "Guitarra", "Baixo", "Teclado", "Bateria", "Cajon"];
+const FUNCTIONS_BASE = ["Ministro", "Vocalista", "Backing vocal", "Violão", "Guitarra", "Baixo", "Teclado", "Bateria", "Cajon", "Saxofone"];
+// Base + "Outros instrumentos" que o líder do Louvor cadastra em Escalas → Configurar (ministerios/louvor.funcoes)
+function louvorFns() {
+  const extra = (state.ministerios?.find((m) => m.id === "louvor")?.funcoes || []).map((f) => String(f).trim()).filter(Boolean);
+  return [...new Set([...FUNCTIONS_BASE, ...extra])];
+}
 
 const FUNCTION_STYLE = {
   "Ministro": { icon: "🎤", cls: "bg-violet-100 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300" },
@@ -54,6 +59,7 @@ const FUNCTION_STYLE = {
   "Teclado": { icon: "🎹", cls: "bg-sky-100 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300" },
   "Bateria": { icon: "🥁", cls: "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300" },
   "Cajon": { icon: "🪘", cls: "bg-lime-100 text-lime-700 dark:bg-lime-500/15 dark:text-lime-300" },
+  "Saxofone": { icon: "🎷", cls: "bg-yellow-100 text-yellow-800 dark:bg-yellow-500/15 dark:text-yellow-300" },
   "Áudio": { icon: "🎚️", cls: "bg-cyan-100 text-cyan-700 dark:bg-cyan-500/15 dark:text-cyan-300" }
 };
 
@@ -717,8 +723,8 @@ function unavailabilityFor(uid, date) {
 function groupParticipants(s) {
   const groups = {};
   for (const p of s.participants || []) (groups[p.function] ||= []).push(p);
-  return FUNCTIONS.filter((f) => groups[f]).map((f) => [f, groups[f]])
-    .concat(Object.keys(groups).filter((f) => !FUNCTIONS.includes(f)).map((f) => [f, groups[f]]));
+  return louvorFns().filter((f) => groups[f]).map((f) => [f, groups[f]])
+    .concat(Object.keys(groups).filter((f) => !louvorFns().includes(f)).map((f) => [f, groups[f]]));
 }
 
 // Histórico: escalas passadas (inclui hoje) -> estatísticas por música
@@ -1508,9 +1514,12 @@ const linkPrivacidade = (cls = "font-semibold text-brand-600 hover:underline dar
 // Ao publicar uma novidade: suba a versão aqui, acrescente no topo de
 // NOVIDADES e em CHANGELOG.md.
 // ---------------------------------------------------------------------
-const APP_VERSAO = "2.3.1";
+const APP_VERSAO = "2.4.0";
 const versaoTexto = () => `v${APP_VERSAO}${/\/dev\//.test(location.pathname) ? "-dev" : ""}`;
 const NOVIDADES = [
+  { v: "2.4.0", data: "2026-12-29", itens: [
+    "🎷 Louvor: novo instrumento Saxofone.",
+    "🎻 Louvor: em Escalas → Configurar, o líder pode incluir outros instrumentos (ex.: Flauta, Violino); eles aparecem no cadastro dos membros e na escala."] },
   { v: "2.3.1", data: "2026-12-28", itens: [
     "Configurar: texto da opção de confirmação mais claro (sem o ícone que parecia uma segunda caixa marcada)."] },
   { v: "2.3.0", data: "2026-12-28", itens: [
@@ -3101,7 +3110,7 @@ function monthOverviewHTML(items, ym) {
 
   const table = (g) => {
     const used = new Set(g.items.flatMap((s) => (s.participants || []).map((p) => p.function)));
-    const fns = [...FUNCTIONS.filter((f) => used.has(f)), ...[...used].filter((f) => !FUNCTIONS.includes(f)).sort()];
+    const fns = [...louvorFns().filter((f) => used.has(f)), ...[...used].filter((f) => !louvorFns().includes(f)).sort()];
     const th = g.items.map((s) => {
       const past = s.date < today;
       return `
@@ -3844,14 +3853,14 @@ function createParticipantPicker(host, initial, getDate, getRef = () => ({})) {
       ${selectedChoque.length ? `<div class="mb-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">⚠ <b>Escalados em outro ministério no mesmo horário:</b> ${selectedChoque.map((x) => `${esc(x.name)} (${esc(x.oc.map((o) => o.label).join(", "))})`).join("; ")}</div>` : ""}
       ${selectedUnav.length ? `<div class="mb-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">⚠ <b>Indisponíveis nesta data:</b> ${selectedUnav.map((x) => `${esc(x.name)}${x.un.reason ? ` (${esc(x.un.reason)})` : ""}`).join(", ")}</div>` : ""}
       <div class="rounded-2xl border border-slate-200 shadow-sm dark:border-slate-700">
-        ${FUNCTIONS.map((fn, i) => {
+        ${louvorFns().map((fn, i) => {
           const st = FUNCTION_STYLE[fn] || { icon: "🎵", cls: "bg-slate-100 text-slate-700" };
           const chosen = [...sel.values()].filter((p) => p.function === fn);
           const chosenIds = new Set(chosen.map((p) => p.uid));
           const withFn = users.filter((u) => (u.functions || []).includes(fn) && !chosenIds.has(u.id));
           const others = showAll ? users.filter((u) => !(u.functions || []).includes(fn) && !chosenIds.has(u.id)) : [];
           const none = !withFn.length && !others.length;
-          const round = `${i === 0 ? "rounded-t-2xl" : ""} ${i === FUNCTIONS.length - 1 ? "rounded-b-2xl" : "border-b border-slate-200 dark:border-slate-700"}`;
+          const round = `${i === 0 ? "rounded-t-2xl" : ""} ${i === louvorFns().length - 1 ? "rounded-b-2xl" : "border-b border-slate-200 dark:border-slate-700"}`;
           return `
             <div class="flex flex-col gap-3 p-3 sm:flex-row sm:items-start ${round} ${chosen.length ? "bg-brand-50/60 dark:bg-brand-500/5" : "bg-white dark:bg-slate-900"} ${openFn === fn ? "relative z-20" : ""}">
               <div class="flex items-center gap-2.5 sm:w-44 sm:shrink-0 sm:pt-1">
@@ -3926,7 +3935,7 @@ function createParticipantPicker(host, initial, getDate, getRef = () => ({})) {
   render();
   return {
     refresh: render,
-    get: () => [...sel.values()].sort((a, b) => FUNCTIONS.indexOf(a.function) - FUNCTIONS.indexOf(b.function))
+    get: () => [...sel.values()].sort((a, b) => louvorFns().indexOf(a.function) - louvorFns().indexOf(b.function))
   };
 }
 
@@ -4630,7 +4639,7 @@ routes.membros = {
       </div>
       ${f.min === LOUVOR_ID ? `<div class="no-scrollbar -mt-3 mb-5 flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible">
         <button data-fn="" class="${UI.pill(!f.fn)} !py-1 text-xs">Todas as funções</button>
-        ${FUNCTIONS.map((fn) => `<button data-fn="${esc(fn)}" class="${UI.pill(f.fn === fn)} !py-1 text-xs">${FUNCTION_STYLE[fn].icon} ${esc(fn)}</button>`).join("")}
+        ${louvorFns().map((fn) => `<button data-fn="${esc(fn)}" class="${UI.pill(f.fn === fn)} !py-1 text-xs">${FUNCTION_STYLE[fn]?.icon || "🎵"} ${esc(fn)}</button>`).join("")}
       </div>` : ""}
       <div data-list></div>`;
     $("[data-q]", el).addEventListener("input", debounce((e) => { f.q = e.target.value; this.refresh(el); }, 150));
@@ -4744,9 +4753,9 @@ function membroMinHTML(u) {
 // Chips de seleção múltipla das funções no ministério
 function functionChipsHTML(selected = []) {
   const fns = new Set(selected);
-  return `<div class="flex flex-wrap gap-2">${FUNCTIONS.map((fn) => `
+  return `<div class="flex flex-wrap gap-2">${louvorFns().map((fn) => `
     <label class="cursor-pointer"><input type="checkbox" name="functions" value="${esc(fn)}" class="peer sr-only" ${fns.has(fn) ? "checked" : ""}>
-      <span class="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 transition peer-checked:border-brand-600 peer-checked:bg-brand-600 peer-checked:text-white dark:border-slate-700 dark:text-slate-300">${FUNCTION_STYLE[fn].icon} ${esc(fn)}</span></label>`).join("")}
+      <span class="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 transition peer-checked:border-brand-600 peer-checked:bg-brand-600 peer-checked:text-white dark:border-slate-700 dark:text-slate-300">${FUNCTION_STYLE[fn]?.icon || "🎵"} ${esc(fn)}</span></label>`).join("")}
   </div>`;
 }
 
@@ -6356,6 +6365,7 @@ function openMinConfig(mid) {
           <p class="mb-2 text-xs text-slate-500">Com o horário, o app avisa quem já está escalado no Louvor ou em outro ministério no mesmo culto.</p>
           <div data-horas class="grid gap-2 sm:grid-cols-2"></div>
         </div>
+        ${louvor ? `<div><label class="${UI.label}">Outros instrumentos (separados por vírgula, opcional)</label><input name="funcoes" value="${esc((min.funcoes || []).join(", "))}" placeholder="Ex.: Flauta, Violino, Trompete" class="${UI.input}"><p class="mt-1 text-xs text-slate-500">Já vêm prontos: ${esc(FUNCTIONS_BASE.join(", "))}. Os que você incluir aqui aparecem no cadastro dos membros e na escala.</p></div>` : ""}
         ${louvor ? "" : `<div><label class="${UI.label}">Funções na escala (separadas por vírgula, opcional)</label><input name="funcoes" value="${esc((min.funcoes || []).join(", "))}" placeholder="Ex.: Porta, Estacionamento" class="${UI.input}"></div>
         <p class="text-sm font-bold text-slate-900 dark:text-white">Lembretes automáticos (todo dia às 9h)</p>
         <div class="grid gap-2 sm:grid-cols-3">
@@ -6387,7 +6397,7 @@ function openMinConfig(mid) {
     const dias = louvor ? [] : [...new Set(String(form.dias.value).split(/[,\s]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 30))].sort((a, b) => b - a);
     $$("[data-hora]", m.el).forEach((i) => { horas[i.dataset.hora] = i.value; });
     const cultoHoras = Object.fromEntries(cultos.filter((c) => /^\d{2}:\d{2}$/.test(horas[c] || "")).map((c) => [c, horas[c]]));
-    const data = louvor ? { cultos, cultoHoras, confirmacao: form.confirmacao.checked, atualizadoEm: serverTimestamp() } : {
+    const data = louvor ? { cultos, cultoHoras, funcoes: lista(form.funcoes.value, 40).filter((f) => !FUNCTIONS_BASE.some((b) => norm(b) === norm(f))), confirmacao: form.confirmacao.checked, atualizadoEm: serverTimestamp() } : {
       cultos, cultoHoras, funcoes: lista(form.funcoes.value, 40), confirmacao: form.confirmacao.checked,
       avisos: { emailAtivo: form.emailAtivo.checked, pushAtivo: form.pushAtivo.checked, whatsappAtivo: form.whatsappAtivo.checked, lembretesDias: dias },
       atualizadoEm: serverTimestamp()
