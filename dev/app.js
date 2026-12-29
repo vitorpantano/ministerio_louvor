@@ -2075,7 +2075,7 @@ function inviteCardHTML() {
   const msg = `Oi! Entre na equipe de ${igrejaNome()} no Escala Sim: ${link}\n(ou use o código ${code})`;
   return `
     <div class="mb-5 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-      <div class="min-w-0 flex-1">
+      <div class="min-w-[15rem] flex-1">
         <p class="text-sm font-bold text-slate-900 dark:text-white">📨 Convide sua equipe</p>
         <p class="mt-0.5 text-xs text-slate-500">Quem entrar pelo link ou código fica aguardando sua aprovação aqui.</p>
         ${state.loaded.users ? `<a href="#/plano" class="mt-1 inline-block text-xs font-semibold text-brand-600 hover:underline dark:text-brand-400">👥 ${usuariosAtivos()} usuário${usuariosAtivos() === 1 ? "" : "s"} ativo${usuariosAtivos() === 1 ? "" : "s"} · plano ${limiteTexto()}</a>` : ""}
