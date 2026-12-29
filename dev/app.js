@@ -6199,9 +6199,7 @@ function openMinForm(mid, existing = null, prefill = {}) {
         <div>
           <label class="${UI.label}">Pessoas escaladas</label>
           <div data-rows class="space-y-2"></div>
-          <div class="mt-2 flex flex-wrap items-center gap-2">
-            <select data-add-person data-rs-acao class="${UI.input} max-w-xs font-semibold text-brand-700 dark:text-brand-300"><option value="">+ Adicionar pessoa…</option></select>
-          </div>
+          <div data-add-wrap class="mt-2"></div>
           ${!team.length ? `<p class="mt-1.5 text-xs text-slate-500">Ninguém participa deste ministério ainda. As pessoas marcam o ministério em Meu perfil (ou o Admin, em Membros).</p>` : ""}
         </div>
         <div><label class="${UI.label}">Observação (opcional)</label><textarea name="obs" rows="2" maxlength="1000" class="${UI.input}" placeholder="Ex.: chegar 30 min antes">${esc(e.obs || "")}</textarea></div>
@@ -6233,24 +6231,77 @@ function openMinForm(mid, existing = null, prefill = {}) {
           ${mesmoDia.length ? `<p class="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">Também escalado(a) neste dia: ${esc(mesmoDia.map((x) => x.label).join(", "))}</p>` : ""}
         </div>`;
     }).join("") : `<p class="rounded-xl border border-dashed border-slate-300 p-3 text-center text-xs text-slate-500 dark:border-slate-700">Ninguém escalado ainda.</p>`;
-    const used = new Set(pessoas.map((p) => p.uid));
-    $("[data-add-person]", m.el).innerHTML = `<option value="">+ Adicionar pessoa…</option>${team.filter((u) => !used.has(u.id)).map((u) => {
-      const oc = ocupacoesDe(u.id, date, refAtual());
-      const flag = unavailabilityFor(u.id, date) ? " (indisponível)" : oc.some((x) => x.conflito) ? " (conflito de horário)" : oc.length ? " (já escalado neste dia)" : "";
-      const nm = vezesNoMes(u.id, date, existing?.id, mid);
-      const det = Object.entries(nm.porFn).map(([f, n]) => `${f}: ${n}`).join(" · ");
-      return `<option value="${u.id}" data-vezes="${nm.total}" data-vezes-title="${esc(`Já escalado(a) ${nm.total}× em ${date ? fmtDate(date, { month: "long" }) : "neste mês"} neste ministério${det ? ` (${det})` : ""}`)}">${esc(u.name)}${flag}</option>`;
-    }).join("")}`;
+    drawAdd();
     $$("[data-rm]", m.el).forEach((b) => b.addEventListener("click", () => { pessoas.splice(Number(b.dataset.rm), 1); draw(); }));
     $$("[data-fn]", m.el).forEach((s) => { s.addEventListener("change", () => { pessoas[Number(s.dataset.fn)].funcao = s.value; }); roundSelect(s); });
-    $("[data-add-person]", m.el)._rsSync?.();
   };
+  // "+ Adicionar pessoa": lista que abre embaixo do botão (mesmo visual da escolha do Louvor),
+  // com foto, busca e avisos (vezes no mês, indisponível, mesmo horário, neste dia)
+  let addOpen = false;
+  function drawAdd() {
+    const wrap = $("[data-add-wrap]", m.el);
+    const date = form.date.value;
+    const used = new Set(pessoas.map((p) => p.uid));
+    const livres = team.filter((u) => !used.has(u.id));
+    const chip = (cls, t) => `<span class="rounded-full px-1.5 text-[10.5px] font-bold leading-[18px] ${cls}">${t}</span>`;
+    const opt = (u) => {
+      const un = unavailabilityFor(u.id, date);
+      const oc = ocupacoesDe(u.id, date, refAtual());
+      const choque = oc.filter((x) => x.conflito), dia = oc.filter((x) => !x.conflito);
+      return `
+        <li role="option">
+          <button type="button" data-add-uid="${esc(u.id)}" data-search="${esc(norm(u.name || ""))}"
+            class="group flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left outline-none transition hover:bg-brand-50 focus-visible:bg-brand-50 dark:hover:bg-brand-500/10 dark:focus-visible:bg-brand-500/10">
+            ${avatar(u, "h-8 w-8 text-[10px] !ring-0")}
+            <span class="min-w-0 flex-1">
+              <span class="flex items-center gap-1.5"><span class="truncate text-sm font-semibold text-slate-800 group-hover:text-brand-700 dark:text-slate-100 dark:group-hover:text-brand-200">${esc(u.name)}</span>${vezesChip(vezesNoMes(u.id, date, existing?.id, mid), date)}</span>
+              ${un || oc.length ? `<span class="mt-0.5 flex flex-wrap gap-1">
+                ${un ? chip("bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300", `⚠ Indisponível${un.reason ? `: ${esc(un.reason)}` : ""}`) : ""}
+                ${choque.length ? chip("bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300", `⚠ Mesmo horário: ${esc(choque.map((x) => x.label).join(", "))}`) : ""}
+                ${dia.length ? chip("bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300", `Neste dia: ${esc(dia.map((x) => x.label).join(", "))}`) : ""}
+              </span>` : ""}
+            </span>
+            <span class="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-brand-600 text-white opacity-0 shadow-sm transition group-hover:opacity-100 group-focus-visible:opacity-100">${icon("plus", "h-4 w-4")}</span>
+          </button>
+        </li>`;
+    };
+    const open = addOpen && livres.length > 0;
+    wrap.innerHTML = `
+      <button type="button" data-add-btn aria-haspopup="listbox" aria-expanded="${open}" ${livres.length ? "" : "disabled"}
+        class="flex w-full items-center gap-3 border bg-white px-3 py-2.5 text-left text-sm font-semibold transition disabled:opacity-50 dark:bg-slate-800
+          ${open ? "rounded-t-2xl border-brand-400 text-brand-700 shadow-lg shadow-brand-900/10 dark:border-brand-500 dark:text-brand-200"
+                 : "rounded-2xl border-slate-200 text-slate-600 shadow-sm hover:border-brand-300 hover:text-brand-700 hover:shadow-md dark:border-slate-700 dark:text-slate-300"}">
+        <span class="grid h-7 w-7 shrink-0 place-items-center rounded-full ${open ? "bg-brand-600 text-white" : "bg-brand-100 text-brand-700 dark:bg-brand-500/20 dark:text-brand-200"}">${icon("plus", "h-4 w-4")}</span>
+        <span class="flex-1 truncate">${pessoas.length ? "Adicionar outra pessoa" : "Adicionar pessoa"}</span>
+        <span class="shrink-0 text-xs font-medium text-slate-400">${livres.length} ${livres.length === 1 ? "pessoa" : "pessoas"}</span>
+        <svg viewBox="0 0 20 20" fill="currentColor" class="h-5 w-5 shrink-0 text-slate-400 transition ${open ? "rotate-180 text-brand-500" : ""}"><path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.17l3.71-3.94a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd"/></svg>
+      </button>
+      ${open ? `
+      <div class="-mt-px overflow-hidden rounded-b-2xl border border-t-0 border-brand-400 bg-white shadow-xl shadow-brand-900/15 dark:border-brand-500 dark:bg-slate-800">
+        ${livres.length > 6 ? `<div class="border-t border-slate-100 px-2.5 pt-2.5 dark:border-slate-700"><input data-add-search type="search" placeholder="Buscar pelo nome…" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-brand-400 focus:bg-white dark:border-slate-700 dark:bg-slate-900"></div>` : `<div class="mx-3 border-t border-slate-100 dark:border-slate-700"></div>`}
+        <ul role="listbox" class="thin-scroll max-h-80 overflow-y-auto p-1.5">
+          ${livres.map(opt).join("")}
+          <li data-add-empty class="hidden px-3 py-4 text-center text-xs text-slate-400">Ninguém encontrado.</li>
+        </ul>
+      </div>` : ""}`;
+    $("[data-add-btn]", wrap).addEventListener("click", () => { addOpen = !addOpen; drawAdd(); if (addOpen) ($("[data-add-search]", wrap) || $("[data-add-uid]", wrap))?.focus({ preventScroll: true }); if (addOpen) wrap.scrollIntoView({ block: "nearest", behavior: "smooth" }); });
+    $$("[data-add-uid]", wrap).forEach((b) => b.addEventListener("click", () => {
+      const u = userById(b.dataset.addUid);
+      if (!u) return;
+      pessoas.push({ uid: u.id, nome: u.name, funcao: "" });
+      addOpen = false; draw();
+      const un = unavailabilityFor(u.id, form.date.value);
+      if (un) toast(`${firstName(u.name)} está indisponível em ${fmtDate(form.date.value)}${un.reason ? ` (${un.reason})` : ""}.`, "warning", 4500);
+    }));
+    $("[data-add-search]", wrap)?.addEventListener("input", (ev) => {
+      const q = norm(ev.target.value.trim());
+      let n = 0;
+      $$("[data-add-uid]", wrap).forEach((b) => { const ok = !q || b.dataset.search.includes(q); b.parentElement.classList.toggle("hidden", !ok); n += ok; });
+      $("[data-add-empty]", wrap).classList.toggle("hidden", n > 0);
+    });
+  }
+  m.el.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && addOpen) { ev.stopPropagation(); addOpen = false; drawAdd(); } }, true);
   roundSelect(form.culto);
-  roundSelect($("[data-add-person]", m.el));
-  $("[data-add-person]", m.el).addEventListener("change", (ev) => {
-    const u = userById(ev.target.value);
-    if (u) { pessoas.push({ uid: u.id, nome: u.name, funcao: "" }); draw(); }
-  });
   form.date.addEventListener("change", draw);
   form.culto.addEventListener("change", draw);
   draw();
