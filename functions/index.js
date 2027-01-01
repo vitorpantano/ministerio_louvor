@@ -156,6 +156,26 @@ async function enviarWhats(telefone, params) {
 }
 const querWhats = (m) => m && m.whatsLembretes === true && whatsValido(m.phone);
 
+// WhatsApp é pago por mensagem: só no teste grátis, na carência (2 dias
+// depois do teste) e nos planos pagos. No plano grátis (até 5) não envia.
+// Mesma regra de igrejaPlano() no app.
+const CARENCIA_MS = 2 * 864e5;
+const msDe = (t) => (t && t.toMillis ? t.toMillis() : (t ? Date.parse(t) || 0 : 0));
+function whatsNoPlano(plano) {
+  const p = plano || {};
+  const agora = Date.now();
+  if (p.status === "ativa") { const fim = msDe(p.ativaAte); return !fim || agora < fim; }
+  if (p.status === "bloqueada") return false;
+  const ate = msDe(p.testeAte);
+  return !ate || agora < ate + CARENCIA_MS;
+}
+async function whatsDoPlano(ig) {
+  if (!ig) return true; // formato antigo (antes da migração)
+  const snap = await db.doc(`igrejas/${ig}`).get();
+  return snap.exists && whatsNoPlano(snap.get("plano"));
+}
+const MOTIVO_PLANO = "plano grátis: o WhatsApp é só dos planos pagos";
+
 // Onde ficam os dados: formato antigo (ig = null) ou dentro do ministério
 const base = (ig) => (ig ? `igrejas/${ig}/` : "");
 const membrosCol = (ig) => (ig ? `igrejas/${ig}/membros` : "users");
@@ -353,6 +373,7 @@ async function lembretesDe(ig, today, ministerio = "") {
   const byDate = new Map([...REMIND_DAYS, WHATS_DIAS].map((n) => [addDays(today, n), n]));
   const comEmail = emailConfigurado();
   const comWhats = whatsConfigurado();
+  const planoWhats = await whatsDoPlano(ig);
   let emails = 0, falhasEmail = 0, whats = 0, falhasWhats = 0;
 
   const snap = await db.collection(`${base(ig)}schedules`).where("date", "in", [...byDate.keys()]).get();
@@ -369,7 +390,7 @@ async function lembretesDe(ig, today, ministerio = "") {
 
     // WhatsApp: só no lembrete de 2 dias (e só ele, nesse dia)
     if (days === WHATS_DIAS) {
-      if (!comWhats && !DRY_RUN) continue;
+      if (!planoWhats || (!comWhats && !DRY_RUN)) continue;
       const link = `${APP_URL}${appPath(ig, `#/escala/${d.id}`)}`;
       for (const p of await destinatariosWhats(s.participantIds, ig)) {
         const params = [String(p.name).trim().split(/\s+/)[0], ministerio || "Escala Sim", s.title || "Escala", `${fmtDay(s.date)}${hour}`, fnsOf(p.uid).join(", ") || "equipe", link];
@@ -416,7 +437,7 @@ async function lembretesDe(ig, today, ministerio = "") {
       }
     }
   }
-  logger.info(`Lembretes de ${today} (${ig || "formato antigo"}): ${snap.size} escala(s), ${total} notificação(ões), ${emails} e-mail(s)${falhasEmail ? `, ${falhasEmail} falha(s) de e-mail` : ""}${comEmail || DRY_RUN ? "" : " (e-mail não configurado)"}, ${whats} WhatsApp${falhasWhats ? `, ${falhasWhats} falha(s) de WhatsApp` : ""}${comWhats || DRY_RUN ? "" : " (WhatsApp não configurado)"}.`);
+  logger.info(`Lembretes de ${today} (${ig || "formato antigo"}): ${snap.size} escala(s), ${total} notificação(ões), ${emails} e-mail(s)${falhasEmail ? `, ${falhasEmail} falha(s) de e-mail` : ""}${comEmail || DRY_RUN ? "" : " (e-mail não configurado)"}, ${whats} WhatsApp${falhasWhats ? `, ${falhasWhats} falha(s) de WhatsApp` : ""}${!planoWhats ? " (WhatsApp fora do plano grátis)" : comWhats || DRY_RUN ? "" : " (WhatsApp não configurado)"}.`);
   return { notificacoes: total, emails, falhasEmail, whats, falhasWhats };
 }
 exports.lembretesEscalas = onSchedule({
@@ -540,6 +561,7 @@ async function lembretesAudioDoDia({ simular = false, ig = null } = {}) {
 
   const hoje = todayISO();
   const comWhats = whatsConfigurado();
+  const planoWhats = await whatsDoPlano(ig);
   const snap = await db.collection(`${base(ig)}audioSchedules`).where("date", ">=", hoje).where("date", "<=", addDays(hoje, Math.max(dias[0], WHATS_DIAS))).get();
   const escalas = snap.docs.map((d) => ({ id: d.id, ref: d.ref, ...d.data() })).sort((a, b) => a.date.localeCompare(b.date));
   const cc = String(config.emailsCopia || "").split(",").map((x) => x.trim()).filter(Boolean).join(",");
@@ -568,8 +590,8 @@ async function lembretesAudioDoDia({ simular = false, ig = null } = {}) {
       { ativo: config.emailAtivo && n !== undefined, campo: `autoEmail${n}d`, nome: "✉️ E-mail", pronto: !!u.email, motivo: "sem e-mail no cadastro",
         enviar: () => enviarEmail(u.email, cc, assunto, texto, remetente) },
       { ativo: config.whatsappAtivo && vezWhats, campo: `autoWhats${WHATS_DIAS}d`, nome: "💬 WhatsApp",
-        pronto: querWhats(u) && (comWhats || fake),
-        motivo: !whatsValido(u.phone) ? "sem telefone no cadastro" : u.whatsLembretes !== true ? "a pessoa não ligou os lembretes no WhatsApp (Meu perfil)" : "WhatsApp do Escala Sim ainda não configurado",
+        pronto: planoWhats && querWhats(u) && (comWhats || fake),
+        motivo: !planoWhats ? MOTIVO_PLANO : !whatsValido(u.phone) ? "sem telefone no cadastro" : u.whatsLembretes !== true ? "a pessoa não ligou os lembretes no WhatsApp (Meu perfil)" : "WhatsApp do Escala Sim ainda não configurado",
         enviar: () => enviarWhats(u.phone, [String(u.name || "").trim().split(/\s+/)[0], nomeMinisterio || "Escala Sim", `Áudio · ${[e.tipo, e.titulo].filter(Boolean).join(" · ") || "escala"}`, fmtDay(e.date), "Áudio", link]) },
       { ativo: config.pushAtivo && n !== undefined, campo: `autoPush${n}d`, nome: "📱 Celular", pronto: true, motivo: "",
         enviar: async () => {
@@ -672,6 +694,7 @@ async function lembretesMinisteriosDe(ig, { simular = false, igrejaNome = "", ho
   const fake = simular || DRY_RUN;
   const comEmail = emailConfigurado();
   const comWhats = whatsConfigurado();
+  const planoWhats = await whatsDoPlano(ig);
   let enviados = 0, falhas = 0, pulados = 0;
 
   const mins = await db.collection(`igrejas/${ig}/ministerios`).get();
@@ -710,8 +733,8 @@ async function lembretesMinisteriosDe(ig, { simular = false, igrejaNome = "", ho
             enviar: () => enviarEmail(String(u.email).trim(), "", `${faltam <= 1 ? (faltam === 0 ? "⏰ Hoje" : "⏰ Amanhã") : `📅 Em ${faltam} dias`}: ${m.nome} — ${fmtDay(e.date)}${e.culto ? ` (${e.culto})` : ""}`,
               textoLembreteMin({ m, e, faltam, nome: u.name, funcao, pendente, igrejaNome, link }), remetente) },
           { ativo: av.whatsappAtivo !== false && vezWhats, campo: `whats${WHATS_DIAS}d`, nome: "💬 WhatsApp",
-            pronto: querWhats(u) && (comWhats || fake),
-            motivo: !whatsValido(u.phone) ? "sem telefone no cadastro" : u.whatsLembretes !== true ? "a pessoa não ligou os lembretes no WhatsApp" : "WhatsApp do Escala Sim ainda não configurado",
+            pronto: planoWhats && querWhats(u) && (comWhats || fake),
+            motivo: !planoWhats ? MOTIVO_PLANO : !whatsValido(u.phone) ? "sem telefone no cadastro" : u.whatsLembretes !== true ? "a pessoa não ligou os lembretes no WhatsApp" : "WhatsApp do Escala Sim ainda não configurado",
             enviar: () => enviarWhats(u.phone, [String(u.name || "").trim().split(/\s+/)[0], igrejaNome || "Escala Sim",
               cut(`${m.nome}${e.culto ? ` · ${e.culto}` : ""}${e.titulo ? ` · ${e.titulo}` : ""}`, 60), fmtDay(e.date), funcao || m.nome || "equipe", link]) },
           { ativo: av.pushAtivo !== false && n !== undefined, campo: `push${n}d`, nome: "📱 Celular", pronto: true, motivo: "",

@@ -11,6 +11,17 @@ A versão aparece no app em **Meu perfil** (toque para ver as novidades) e na te
 Ao publicar, suba `APP_VERSAO` e acrescente a novidade no topo de `NOVIDADES` (em `dev/app.js`)
 e aqui. Na versão de teste a versão aparece com `-dev` (ex.: `v1.3.0-dev`).
 
+## [2.6.0] - 2027-01-01
+### Adicionado
+- Início: etiqueta **🎂 Aniversariante do mês** embaixo do nome, na saudação, para quem faz aniversário
+  no mês (no dia: **🎂 Feliz aniversário!**). Função `niverChip(u)`.
+### Alterado
+- **Lembretes no WhatsApp só no teste grátis, na carência e nos planos pagos** (`whatsNoPlano()`).
+  No plano grátis (até 5 usuários), Meu perfil mostra "Indisponível no plano grátis" (Admin vê "Ver planos"),
+  o aviso do Início, o selo e os filtros de Membros somem, e a página Plano explica.
+- Functions: `whatsNoPlano(plano)` / `whatsDoPlano(ig)` (mesma regra do app) — o servidor não envia
+  WhatsApp de igrejas no plano grátis (Louvor e demais ministérios). E-mail e celular seguem iguais.
+
 ## [2.5.0] - 2027-01-01
 ### Adicionado
 - Membros: selo **💬 WhatsApp** em quem ativou o lembrete no WhatsApp (`whatsLembretes`). Administradores
