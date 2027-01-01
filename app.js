@@ -1514,9 +1514,12 @@ const linkPrivacidade = (cls = "font-semibold text-brand-600 hover:underline dar
 // Ao publicar uma novidade: suba a versão aqui, acrescente no topo de
 // NOVIDADES e em CHANGELOG.md.
 // ---------------------------------------------------------------------
-const APP_VERSAO = "2.5.0";
+const APP_VERSAO = "2.6.0";
 const versaoTexto = () => `v${APP_VERSAO}${/\/dev\//.test(location.pathname) ? "-dev" : ""}`;
 const NOVIDADES = [
+  { v: "2.6.0", data: "2027-01-01", itens: [
+    "🎂 Início: no quadro Aniversariantes do mês, cada pessoa mostra de qual ministério faz parte.",
+    "💬 Lembretes no WhatsApp agora fazem parte dos planos pagos (e do teste grátis). No plano grátis, continuam os lembretes por e-mail e no celular."] },
   { v: "2.5.0", data: "2027-01-01", itens: [
     "💬 Membros: quem ativou o lembrete no WhatsApp aparece com o selo 💬 WhatsApp. Administradores veem quantos ativaram e podem filtrar por Com WhatsApp / Sem WhatsApp."] },
   { v: "2.4.0", data: "2026-12-29", itens: [
@@ -2157,7 +2160,10 @@ function updatePlanBanner() {
 const CARTAO_ABERTO = true;
 // Lembretes no WhatsApp (API oficial): só o dono vê até o número do Escala Sim estar pronto
 const WHATS_ABERTO = true;
-const whatsLiberado = () => WHATS_ABERTO || state.dono;
+const whatsAberto = () => WHATS_ABERTO || state.dono;
+// Lembretes no WhatsApp são pagos por mensagem: só no teste, na carência e nos planos pagos
+const whatsNoPlano = (ig = state.igreja) => ["teste", "carencia", "ativa"].includes(igrejaPlano(ig).status);
+const whatsLiberado = () => whatsAberto() && whatsNoPlano();
 const cartaoLiberado = () => CARTAO_ABERTO || state.dono;
 const FAIXAS_PAGAS = () => FAIXAS.filter((f) => f.preco);
 const faixaLimite = (f) => (f.ate === Infinity ? 0 : f.ate);
@@ -2419,7 +2425,8 @@ const planoRoute = {
             </li>`;
           }).join("")}</ul>
           ${assinaturaHTML({ precisa, alvo, atual, n, msg })}
-          <p class="mt-4 text-xs text-slate-400">Se a equipe crescer ou diminuir, o novo valor vale a partir da próxima cobrança.</p>
+          <p class="mt-4 text-xs text-slate-500">💬 Os <b>lembretes no WhatsApp</b> fazem parte dos planos pagos (e do teste grátis). No plano grátis, os lembretes vão por e-mail e no celular.</p>
+          <p class="mt-2 text-xs text-slate-400">Se a equipe crescer ou diminuir, o novo valor vale a partir da próxima cobrança.</p>
         </section>
       </div>`;
   },
@@ -3367,7 +3374,7 @@ routes.dashboard = {
             ${birthdays.length ? `<ul class="mt-3 space-y-2">${birthdays.map((u) => {
               const day = Number(u.birthday.split("-")[2]);
               const isToday = day === new Date().getDate();
-              return `<li class="flex items-center gap-3 ${isToday ? "rounded-xl bg-amber-50 p-2 dark:bg-amber-500/10" : ""}">${avatar(u, "h-8 w-8 text-[10px]")}<span class="flex-1 truncate text-sm">${esc(u.name)}</span><span class="text-xs font-bold ${isToday ? "text-amber-600" : "text-slate-400"}">${isToday ? "Hoje! 🎉" : pad(day) + "/" + pad(month)}</span></li>`;
+              return `<li class="flex items-center gap-3 ${isToday ? "rounded-xl bg-amber-50 p-2 dark:bg-amber-500/10" : ""}">${avatar(u, "h-8 w-8 text-[10px]")}<span class="min-w-0 flex-1"><span class="block truncate text-sm">${esc(u.name)}</span>${(() => { const t = minTagsCurtas(u); return t ? `<span class="mt-0.5 flex flex-wrap gap-1">${t}</span>` : ""; })()}</span><span class="text-xs font-bold ${isToday ? "text-amber-600" : "text-slate-400"}">${isToday ? "Hoje! 🎉" : pad(day) + "/" + pad(month)}</span></li>`;
             }).join("")}</ul>` : `<p class="mt-2 text-xs text-slate-500">Nenhum aniversariante neste mês.</p>`}
           </div>
         </aside>
@@ -4749,6 +4756,16 @@ routes.membros = {
   }
 };
 
+// Ministérios da pessoa em etiquetas curtas (card de aniversariantes do Início)
+function minTagsCurtas(u) {
+  const curto = (n) => { const t = String(n || "").trim(); return t.length > 12 ? t.slice(0, 11) + "." : t; };
+  return [...new Set([...meusMin(u), ...(u.lidera || [])])].map((id) => {
+    const m = minById(id) || (id === LOUVOR_ID ? MIN_LOUVOR : null);
+    if (!m || m.ativo === false) return "";
+    return `<span class="rounded-full bg-slate-100 px-1.5 py-px text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300" title="${esc(m.nome)}">${esc(m.emoji || "⛪")} ${esc(curto(m.nome))}</span>`;
+  }).join("");
+}
+
 // Quem ativou o lembrete no WhatsApp: só administradores veem de todos
 function verWhatsMembros() { return whatsLiberado() && isAdmin(); }
 
@@ -5300,7 +5317,7 @@ routes.perfil = {
             <button data-action="novidades" class="w-full text-center text-xs text-slate-400 hover:text-brand-600 hover:underline">Escala Sim ${versaoTexto()} · Novidades</button>
           </div>
           <div data-push-box class="mt-5 border-t border-slate-100 pt-4 text-left dark:border-slate-800"></div>
-          <div data-whats-box class="${whatsLiberado() ? "mt-4 border-t border-slate-100 pt-4 text-left dark:border-slate-800" : "hidden"}">${whatsBoxHTML()}</div>
+          <div data-whats-box class="${whatsAberto() ? "mt-4 border-t border-slate-100 pt-4 text-left dark:border-slate-800" : "hidden"}">${whatsBoxHTML()}</div>
         </section>
         <section class="${UI.card} p-5 lg:col-span-2">
           ${memberFormHTML(p, "self")}
@@ -5337,6 +5354,11 @@ routes.perfil = {
 // ---------------------------------------------------------------------
 function whatsBoxHTML() {
   const p = state.profile || {};
+  if (!whatsNoPlano()) return `
+    <p class="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">💬 Lembretes no WhatsApp</p>
+    <p class="mt-2 flex items-center gap-2 text-sm font-semibold"><span class="h-2 w-2 rounded-full bg-slate-400"></span>Indisponível no plano grátis</p>
+    <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">O lembrete no WhatsApp faz parte dos planos pagos. Você continua recebendo os lembretes por e-mail e no celular.</p>
+    ${isAdmin() ? `<a href="#/plano" class="${UI.secondary} mt-3 w-full">Ver planos</a>` : ""}`;
   const on = p.whatsLembretes === true;
   const tel = String(p.phone || "").replace(/\D/g, "").length >= 10;
   return `
@@ -5351,7 +5373,7 @@ function whatsBoxHTML() {
 }
 function refreshWhatsUI() {
   const box = document.querySelector("[data-whats-box]");
-  if (box && whatsLiberado()) box.innerHTML = whatsBoxHTML();
+  if (box && whatsAberto()) box.innerHTML = whatsBoxHTML();
   const nudge = document.querySelector("[data-whats-nudge]");
   if (nudge) {
     const p = state.profile || {};
@@ -5366,6 +5388,7 @@ function refreshWhatsUI() {
   }
 }
 async function setWhatsLembretes(on, btn) {
+  if (on && !whatsNoPlano()) return toast("O lembrete no WhatsApp faz parte dos planos pagos.", "warning");
   if (on && String(state.profile?.phone || "").replace(/\D/g, "").length < 10) return toast("Preencha seu telefone (WhatsApp) em Meu perfil primeiro.", "warning");
   try {
     await withBusy(btn, () => updateDoc(igDoc("membros", myId()), { whatsLembretes: on, whatsLembretesEm: serverTimestamp(), updatedAt: serverTimestamp() }));
