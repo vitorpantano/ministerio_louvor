@@ -131,7 +131,7 @@ const state = {
   filters: {
     escalas: { scope: "all", when: "week", q: "", ym: todayISOInit().slice(0, 7) },
     repertorio: { q: "", key: "", tag: "" },
-    membros: { q: "", fn: "", min: "" },
+    membros: { q: "", fn: "", min: "", wa: "" },
     relatorios: { preset: "90", start: "", end: "", minister: "", rankSort: "desc" },
     agenda: { ym: todayISOInit().slice(0, 7), selected: todayISOInit() },
     indisp: { ym: todayISOInit().slice(0, 7), period: "month", q: "", target: null },
@@ -1514,9 +1514,11 @@ const linkPrivacidade = (cls = "font-semibold text-brand-600 hover:underline dar
 // Ao publicar uma novidade: suba a versão aqui, acrescente no topo de
 // NOVIDADES e em CHANGELOG.md.
 // ---------------------------------------------------------------------
-const APP_VERSAO = "2.4.0";
+const APP_VERSAO = "2.5.0";
 const versaoTexto = () => `v${APP_VERSAO}${/\/dev\//.test(location.pathname) ? "-dev" : ""}`;
 const NOVIDADES = [
+  { v: "2.5.0", data: "2027-01-01", itens: [
+    "💬 Membros: quem ativou o lembrete no WhatsApp aparece com o selo 💬 WhatsApp. Administradores veem quantos ativaram e podem filtrar por Com WhatsApp / Sem WhatsApp."] },
   { v: "2.4.0", data: "2026-12-29", itens: [
     "🎷 Louvor: novo instrumento Saxofone.",
     "🎻 Louvor: em Escalas → Configurar, o líder pode incluir outros instrumentos (ex.: Flauta, Violino); eles aparecem no cadastro dos membros e na escala."] },
@@ -4641,7 +4643,12 @@ routes.membros = {
         <button data-fn="" class="${UI.pill(!f.fn)} !py-1 text-xs">Todas as funções</button>
         ${louvorFns().map((fn) => `<button data-fn="${esc(fn)}" class="${UI.pill(f.fn === fn)} !py-1 text-xs">${FUNCTION_STYLE[fn]?.icon || "🎵"} ${esc(fn)}</button>`).join("")}
       </div>` : ""}
+      ${verWhatsMembros() ? `<div class="no-scrollbar -mt-3 mb-5 flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible">
+        <button data-wa="sim" class="${UI.pill(f.wa === "sim")} !py-1 text-xs">💬 Com WhatsApp</button>
+        <button data-wa="nao" class="${UI.pill(f.wa === "nao")} !py-1 text-xs">Sem WhatsApp</button>
+      </div>` : ""}
       <div data-list></div>`;
+    $$("[data-wa]", el).forEach((b) => b.addEventListener("click", () => { f.wa = f.wa === b.dataset.wa ? "" : b.dataset.wa; this.render(el); }));
     $("[data-q]", el).addEventListener("input", debounce((e) => { f.q = e.target.value; this.refresh(el); }, 150));
     $$("[data-fn]", el).forEach((b) => b.addEventListener("click", () => { f.fn = b.dataset.fn; this.render(el); }));
     $$("[data-min]", el).forEach((b) => b.addEventListener("click", () => { f.min = b.dataset.min; f.fn = ""; this.render(el); }));
@@ -4654,11 +4661,15 @@ routes.membros = {
     const f = state.filters.membros;
     const q = norm(f.q);
     const today = todayISO();
-    const items = state.users.filter((u) =>
+    let items = state.users.filter((u) =>
       (isAdmin() || u.active !== false) && isApproved(u) && membroVisivel(u) &&
       (!q || norm(`${u.name} ${u.email} ${u.phone}`).includes(q)) &&
       (!f.min || participa(f.min, u) || lideraMin(f.min, u)) &&
       (!f.fn || f.min !== LOUVOR_ID || (u.functions || []).includes(f.fn)));
+    const verWa = verWhatsMembros();
+    const baseWa = verWa ? items.filter((u) => u.active !== false) : [];
+    const nWa = baseWa.filter((u) => u.whatsLembretes === true).length;
+    if (verWa && f.wa) items = items.filter((u) => (u.whatsLembretes === true) === (f.wa === "sim"));
     const invites = isAdmin() ? state.invites.filter((i) => !q || norm(`${i.name} ${i.email}`).includes(q)) : [];
     const pend = isAdmin() ? pendingUsers().filter((u) => !q || norm(`${u.name} ${u.email}`).includes(q))
       .sort((a, b) => (userStatus(a) === "pending" ? 0 : 1) - (userStatus(b) === "pending" ? 0 : 1) || byName(a, b)) : [];
@@ -4702,7 +4713,7 @@ routes.membros = {
           </li>`).join("")}</ul>
       </div>` : "";
     if (!items.length) { list.innerHTML = pendingHTML + invitesHTML + emptyState("👥", "Nenhum membro encontrado"); return; }
-    list.innerHTML = `${pendingHTML}${invitesHTML}<p class="mb-3 text-xs font-medium text-slate-400">${items.length} membro(s)</p>
+    list.innerHTML = `${pendingHTML}${invitesHTML}<p class="mb-3 text-xs font-medium text-slate-400">${items.length} membro(s)${verWa ? ` · <span class="font-semibold text-emerald-600 dark:text-emerald-400">💬 ${nWa} de ${baseWa.length} ativaram o lembrete no WhatsApp</span>` : ""}</p>
       <div class="grid gap-3 md:grid-cols-2">${items.map((u) => {
         const wa = waLink(u.phone);
         const un = unavailabilityFor(u.id, today);
@@ -4721,6 +4732,7 @@ routes.membros = {
                 ${u.phone ? `<span>📱 ${esc(formatPhone(u.phone))}</span>` : ""}
                 ${u.birthday ? `<span>🎂 ${esc(fmtDate(u.birthday, { day: "2-digit", month: "2-digit" }))}</span>` : ""}
                 ${un ? `<span class="font-semibold text-rose-600">⚠ Indisponível hoje</span>` : ""}
+                ${whatsLiberado() && (verWa || u.id === myId()) ? (u.whatsLembretes === true ? `<span class="font-semibold text-emerald-600 dark:text-emerald-400">💬 WhatsApp</span>` : `<span class="text-slate-400">sem lembrete no WhatsApp</span>`) : ""}
               </div>
             </div>
           </div>
@@ -4736,6 +4748,9 @@ routes.membros = {
       }).join("")}</div>`;
   }
 };
+
+// Quem ativou o lembrete no WhatsApp: só administradores veem de todos
+function verWhatsMembros() { return whatsLiberado() && isAdmin(); }
 
 // Ministérios da pessoa (e as funções no Louvor) nos cartões de Membros
 function membroMinHTML(u) {
