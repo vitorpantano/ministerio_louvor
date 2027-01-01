@@ -11,6 +11,13 @@ A versão aparece no app em **Meu perfil** (toque para ver as novidades) e na te
 Ao publicar, suba `APP_VERSAO` e acrescente a novidade no topo de `NOVIDADES` (em `dev/app.js`)
 e aqui. Na versão de teste a versão aparece com `-dev` (ex.: `v1.3.0-dev`).
 
+## [2.5.0] - 2027-01-01
+### Adicionado
+- Membros: selo **💬 WhatsApp** em quem ativou o lembrete no WhatsApp (`whatsLembretes`). Administradores
+  veem o selo de todos, a contagem ("X de Y ativaram", só membros ativos) e os filtros
+  **Com WhatsApp** / **Sem WhatsApp** (tocar de novo desliga). Cada membro vê só o próprio.
+- Demonstração: alguns membros fictícios com o lembrete no WhatsApp ativado.
+
 ## [2.4.0] - 2026-12-29
 ### Adicionado
 - Louvor: instrumento **Saxofone** (🎷) na lista padrão.
