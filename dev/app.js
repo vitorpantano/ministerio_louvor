@@ -1518,7 +1518,7 @@ const APP_VERSAO = "2.6.0";
 const versaoTexto = () => `v${APP_VERSAO}${/\/dev\//.test(location.pathname) ? "-dev" : ""}`;
 const NOVIDADES = [
   { v: "2.6.0", data: "2027-01-01", itens: [
-    "🎂 Início: quem faz aniversário no mês ganha a etiqueta 🎂 Aniversariante do mês embaixo do nome (e Feliz aniversário! no dia).",
+    "🎂 Início: no quadro Aniversariantes do mês, cada pessoa mostra de qual ministério faz parte.",
     "💬 Lembretes no WhatsApp agora fazem parte dos planos pagos (e do teste grátis). No plano grátis, continuam os lembretes por e-mail e no celular."] },
   { v: "2.5.0", data: "2027-01-01", itens: [
     "💬 Membros: quem ativou o lembrete no WhatsApp aparece com o selo 💬 WhatsApp. Administradores veem quantos ativaram e podem filtrar por Com WhatsApp / Sem WhatsApp."] },
@@ -3296,7 +3296,7 @@ routes.dashboard = {
       <div class="mb-6">
         <p class="text-sm text-slate-500 dark:text-slate-400">${capitalize(fmtLong(today))}</p>
         <h1 class="mt-1 text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white sm:text-3xl">${greet}, ${esc(firstName(me.name))} 👋</h1>
-        <div class="mt-2 flex flex-wrap gap-1.5">${niverChip(me)}${roleBadge(me.role)}${isLouvor() ? (me.functions || []).map(fnBadge).join("") : minVisiveis().filter((m) => participa(m.id) && m.id !== LOUVOR_ID).map((m) => `<span class="${UI.chip} bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200">${esc(m.emoji || "⛪")} ${esc(m.nome)}</span>`).join("")}</div>
+        <div class="mt-2 flex flex-wrap gap-1.5">${roleBadge(me.role)}${isLouvor() ? (me.functions || []).map(fnBadge).join("") : minVisiveis().filter((m) => participa(m.id) && m.id !== LOUVOR_ID).map((m) => `<span class="${UI.chip} bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200">${esc(m.emoji || "⛪")} ${esc(m.nome)}</span>`).join("")}</div>
       </div>
       ${dashMinHTML()}
 
@@ -3374,7 +3374,7 @@ routes.dashboard = {
             ${birthdays.length ? `<ul class="mt-3 space-y-2">${birthdays.map((u) => {
               const day = Number(u.birthday.split("-")[2]);
               const isToday = day === new Date().getDate();
-              return `<li class="flex items-center gap-3 ${isToday ? "rounded-xl bg-amber-50 p-2 dark:bg-amber-500/10" : ""}">${avatar(u, "h-8 w-8 text-[10px]")}<span class="flex-1 truncate text-sm">${esc(u.name)}</span><span class="text-xs font-bold ${isToday ? "text-amber-600" : "text-slate-400"}">${isToday ? "Hoje! 🎉" : pad(day) + "/" + pad(month)}</span></li>`;
+              return `<li class="flex items-center gap-3 ${isToday ? "rounded-xl bg-amber-50 p-2 dark:bg-amber-500/10" : ""}">${avatar(u, "h-8 w-8 text-[10px]")}<span class="min-w-0 flex-1"><span class="block truncate text-sm">${esc(u.name)}</span>${(() => { const t = minTagsCurtas(u); return t ? `<span class="mt-0.5 flex flex-wrap gap-1">${t}</span>` : ""; })()}</span><span class="text-xs font-bold ${isToday ? "text-amber-600" : "text-slate-400"}">${isToday ? "Hoje! 🎉" : pad(day) + "/" + pad(month)}</span></li>`;
             }).join("")}</ul>` : `<p class="mt-2 text-xs text-slate-500">Nenhum aniversariante neste mês.</p>`}
           </div>
         </aside>
@@ -4756,13 +4756,14 @@ routes.membros = {
   }
 };
 
-// Etiqueta de aniversariante do mês (na saudação do Início)
-function niverChip(u) {
-  const [, mm, dd] = String(u?.birthday || "").split("-").map(Number);
-  const now = new Date();
-  if (!mm || mm !== now.getMonth() + 1) return "";
-  const hoje = dd === now.getDate();
-  return `<span class="${UI.chip} bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">🎂 ${hoje ? "Feliz aniversário!" : "Aniversariante do mês"}</span>`;
+// Ministérios da pessoa em etiquetas curtas (card de aniversariantes do Início)
+function minTagsCurtas(u) {
+  const curto = (n) => { const t = String(n || "").trim(); return t.length > 12 ? t.slice(0, 11) + "." : t; };
+  return [...new Set([...meusMin(u), ...(u.lidera || [])])].map((id) => {
+    const m = minById(id) || (id === LOUVOR_ID ? MIN_LOUVOR : null);
+    if (!m || m.ativo === false) return "";
+    return `<span class="rounded-full bg-slate-100 px-1.5 py-px text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300" title="${esc(m.nome)}">${esc(m.emoji || "⛪")} ${esc(curto(m.nome))}</span>`;
+  }).join("");
 }
 
 // Quem ativou o lembrete no WhatsApp: só administradores veem de todos

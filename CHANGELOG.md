@@ -13,8 +13,8 @@ e aqui. Na versão de teste a versão aparece com `-dev` (ex.: `v1.3.0-dev`).
 
 ## [2.6.0] - 2027-01-01
 ### Adicionado
-- Início: etiqueta **🎂 Aniversariante do mês** embaixo do nome, na saudação, para quem faz aniversário
-  no mês (no dia: **🎂 Feliz aniversário!**). Função `niverChip(u)`.
+- Início: no quadro **🎂 Aniversariantes do mês**, embaixo do nome, etiquetas curtas dos ministérios
+  da pessoa (emoji + nome, abreviado acima de 12 letras). Função `minTagsCurtas(u)`.
 ### Alterado
 - **Lembretes no WhatsApp só no teste grátis, na carência e nos planos pagos** (`whatsNoPlano()`).
   No plano grátis (até 5 usuários), Meu perfil mostra "Indisponível no plano grátis" (Admin vê "Ver planos"),
