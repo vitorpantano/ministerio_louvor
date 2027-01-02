@@ -176,7 +176,27 @@ const daysUntil = (iso) => Math.round((parseISO(iso) - parseISO(todayISO())) / 8
 
 const AVATAR_COLORS = ["bg-violet-500", "bg-sky-500", "bg-emerald-500", "bg-amber-500", "bg-rose-500", "bg-indigo-500", "bg-teal-500", "bg-fuchsia-500", "bg-orange-500"];
 const avatarColor = (seed) => { let h = 0; for (const c of String(seed)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return AVATAR_COLORS[h % AVATAR_COLORS.length]; };
-const avatar = (user, size = "h-9 w-9 text-xs") =>
+// Foto de perfil: 1º a da conta Google (membros/{uid}.fotoGoogle, atualizada
+// a cada login), 2º a enviada pela pessoa (membros/{uid}.foto, JPEG pequeno
+// guardado no próprio cadastro). Sem foto: iniciais coloridas.
+const FOTO_GOOGLE_RE = /^https:\/\/lh\d+\.googleusercontent\.com\/[^"'<>\s]+$/;
+const FOTO_MANUAL_RE = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
+const fotoGoogleOk = (url) => typeof url === "string" && (FOTO_GOOGLE_RE.test(url) || (DEMO && /^demo\/fotos\/[a-z0-9-]+\.svg$/.test(url)));
+function fotoDe(user) {
+  const id = user?.id || user?.uid;
+  // Cadastro completo (tem "role") usa os próprios campos; {id, name} busca o cadastro
+  const u = user && ("role" in user || "fotoGoogle" in user || "foto" in user) ? user : (id && typeof userById === "function" ? userById(id) : null) || user;
+  if (!u) return "";
+  if (!u.fotoGoogleOff && fotoGoogleOk(u.fotoGoogle)) return u.fotoGoogle;
+  if (typeof u.foto === "string" && FOTO_MANUAL_RE.test(u.foto)) return u.foto;
+  return "";
+}
+const avatar = (user, size = "h-9 w-9 text-xs") => {
+  const f = fotoDe(user);
+  if (f) return `<img src="${esc(f)}" alt="" loading="lazy" referrerpolicy="no-referrer" class="${size} inline-block shrink-0 rounded-full bg-slate-200 object-cover ring-2 ring-white dark:bg-slate-700 dark:ring-slate-900">`;
+  return avatarIniciais(user, size);
+};
+const avatarIniciais = (user, size = "h-9 w-9 text-xs") =>
   `<span class="${size} ${avatarColor(user?.id || user?.uid || user?.name)} inline-flex shrink-0 items-center justify-center rounded-full font-bold text-white ring-2 ring-white dark:ring-slate-900">${esc(initials(user?.name))}</span>`;
 
 // Logo: o padrão do Escala Sim, ou a logo que a igreja enviou
@@ -1213,6 +1233,18 @@ function resetState() {
 const igrejaNome = () => state.igreja?.nome || state.minhasIgrejas.find((x) => x.id === state.igrejaId)?.nome || "igreja";
 const UFS = ["AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO"];
 
+// Guarda (ou atualiza) o link da foto da conta Google no cadastro da igreja
+async function sincronizarFotoGoogle(user) {
+  try {
+    const g = (user?.providerData || []).find((p) => p.providerId === "google.com");
+    if (!g) return;
+    const url = fotoGoogleOk(g.photoURL) ? g.photoURL : null;
+    const atual = state.profile?.fotoGoogle || null;
+    if (url === atual || igrejaReadOnly()) return;
+    await updateDoc(igDoc("membros", user.uid), { fotoGoogle: url || deleteField() });
+  } catch (err) { console.warn("Foto do Google", err); }
+}
+
 function listenProfile(user) {
   const igId = state.igrejaId;
   let last = null; // último snapshot (state.profile pode ser adiantado ao salvar o perfil)
@@ -1225,6 +1257,7 @@ function listenProfile(user) {
     }
     const prev = last;
     state.profile = last = { id: snap.id, ...snap.data() };
+    if (!prev) sincronizarFotoGoogle(user);
     if (state.profile.active === false || !isApproved(state.profile)) {
       state.unsubs.forEach((u) => u()); state.unsubs = [];
       stopMinisterios();
@@ -1241,7 +1274,7 @@ function listenProfile(user) {
       router();
       refreshPush(user.uid);
       setTimeout(sugerirGoogle, 1500);
-    } else if (prev?.role !== state.profile.role || prev?.name !== state.profile.name
+    } else if (prev?.role !== state.profile.role || prev?.name !== state.profile.name || fotoDe(prev) !== fotoDe(state.profile)
       || meusMin(prev).join() !== meusMin().join() || (prev?.lidera || []).join() !== (state.profile.lidera || []).join()) {
       // Entrou ou saiu do Louvor (ou mudou o papel): reassina escalas e repertório
       const louvorAntes = prev?.role === "admin" || meusMin(prev).includes(LOUVOR_ID);
@@ -1514,9 +1547,12 @@ const linkPrivacidade = (cls = "font-semibold text-brand-600 hover:underline dar
 // Ao publicar uma novidade: suba a versão aqui, acrescente no topo de
 // NOVIDADES e em CHANGELOG.md.
 // ---------------------------------------------------------------------
-const APP_VERSAO = "2.6.0";
+const APP_VERSAO = "2.7.0";
 const versaoTexto = () => `v${APP_VERSAO}${/\/dev\//.test(location.pathname) ? "-dev" : ""}`;
 const NOVIDADES = [
+  { v: "2.7.0", data: "2027-01-02", itens: [
+    "📷 Foto de perfil: quem entra com o Google já aparece com a foto da conta. Quem não tem foto no Google (ou entra de outro jeito) pode adicionar uma foto em Meu perfil.",
+    "A foto aparece nas escalas, em Membros, nos aniversariantes e no topo do app. Sem foto, continuam as iniciais coloridas."] },
   { v: "2.6.0", data: "2027-01-01", itens: [
     "🎂 Início: no quadro Aniversariantes do mês, cada pessoa mostra de qual ministério faz parte.",
     "💬 Lembretes no WhatsApp agora fazem parte dos planos pagos (e do teste grátis). No plano grátis, continuam os lembretes por e-mail e no celular."] },
@@ -5300,6 +5336,7 @@ routes.perfil = {
       <div class="grid gap-5 lg:grid-cols-3">
         <section class="${UI.card} p-5 text-center lg:col-span-1">
           <div class="flex justify-center">${avatar(p, "h-20 w-20 text-2xl")}</div>
+          ${fotoPerfilHTML(p)}
           <h2 class="mt-3 text-lg font-bold text-slate-900 dark:text-white">${esc(p.name)}</h2>
           <p class="text-sm text-slate-500">${esc(p.email)}</p>
           ${formasDeEntrar(state.authUser) ? `<p class="mt-0.5 text-xs text-slate-400">Entra com ${formasDeEntrar(state.authUser)}</p>` : ""}
@@ -5352,6 +5389,54 @@ routes.perfil = {
 //   membros/{uid}.whatsLembretes = true: a pessoa aceitou receber, pelo
 //   número do Escala Sim, o lembrete da escala 2 dias antes.
 // ---------------------------------------------------------------------
+// Meu perfil: de onde vem a foto e os botões de trocar/remover
+function fotoPerfilHTML(p) {
+  const temG = fotoGoogleOk(p.fotoGoogle);
+  const usandoG = temG && !p.fotoGoogleOff;
+  const temManual = typeof p.foto === "string" && FOTO_MANUAL_RE.test(p.foto);
+  const link = "text-xs font-semibold text-brand-600 hover:underline dark:text-brand-400";
+  return `<div class="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
+    ${usandoG ? `<span class="text-xs text-slate-400">Foto da sua conta Google</span><button data-action="foto-google" data-on="0" class="${link}">Usar outra foto</button>`
+      : `<label class="${link} cursor-pointer">${temManual ? "Trocar foto" : "📷 Adicionar foto"}<input type="file" accept="image/*" data-foto-input class="sr-only"></label>
+        ${temManual ? `<button data-action="foto-remover" class="text-xs font-semibold text-slate-400 hover:text-rose-600 hover:underline">Remover</button>` : ""}
+        ${temG ? `<button data-action="foto-google" data-on="1" class="${link}">Usar a foto do Google</button>` : ""}`}
+  </div>`;
+}
+// Recorta em quadrado e reduz para 160 px (JPEG ~5-15 KB)
+function reduzirFoto(file, lado = 160) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const m = Math.min(img.naturalWidth, img.naturalHeight);
+      const c = document.createElement("canvas"); c.width = c.height = lado;
+      c.getContext("2d").drawImage(img, (img.naturalWidth - m) / 2, (img.naturalHeight - m) / 2, m, m, 0, 0, lado, lado);
+      URL.revokeObjectURL(url);
+      let q = 0.82, out = c.toDataURL("image/jpeg", q);
+      while (out.length > 28000 && q > 0.4) { q -= 0.12; out = c.toDataURL("image/jpeg", q); }
+      resolve(out);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("imagem")); };
+    img.src = url;
+  });
+}
+async function salvarFoto(dados, msg) {
+  try {
+    await updateDoc(igDoc("membros", myId()), { ...dados, updatedAt: serverTimestamp() });
+    toast(msg);
+  } catch (err) { console.error(err); toast(firebaseErrorMessage(err), "error"); }
+}
+
+// Escolheu o arquivo da foto (Meu perfil)
+document.addEventListener("change", async (e) => {
+  const inp = e.target.closest?.("[data-foto-input]");
+  if (!inp || !inp.files?.[0]) return;
+  const f = inp.files[0]; inp.value = "";
+  if (!/^image\//.test(f.type)) return toast("Escolha uma imagem (foto).", "warning");
+  try { await salvarFoto({ foto: await reduzirFoto(f) }, "Foto atualizada! 📷"); }
+  catch { toast("Não consegui abrir essa imagem. Tente outra.", "error"); }
+});
+
 function whatsBoxHTML() {
   const p = state.profile || {};
   if (!whatsNoPlano()) return `
@@ -6880,6 +6965,8 @@ const actions = {
   "instalar-app": () => openInstalar(),
   "novidades": () => openNovidades(),
   "whats-on": (d, btn) => setWhatsLembretes(true, btn),
+  "foto-google": (d) => salvarFoto({ fotoGoogleOff: d.on !== "1" }, d.on === "1" ? "Usando a foto da sua conta Google." : "Pronto! Agora você pode adicionar outra foto."),
+  "foto-remover": () => salvarFoto({ foto: deleteField() }, "Foto removida."),
   "whats-off": (d, btn) => setWhatsLembretes(false, btn),
   "whats-nudge-dismiss": () => { localStorage.setItem(`whatsNudge:${myId()}`, "1"); refreshWhatsUI(); },
   "assinatura-nova": (d) => openAssinar(d.limite),

@@ -63,6 +63,15 @@ service cloud.firestore {
 
     // Cadastro novo exige aniversário (YYYY-MM-DD) e ao menos uma função
     // (instrumento do louvor) ou um ministério (versão 2.0: vários ministérios)
+    function validFotos() {
+      let d = request.resource.data;
+      return (!('foto' in d) || (d.foto is string && d.foto.size() <= 30000
+                                 && d.foto.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$')))
+        && (!('fotoGoogle' in d) || (d.fotoGoogle is string && d.fotoGoogle.size() <= 600
+                                     && d.fotoGoogle.matches('^https://lh[0-9]+[.]googleusercontent[.]com/.*')))
+        && (!('fotoGoogleOff' in d) || d.fotoGoogleOff is bool);
+    }
+
     function validNewProfile() {
       return request.resource.data.birthday is string
         && request.resource.data.birthday.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
@@ -577,7 +586,8 @@ service cloud.firestore {
           )
         );
 
-        allow update: if
+        // Foto de perfil: link da foto do Google ou JPEG pequeno (até ~30 KB)
+        allow update: if validFotos() && (
           // Admin: aprovar/reativar só se couber no plano (vale também no somente leitura)
           (isAdminIg() && validRole(request.resource.data.role) && (!ativando() || cabeMaisUm()))
           ||
@@ -590,7 +600,8 @@ service cloud.firestore {
                            'approvedBy', 'approvedByName', 'approvedAt', 'rejectedBy', 'rejectedAt'])
             && request.resource.data.get('ministerios', []) is list
             && request.resource.data.get('ministerios', []).size() <= 30
-          );
+          )
+        );
 
         allow delete: if isAdminIg() && request.auth.uid != uid;
       }

@@ -11,6 +11,16 @@ A versão aparece no app em **Meu perfil** (toque para ver as novidades) e na te
 Ao publicar, suba `APP_VERSAO` e acrescente a novidade no topo de `NOVIDADES` (em `dev/app.js`)
 e aqui. Na versão de teste a versão aparece com `-dev` (ex.: `v1.3.0-dev`).
 
+## [2.7.0] - 2027-01-02
+### Adicionado
+- **Foto de perfil.** Ordem: 1º a foto da conta Google (`membros/{uid}.fotoGoogle`, guardada/atualizada a
+  cada login por `sincronizarFotoGoogle`, só links `lh*.googleusercontent.com`); 2º a foto enviada em
+  Meu perfil (`foto`: recortada em quadrado e reduzida para 160 px JPEG, até ~30 KB, no próprio cadastro,
+  sem Firebase Storage). "Usar outra foto" liga `fotoGoogleOff`. Sem foto: iniciais coloridas.
+- `avatar()` mostra a foto em todo o app (busca o cadastro pelo id quando recebe só `{id, name}`).
+- Regras: `validFotos()` no update de membros (formato e tamanho de `foto`, `fotoGoogle`, `fotoGoogleOff`).
+- Demonstração: avatares ilustrados fictícios (`dev/demo/fotos/`); a Admin "entra com o Google".
+
 ## [2.6.0] - 2027-01-01
 ### Adicionado
 - Início: no quadro **🎂 Aniversariantes do mês**, embaixo do nome, etiquetas curtas dos ministérios
