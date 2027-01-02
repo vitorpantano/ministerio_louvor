@@ -9,16 +9,20 @@
 //  Quem escolheu "Usar outra foto" (fotoGoogleOff) continua com a dela.
 //  Pode rodar de novo quando quiser.
 //
-//  No Cloud Shell:
+//  No Cloud Shell (a lista de contas vem do firebase-tools, que já está logado):
 //    cd ~/ministerio_louvor/functions && npm install
-//    node ../ferramentas/fotos_google.js               (simulação: só mostra)
-//    node ../ferramentas/fotos_google.js --confirmar   (grava)
+//    npx firebase-tools auth:export /tmp/contas.json --format=json --project ministerio-louvor-11289
+//    node ../ferramentas/fotos_google.js --arquivo=/tmp/contas.json              (simulação)
+//    node ../ferramentas/fotos_google.js --arquivo=/tmp/contas.json --confirmar  (grava)
+//    rm /tmp/contas.json        (o arquivo tem dados das contas: apague no fim)
+//  Sem --arquivo, lê as contas pela API (precisa de credencial com projeto de cota).
 // =====================================================================
 const path = require("path");
 const admin = require(path.join(__dirname, "../functions/node_modules/firebase-admin"));
 
 const PROJETO = process.env.GCLOUD_PROJECT || "ministerio-louvor-11289";
 const CONFIRMAR = process.argv.includes("--confirmar");
+const ARQUIVO = (process.argv.find((a) => a.startsWith("--arquivo=")) || "").slice(10);
 const FOTO_GOOGLE_RE = /^https:\/\/lh\d+\.googleusercontent\.com\/[^"'<>\s]+$/;
 
 admin.initializeApp({ projectId: PROJETO });
@@ -28,13 +32,18 @@ const db = admin.firestore();
   // 1) Fotos das contas Google (Firebase Authentication)
   const fotos = new Map();
   let total = 0, token;
-  do {
+  const guardar = (uid, url) => { if (url && FOTO_GOOGLE_RE.test(url) && url.length <= 600) fotos.set(uid, url); };
+  if (ARQUIVO) {
+    for (const u of JSON.parse(require("fs").readFileSync(ARQUIVO, "utf8")).users || []) {
+      total++;
+      guardar(u.localId, (u.providerUserInfo || []).find((p) => p.providerId === "google.com")?.photoUrl);
+    }
+  } else do {
     const page = await admin.auth().listUsers(1000, token);
     for (const u of page.users) {
       total++;
       const g = u.providerData.find((p) => p.providerId === "google.com");
-      const url = g?.photoURL || null;
-      if (url && FOTO_GOOGLE_RE.test(url) && url.length <= 600) fotos.set(u.uid, url);
+      guardar(u.uid, g?.photoURL || null);
     }
     token = page.pageToken;
   } while (token);
