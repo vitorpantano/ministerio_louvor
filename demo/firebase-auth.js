@@ -7,8 +7,11 @@ import { DEMO_PERSONAS, exitDemo } from "./store.js";
 const persona = () => DEMO_PERSONAS[window.__LOUVOR_DEMO] || DEMO_PERSONAS.admin;
 const makeUser = (p) => ({
   uid: p.uid, email: p.email, displayName: p.name, emailVerified: true,
-  // Na demonstração todos "entram com e-mail e senha"; ligar o Google só vale nesta aba
-  providerData: [{ providerId: "password", email: p.email }],
+  // Na demonstração entram com e-mail e senha (a Admin, com o Google); ligar outra conta só vale nesta aba
+  // A Marina (Admin) "entra com o Google" para mostrar a foto da conta Google
+  providerData: p.uid === "demo-admin"
+    ? [{ providerId: "google.com", email: p.email, photoURL: "demo/fotos/marina.svg" }]
+    : [{ providerId: "password", email: p.email }],
   async getIdToken() { return "demo"; }
 });
 let current = makeUser(persona());
